@@ -24,6 +24,8 @@ pub struct Config {
     pub salt: Option<String>,
     pub listen: SocketAddr,
     pub long_poll: Duration,
+    pub scenarios_root: Option<PathBuf>,
+    pub token: Option<String>,
 }
 
 /// Loads the scenario and serves the API on an already bound listener.
@@ -33,7 +35,7 @@ pub async fn serve(config: Config, listener: tokio::net::TcpListener) -> Result<
         .context("serving the controller API")
 }
 
-/// Binds the configured address and serves until Ctrl-C.
+/// Binds the configured address and serves until Ctrl-C or SIGTERM.
 pub async fn run(config: Config) -> Result<()> {
     let app = app(&config)?;
     let listener = tokio::net::TcpListener::bind(config.listen)
@@ -41,9 +43,7 @@ pub async fn run(config: Config) -> Result<()> {
         .with_context(|| format!("binding {}", config.listen))?;
     tracing::info!("controller listening on {}", listener.local_addr()?);
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(shutdown_signal())
         .await
         .context("serving the controller API")
 }
@@ -53,7 +53,30 @@ fn app(config: &Config) -> Result<axum::Router> {
         &config.scenario,
         &config.templates,
         config.salt.as_deref(),
+        config.scenarios_root.as_deref(),
         config.long_poll,
     )?;
-    Ok(routes::router(Arc::new(controller)))
+    if config.token.is_none() {
+        tracing::warn!("the API is unauthenticated: set --token or BARBECUE_TOKEN");
+    }
+    Ok(routes::router(Arc::new(controller), config.token.clone()))
+}
+
+/// Resolves on Ctrl-C or SIGTERM.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                () = ctrl_c => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    ctrl_c.await;
 }

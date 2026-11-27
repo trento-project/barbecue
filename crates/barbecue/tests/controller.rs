@@ -76,6 +76,10 @@ impl Server {
     }
 
     async fn start_with(long_poll: Duration) -> Server {
+        Server::start_configured(long_poll, None).await
+    }
+
+    async fn start_configured(long_poll: Duration, token: Option<&str>) -> Server {
         let dir = TempDir::new().unwrap();
         let scenario = dir.path().join("demo");
         write(&scenario.join("scenario.yaml"), SCENARIO);
@@ -111,6 +115,8 @@ impl Server {
             salt: None,
             listen: addr,
             long_poll,
+            scenarios_root: None,
+            token: token.map(ToString::to_string),
         };
         tokio::spawn(controller::serve(config, listener));
         Server {
@@ -534,4 +540,130 @@ async fn calls_filter_unmatched() {
     let after: Vec<CallRecord> = server.get(&format!("/v1/calls?after={}", all[1].seq)).await;
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].seq, all[2].seq);
+}
+
+#[tokio::test]
+async fn override_rejects_traversal() {
+    let server = Server::start().await;
+    let scenario = server._dir.path().join("demo");
+    write(&scenario.join("overrides/secret"), "SECRET");
+    write(&scenario.join("secret"), "SECRET");
+    for argv in [
+        vec!["..", "secret"],
+        vec![".", "secret"],
+        vec!["uptime", ".."],
+        vec!["..", ".."],
+    ] {
+        let response = server.exec("node01", &argv).await;
+        assert!(!response.stdout.contains("SECRET"), "{argv:?}");
+        if argv[0] == "uptime" {
+            assert_eq!(response.stdout, "up\n", "the normal rule answers");
+        } else {
+            assert_eq!(response.exit_code, 127, "{argv:?}");
+        }
+    }
+    let response = server
+        .client
+        .post(server.url("/v1/hosts/..%2f..%2fdemo/exec"))
+        .json(&json!({"argv": ["secret"], "user": null, "stdin": null}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
+}
+
+#[tokio::test]
+async fn reset_rejects_scenario_outside_root() {
+    let server = Server::start().await;
+    let outside = TempDir::new().unwrap();
+    write(&outside.path().join("other/scenario.yaml"), SCENARIO);
+    for scenario in [
+        outside.path().join("other").to_string_lossy().into_owned(),
+        "../".to_string(),
+        "demo/../../".to_string(),
+    ] {
+        let response = server
+            .client
+            .post(server.url("/v1/reset"))
+            .json(&json!({ "scenario": scenario }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400, "{scenario}");
+    }
+    // A name inside the root, and the absolute path of it, are fine.
+    let view: StateView = server.post("/v1/reset", json!({"scenario": "demo"})).await;
+    assert_eq!(view.scenario, "demo");
+    let absolute = server._dir.path().join("demo");
+    let view: StateView = server
+        .post("/v1/reset", json!({"scenario": absolute}))
+        .await;
+    assert_eq!(view.scenario, "demo");
+}
+
+#[tokio::test]
+async fn token_required_when_set() {
+    let server = Server::start_configured(Duration::from_secs(25), Some("s3cret")).await;
+    for path in ["/v1/state", "/v1/hosts/node01/agent-config", "/v1/calls"] {
+        let none = server.client.get(server.url(path)).send().await.unwrap();
+        assert_eq!(none.status(), 401, "{path}");
+        let wrong = server
+            .client
+            .get(server.url(path))
+            .bearer_auth("nope")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(wrong.status(), 401, "{path}");
+    }
+    let post = server
+        .client
+        .post(server.url("/v1/reset"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(post.status(), 401);
+    let ok = server
+        .client
+        .get(server.url("/v1/state"))
+        .bearer_auth("s3cret")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), 200);
+}
+
+#[tokio::test]
+async fn healthz_open_with_token() {
+    let server = Server::start_configured(Duration::from_secs(25), Some("s3cret")).await;
+    let response = server
+        .client
+        .get(server.url("/healthz"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+}
+
+#[tokio::test]
+async fn counter_does_not_bump_generation() {
+    let server = Server::start().await;
+    let before: StateView = server.get("/v1/state").await;
+    let first = server.exec("node01", &["crm_mon", "-X"]).await;
+    let second = server.exec("node01", &["crm_mon", "-X"]).await;
+    assert!(first.stdout.ends_with("calls=0"));
+    assert!(second.stdout.ends_with("calls=1"));
+    let after: StateView = server.get("/v1/state").await;
+    assert_eq!(before.generation, after.generation);
+}
+
+#[tokio::test]
+async fn files_after_ahead_returns_immediately() {
+    let server = Server::start().await;
+    let state: StateView = server.get("/v1/state").await;
+    let url = format!("/v1/hosts/node01/files?after={}", state.generation + 1000);
+    let files: HostFiles = tokio::time::timeout(Duration::from_secs(3), server.get(&url))
+        .await
+        .expect("must not wait");
+    assert_eq!(files.generation, state.generation);
 }

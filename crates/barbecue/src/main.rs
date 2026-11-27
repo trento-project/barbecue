@@ -38,12 +38,21 @@ struct ControllerArgs {
     /// The address to listen on.
     #[arg(long, default_value = "127.0.0.1:24900")]
     listen: SocketAddr,
+    /// The folder a reset may load scenarios from. Defaults to the parent of `--scenario`.
+    #[arg(long)]
+    scenarios_root: Option<PathBuf>,
+    /// Require this bearer token on every route except `/healthz`.
+    #[arg(long, env = "BARBECUE_TOKEN", hide_env_values = true)]
+    token: Option<String>,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
         .init();
     match Cli::parse().command {
         Command::Controller(args) => {
@@ -53,6 +62,8 @@ async fn main() -> Result<()> {
                 salt: args.salt,
                 listen: args.listen,
                 long_poll: controller::LONG_POLL,
+                scenarios_root: args.scenarios_root,
+                token: args.token.filter(|t| !t.is_empty()),
             })
             .await
         }

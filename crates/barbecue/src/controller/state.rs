@@ -4,7 +4,7 @@
 //! The live state: model, counters, generations, agent settings and the call log.
 
 use super::soap;
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use barbecue_core::api::{
     AgentSettings, CallKind, CallRecord, ExecRequest, ExecResponse, HostFiles, HostInfo,
     RenderedFile, StateView,
@@ -148,6 +148,7 @@ pub struct Controller {
     live: RwLock<Live>,
     changed: watch::Sender<u64>,
     templates: PathBuf,
+    scenarios_root: PathBuf,
     long_poll: Duration,
 }
 
@@ -167,8 +168,18 @@ impl Controller {
         scenario_dir: &Path,
         templates: &Path,
         salt: Option<&str>,
+        scenarios_root: Option<&Path>,
         long_poll: Duration,
     ) -> Result<Controller> {
+        let scenarios_root = match scenarios_root {
+            Some(root) => root.canonicalize(),
+            None => scenario_dir.canonicalize().and_then(|dir| {
+                dir.parent()
+                    .map(Path::to_path_buf)
+                    .ok_or_else(|| std::io::Error::other("the scenario has no parent folder"))
+            }),
+        }
+        .context("resolving the scenarios root")?;
         let (scenario, renderer, salt) = load(scenario_dir, templates, salt)?;
         let (changed, _) = watch::channel(1);
         let live = Live {
@@ -187,6 +198,7 @@ impl Controller {
             live: RwLock::new(live),
             changed,
             templates: templates.to_path_buf(),
+            scenarios_root,
             long_poll,
         })
     }
@@ -220,7 +232,7 @@ impl Controller {
     pub async fn reset(&self, request: ResetRequest) -> Result<StateView, ApiError> {
         let mut live = self.live.write().await;
         let (dir, salt) = match request.scenario {
-            Some(dir) => (dir, request.salt),
+            Some(dir) => (self.resolve_scenario(&dir)?, request.salt),
             None => (
                 live.scenario.dir.clone(),
                 request.salt.or_else(|| Some(live.salt.clone())),
@@ -236,6 +248,27 @@ impl Controller {
         live.identity_generation += 1;
         live.bump();
         Ok(live.view())
+    }
+
+    /// A scenario name or path must resolve to a folder inside the scenarios root.
+    fn resolve_scenario(&self, requested: &Path) -> Result<PathBuf, ApiError> {
+        let outside = || {
+            ApiError::BadRequest(format!(
+                "scenario {} is not inside {}",
+                requested.display(),
+                self.scenarios_root.display()
+            ))
+        };
+        let dir = self
+            .scenarios_root
+            .join(requested)
+            .canonicalize()
+            .map_err(|e| ApiError::BadRequest(format!("scenario {}: {e}", requested.display())))?;
+        if dir.starts_with(&self.scenarios_root) && dir != self.scenarios_root {
+            Ok(dir)
+        } else {
+            Err(outside())
+        }
     }
 
     pub async fn hosts(&self) -> Vec<HostInfo> {
@@ -254,7 +287,8 @@ impl Controller {
             {
                 let live = self.live.read().await;
                 live.host_object(host)?;
-                if live.generation > after {
+                // A larger `after` means the controller restarted: answer at once too.
+                if live.generation != after {
                     return live.files(host);
                 }
             }
@@ -451,9 +485,7 @@ impl Live {
             .unwrap_or(program)
             .to_string();
 
-        let raw = override_path(&self.scenario.dir, host, &command, &request.argv[1..]);
-        if raw.is_file()
-            && let Ok(stdout) = std::fs::read_to_string(&raw)
+        if let Some(stdout) = read_override(&self.scenario.dir, host, &command, &request.argv[1..])
         {
             self.calls.push(
                 host,
@@ -559,7 +591,11 @@ impl Live {
         for name in counters {
             *self.counters.entry(name.clone()).or_insert(0) += 1;
         }
-        self.bump();
+        // Counters alone do not change the generation, so polling commands do not wake
+        // the file long-polls.
+        if !effects.is_empty() {
+            self.bump();
+        }
         Ok(())
     }
 
@@ -599,6 +635,36 @@ impl Live {
             .push(host, CallKind::Soap, summary, Some(rule.id), None);
         Ok(SoapOutcome::Response(soap::envelope(&element)))
     }
+}
+
+/// A path component that is safe to join: not empty, not `.` or `..`, no separators or NUL.
+fn safe_component(part: &str) -> bool {
+    !part.is_empty() && part != "." && part != ".." && !part.contains(['/', '\\', '\0'])
+}
+
+/// The content of the override file for a call, if one exists inside `overrides/`.
+/// The caller has checked that `host` is a model host.
+fn read_override(
+    scenario_dir: &Path,
+    host: &str,
+    command: &str,
+    args: &[String],
+) -> Option<String> {
+    let name = args.join("_").replace('/', "%");
+    if ![host, command, name.as_str()]
+        .into_iter()
+        .all(safe_component)
+    {
+        return None;
+    }
+    let root = scenario_dir.join("overrides").canonicalize().ok()?;
+    let file = override_path(scenario_dir, host, command, args)
+        .canonicalize()
+        .ok()?;
+    if !file.starts_with(&root) || !file.is_file() {
+        return None;
+    }
+    std::fs::read_to_string(file).ok()
 }
 
 #[cfg(test)]

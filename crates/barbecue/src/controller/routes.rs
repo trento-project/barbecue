@@ -6,8 +6,9 @@
 use super::soap;
 use super::state::{ApiError, CallFilter, Controller, ResetRequest, SoapOutcome};
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -22,9 +23,8 @@ use std::sync::Arc;
 type Shared = State<Arc<Controller>>;
 type ApiResult<T> = Result<T, ApiError>;
 
-pub fn router(controller: Arc<Controller>) -> Router {
-    Router::new()
-        .route("/healthz", get(|| async { "ok\n" }))
+pub fn router(controller: Arc<Controller>, token: Option<String>) -> Router {
+    let api = Router::new()
         .route("/v1/state", get(state))
         .route("/v1/actions/{name}", post(action))
         .route("/v1/patches", post(patches))
@@ -37,7 +37,44 @@ pub fn router(controller: Arc<Controller>) -> Router {
         .route("/v1/hosts/{host}/agent-config", get(agent_config))
         .route("/v1/agent-settings", put(agent_settings))
         .route("/v1/calls", get(calls))
-        .with_state(controller)
+        .with_state(controller);
+    let api = match token {
+        Some(token) => api.layer(middleware::from_fn_with_state(
+            Arc::new(token),
+            require_token,
+        )),
+        None => api,
+    };
+    Router::new()
+        .route("/healthz", get(|| async { "ok\n" }))
+        .merge(api)
+}
+
+/// Compares in time that depends only on the longer length, not on the matching prefix.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = a.len() ^ b.len();
+    for i in 0..a.len().max(b.len()) {
+        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
+    }
+    diff == 0
+}
+
+async fn require_token(State(token): State<Arc<String>>, request: Request, next: Next) -> Response {
+    let given = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+    if given.is_some_and(|g| constant_time_eq(g.as_bytes(), token.as_bytes())) {
+        next.run(request).await
+    } else {
+        (
+            StatusCode::UNAUTHORIZED,
+            [(header::WWW_AUTHENTICATE, "Bearer")],
+            Json(json!({ "error": "a valid bearer token is required" })),
+        )
+            .into_response()
+    }
 }
 
 impl IntoResponse for ApiError {
