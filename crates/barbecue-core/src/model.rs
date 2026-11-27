@@ -116,9 +116,22 @@ pub struct FileRule {
     pub template: String,
     #[serde(default = "default_file_mode")]
     pub mode: u32,
+    /// A minijinja expression with the context of the path that gives the mode as an octal
+    /// text with a leading `0` or `0o`, like `"0640"`. A number is an error. It wins over
+    /// `mode`.
+    pub mode_expr: Option<String>,
+    /// May contain `{{ }}`: the user name or uid that owns the file. Empty or missing leaves
+    /// the owner as fakehost finds it.
+    pub owner: Option<String>,
+    /// Like `owner`, for the group.
+    pub group: Option<String>,
     pub hosts: Option<Vec<String>>,
     /// A minijinja expression. The file exists only when it is true.
     pub when: Option<String>,
+    /// A minijinja expression that gives a map or a list: the rule writes one file per item.
+    /// The path and the template see the item as `extra.item` and its key (or its index in
+    /// a list) as `extra.key`. `when` is checked first, without an item.
+    pub each: Option<String>,
     /// How to read the rendered text. `hex` turns a hex string into the raw bytes of the file.
     #[serde(default)]
     pub encoding: FileEncoding,

@@ -1,0 +1,22 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{# /etc/hosts. The entries of `network.hosts` come first: go-fqdn takes the first line that
+   holds the host name, so an FQDN line there wins. Then what compose writes into the file of
+   a fake host: every host of the model with its stack address, and the GCP metadata name.
+   A name that `network.hosts` already holds gets no second line. #}
+{% set entries = host.network.hosts %}
+{% set ns = namespace(named=[]) %}
+{% for entry in entries %}
+{% set ns.named = ns.named + entry.names %}
+{% endfor %}
+127.0.0.1	localhost
+::1	localhost ipv6-localhost ipv6-loopback
+{% for entry in entries %}
+{{ entry.ip }}	{{ entry.names | join(" ") }}
+{% endfor %}
+{% for h in model.hosts if h.name not in ns.named %}
+{{ h.ip }}	{{ h.name }}
+{% endfor %}
+{% if "metadata.google.internal" not in ns.named %}
+169.254.169.254	metadata.google.internal
+{% endif %}

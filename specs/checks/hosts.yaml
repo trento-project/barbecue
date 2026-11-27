@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Flip of the hosts gatherer (agent v3.2.0 gatherers/hostsfile.go reads /etc/hosts). Check
+# 438525 wants the same addresses for the cluster nodes on every node. node02 gets a wrong
+# address for node01 in network.hosts, the nodes disagree, and the check turns warning.
+# Given the kvm and hana-scale-up baselines, the check passes. The patch changes the gathered
+# value, and the next execution reads it. Check IDs are quoted: YAML reads some as numbers.
+name: Checks flip hosts
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  - cluster: { name: hana_cluster, type: hana_scale_up, provider: kvm, within: 120s }
+  - select_checks: { cluster: hana_cluster, checks: ["438525"] }
+  - start_checks: { cluster: hana_cluster }
+  - check_result: { cluster: hana_cluster, check: "438525", result: passing, within: 120s }
+when:
+  - patch:
+      - set: { path: "hosts[name=node02].network.hosts", value: [{ ip: 172.31.0.111, names: [node01] }] }
+  - start_checks: { cluster: hana_cluster }
+then:
+  - check_result: { cluster: hana_cluster, check: "438525", result: warning, within: 120s }
+  - no_unmatched_calls: true

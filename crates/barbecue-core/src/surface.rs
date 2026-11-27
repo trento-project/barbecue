@@ -8,7 +8,7 @@
 use crate::actions::{self, ActionLibrary};
 use crate::agent::agent_id_of;
 use crate::api::RenderedFile;
-use crate::model::{CommandRule, Effect, FileEncoding, Rules, SoapRule};
+use crate::model::{CommandRule, Effect, FileEncoding, FileRule, Rules, SoapRule};
 use crate::patch;
 use crate::render::{self, RenderContext, Renderer};
 use anyhow::Context as _;
@@ -37,6 +37,23 @@ fn fail(template: &str, error: anyhow::Error) -> RenderError {
     RenderError {
         template: template.to_string(),
         error,
+    }
+}
+
+/// The `extra` of each file of a rule with `each`: `{key, item}` per entry of a map, in key
+/// order, or per item of a list, with the index as the key.
+fn each_items(value: Value) -> anyhow::Result<Vec<Value>> {
+    match value {
+        Value::Object(map) => Ok(map
+            .into_iter()
+            .map(|(key, item)| serde_json::json!({"key": key, "item": item}))
+            .collect()),
+        Value::Array(list) => Ok(list
+            .into_iter()
+            .enumerate()
+            .map(|(key, item)| serde_json::json!({"key": key, "item": item}))
+            .collect()),
+        other => anyhow::bail!("each needs a map or a list, got {other}"),
     }
 }
 
@@ -139,30 +156,85 @@ impl<'a> World<'a> {
                     continue;
                 }
             }
-            let path = self
-                .renderer
-                .render_str(&rule.path, &ctx)
-                .map_err(|e| fail(&format!("{}:path", rule.id), e))?;
-            let text = self
-                .renderer
-                .render(&rule.template, &ctx)
-                .map_err(|e| fail(&rule.template, e))?;
-            let content = match rule.encoding {
-                FileEncoding::Text => text.into_bytes(),
-                FileEncoding::Hex => hex::decode(text.trim()).map_err(|e| {
-                    fail(
-                        &rule.template,
-                        anyhow::anyhow!("rule {}: the text is not hex: {e}", rule.id),
-                    )
-                })?,
+            let items = match &rule.each {
+                None => vec![Value::Null],
+                Some(each) => {
+                    let name = format!("{}:each", rule.id);
+                    let value = self.renderer.eval(each, &ctx).map_err(|e| fail(&name, e))?;
+                    each_items(value).map_err(|e| fail(&name, e))?
+                }
             };
-            files.push(RenderedFile {
-                path,
-                content_b64: STANDARD.encode(content),
-                mode: rule.mode,
-            });
+            for extra in items {
+                let ctx = self.context(&host_value, &[], extra);
+                files.push(self.file(rule, &ctx)?);
+            }
         }
         Ok(files)
+    }
+
+    /// One file of a file rule, in the context of the host and the item.
+    fn file(&self, rule: &FileRule, ctx: &RenderContext) -> Result<RenderedFile, RenderError> {
+        let path = self
+            .renderer
+            .render_str(&rule.path, ctx)
+            .map_err(|e| fail(&format!("{}:path", rule.id), e))?;
+        let text = self
+            .renderer
+            .render(&rule.template, ctx)
+            .map_err(|e| fail(&rule.template, e))?;
+        let content = match rule.encoding {
+            FileEncoding::Text => text.into_bytes(),
+            FileEncoding::Hex => hex::decode(text.trim()).map_err(|e| {
+                fail(
+                    &rule.template,
+                    anyhow::anyhow!("rule {}: the text is not hex: {e}", rule.id),
+                )
+            })?,
+        };
+        let account = |field: &str, source: &Option<String>| match source {
+            None => Ok(None),
+            Some(source) => self
+                .renderer
+                .render_str(source, ctx)
+                .map(|text| Some(text.trim().to_string()).filter(|t| !t.is_empty()))
+                .map_err(|e| fail(&format!("{}:{field}", rule.id), e)),
+        };
+        Ok(RenderedFile {
+            path,
+            content_b64: STANDARD.encode(content),
+            mode: self.mode(rule, ctx)?,
+            owner: account("owner", &rule.owner)?,
+            group: account("group", &rule.group)?,
+        })
+    }
+
+    /// The mode of a file: its `mode_expr`, or else `mode`. The expression must give an octal
+    /// text with a leading `0` or `0o`, like `"0640"` or `"0o640"`. A number is an error: YAML
+    /// reads `640` as decimal and `0o640` as 416, so a number cannot say which mode it means.
+    fn mode(&self, rule: &FileRule, ctx: &RenderContext) -> Result<u32, RenderError> {
+        let Some(expr) = &rule.mode_expr else {
+            return Ok(rule.mode);
+        };
+        let name = format!("{}:mode_expr", rule.id);
+        let value = self.renderer.eval(expr, ctx).map_err(|e| fail(&name, e))?;
+        let octal = |text: &str| {
+            let digits = text.strip_prefix("0o").or_else(|| text.strip_prefix('0'))?;
+            let valid = !digits.is_empty() && digits.bytes().all(|b| (b'0'..=b'7').contains(&b));
+            valid.then(|| u32::from_str_radix(digits, 8).ok())?
+        };
+        value
+            .as_str()
+            .and_then(octal)
+            .filter(|m| *m <= 0o7777)
+            .ok_or_else(|| {
+                fail(
+                    &name,
+                    anyhow::anyhow!(
+                        "rule {}: {expr:?} gave {value}, not a mode: write it as an octal text like \"0640\"",
+                        rule.id
+                    ),
+                )
+            })
     }
 
     /// Whether a rule's `when` holds for `call` on `host`. No `when` holds.

@@ -540,3 +540,341 @@ fn metadata_rules_load_from_rules_yaml_and_the_rules_directory() {
         "{message}"
     );
 }
+
+// File rules with `each`.
+
+/// The text of every file of `host`, by path.
+fn rendered_files(
+    scenario_dir: &Path,
+    templates: &Path,
+    host: &str,
+) -> Result<Vec<(String, String)>, String> {
+    use base64::Engine as _;
+    let scenario = Scenario::load(scenario_dir, templates, None).unwrap();
+    let renderer = barbecue_core::render::Renderer::new(templates, scenario_dir).unwrap();
+    let counters = std::collections::BTreeMap::new();
+    let world = barbecue_core::surface::World {
+        rules: &scenario.rules,
+        renderer: &renderer,
+        library: &scenario.library,
+        model: &scenario.model,
+        counters: &counters,
+    };
+    let files = world.files(host).map_err(|e| e.to_string())?;
+    Ok(files
+        .into_iter()
+        .map(|f| {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&f.content_b64)
+                .unwrap();
+            (f.path, String::from_utf8(bytes).unwrap())
+        })
+        .collect())
+}
+
+#[test]
+fn a_file_rule_with_each_writes_one_file_per_item_of_a_map_or_a_list() {
+    let (_root, scenario_dir, templates) = folders(
+        "name: each\nhosts:\n  - name: n1\n    os:\n      products:\n        b.prod: { v: 2 }\n        a.prod: { v: 1 }\n    dirs: [x, y]\n  - name: n2\n",
+    );
+    write(
+        &templates.join("rules/files.yaml"),
+        r#"files:
+  - id: products
+    when: host.os is defined
+    each: host.os.products
+    path: "/etc/products.d/{{ extra.key }}"
+    template: product.j2
+  - id: dirs
+    when: host.dirs is defined
+    each: host.dirs
+    path: "/d/{{ extra.key }}/{{ extra.item }}"
+    template: item.j2
+"#,
+    );
+    write(
+        &templates.join("product.j2"),
+        "{{ extra.key }} v{{ extra.item.v }}\n",
+    );
+    write(&templates.join("item.j2"), "{{ extra.item }}\n");
+    let files = rendered_files(&scenario_dir, &templates, "n1").unwrap();
+    assert_eq!(
+        files,
+        [
+            (
+                "/etc/products.d/a.prod".to_string(),
+                "a.prod v1\n".to_string()
+            ),
+            (
+                "/etc/products.d/b.prod".to_string(),
+                "b.prod v2\n".to_string()
+            ),
+            ("/d/0/x".to_string(), "x\n".to_string()),
+            ("/d/1/y".to_string(), "y\n".to_string()),
+        ]
+    );
+    // `when` comes first, so a host without the section has none of these files.
+    assert_eq!(rendered_files(&scenario_dir, &templates, "n2").unwrap(), []);
+}
+
+#[test]
+fn an_each_that_is_not_a_map_or_a_list_is_an_error_that_names_the_rule() {
+    let (_root, scenario_dir, templates) =
+        folders("name: each\nhosts:\n  - name: n1\n    count: 3\n");
+    write(
+        &templates.join("rules/files.yaml"),
+        "files:\n  - id: counted\n    each: host.count\n    path: /c\n    template: item.j2\n",
+    );
+    write(&templates.join("item.j2"), "{{ extra.item }}\n");
+    let error = rendered_files(&scenario_dir, &templates, "n1").unwrap_err();
+    assert!(error.contains("counted:each"), "{error}");
+}
+
+/// Every file of `host` as the controller sends it.
+fn rendered(
+    scenario_dir: &Path,
+    templates: &Path,
+    host: &str,
+) -> Vec<barbecue_core::api::RenderedFile> {
+    let scenario = Scenario::load(scenario_dir, templates, None).unwrap();
+    let renderer = barbecue_core::render::Renderer::new(templates, scenario_dir).unwrap();
+    let counters = std::collections::BTreeMap::new();
+    let world = barbecue_core::surface::World {
+        rules: &scenario.rules,
+        renderer: &renderer,
+        library: &scenario.library,
+        model: &scenario.model,
+        counters: &counters,
+    };
+    world.files(host).unwrap()
+}
+
+/// `owner` and `group` are templates, and `mode_expr` is an expression that gives the mode
+/// as an octal text, `"0640"` or `"0o640"`. An empty owner or group leaves the file as
+/// fakehost finds it, and so does a rule without them.
+#[test]
+fn a_file_rule_takes_owner_group_and_mode_from_the_model() {
+    let (_root, scenario_dir, templates) = folders(
+        r#"name: owned
+hosts:
+  - name: n1
+    files:
+      /etc/a: { content: "a\n", owner: prdadm, group: sapsys, mode: "0640" }
+      /etc/b: { content: "b\n", mode: "0o600" }
+      /etc/c: { content: "c\n" }
+"#,
+    );
+    write(
+        &templates.join("rules/files.yaml"),
+        r#"files:
+  - id: host-files
+    when: host.files is defined
+    each: host.files
+    path: "{{ extra.key }}"
+    template: content.j2
+    owner: "{{ extra.item.owner | default('') }}"
+    group: "{{ extra.item.group | default('') }}"
+    mode_expr: "extra.item.mode | default('0644')"
+  - id: plain
+    path: /etc/plain
+    template: content.j2
+    when: "false"
+"#,
+    );
+    write(&templates.join("content.j2"), "{{ extra.item.content }}");
+    let files = rendered(&scenario_dir, &templates, "n1");
+    let summary: Vec<_> = files
+        .iter()
+        .map(|f| {
+            (
+                f.path.as_str(),
+                f.mode,
+                f.owner.as_deref(),
+                f.group.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("/etc/a", 0o640, Some("prdadm"), Some("sapsys")),
+            ("/etc/b", 0o600, None, None),
+            ("/etc/c", 0o644, None, None),
+        ]
+    );
+}
+
+/// A number is no mode: YAML reads `640` as six hundred forty and `0o640` as 416, so a
+/// number would give a wrong mode without a word. Only octal texts with a leading `0` or `0o`
+/// are modes, and anything else is an error that names the rule.
+#[test]
+fn a_mode_expr_that_is_not_an_octal_text_is_an_error_that_names_the_rule() {
+    for expr in ["'rw-r--r--'", "640", "420", "'640'", "'0o9'", "'01777777'"] {
+        let (_root, scenario_dir, templates) = folders("name: bad\nhosts:\n  - name: n1\n");
+        write(
+            &templates.join("rules/files.yaml"),
+            &format!(
+                "files:\n  - id: odd\n    path: /etc/odd\n    template: t.j2\n    mode_expr: \"{expr}\"\n"
+            ),
+        );
+        write(&templates.join("t.j2"), "x\n");
+        let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+        let renderer = barbecue_core::render::Renderer::new(&templates, &scenario_dir).unwrap();
+        let counters = std::collections::BTreeMap::new();
+        let world = barbecue_core::surface::World {
+            rules: &scenario.rules,
+            renderer: &renderer,
+            library: &scenario.library,
+            model: &scenario.model,
+            counters: &counters,
+        };
+        let error = world.files("n1").unwrap_err().to_string();
+        assert!(error.contains("odd:mode_expr"), "{expr}: {error}");
+        assert!(
+            error.contains("\"0640\""),
+            "{expr}: the error shows the form: {error}"
+        );
+    }
+}
+
+// Baselines: model fragments in `templates/baselines/<name>.yaml` that a scenario lists.
+
+#[test]
+fn baselines_merge_under_the_scenario_in_list_order() {
+    let (_root, scenario_dir, templates) = folders(
+        r#"name: based
+baselines: [first, second]
+hosts:
+  - name: n1
+    os: { sysctl: { y: 9, z: 3 } }
+    list: [3]
+clusters:
+  - name: c1
+    nodes: [n1]
+    corosync: { consensus: 7 }
+"#,
+    );
+    write(
+        &templates.join("baselines/first.yaml"),
+        "host:\n  os: { sysctl: { x: 1, y: 1 } }\n  list: [1, 2]\n  packages: { sbd: { version: \"1.5\" } }\ncluster:\n  corosync: { token: 5000, join: 60 }\n",
+    );
+    write(
+        &templates.join("baselines/second.yaml"),
+        "host:\n  os: { sysctl: { y: 2 } }\ncluster:\n  corosync: { token: 30000 }\n",
+    );
+    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+    let host = &scenario.model["hosts"][0];
+    // Maps merge deeply, a later baseline wins, and the scenario wins over all of them.
+    assert_eq!(host["os"]["sysctl"], json!({"x": 1, "y": 9, "z": 3}));
+    // A list replaces the list of a baseline.
+    assert_eq!(host["list"], json!([3]));
+    assert_eq!(host["packages"]["sbd"]["version"], "1.5");
+    assert_eq!(
+        scenario.model["clusters"][0]["corosync"],
+        json!({"token": 30000, "join": 60, "consensus": 7})
+    );
+    // The list itself is not part of the model.
+    assert!(scenario.model.get("baselines").is_none());
+}
+
+/// Text values are templates. A host fragment sees `host` (the host of the scenario) and
+/// `model`, a cluster fragment `cluster` and `model`. A text that is one expression keeps the
+/// type of its value.
+#[test]
+fn baseline_texts_are_templates_rendered_per_host_and_per_cluster() {
+    let (_root, scenario_dir, templates) = folders(
+        r#"name: templated
+baselines: [sap]
+hosts:
+  - { name: n1, sap: { hana: { sid: PRD, instance: "00", landscape_id: x } } }
+  - { name: n2, sap: { hana: { sid: QAS, instance: "10", landscape_id: y } } }
+clusters:
+  - { name: c1, nodes: [n1, n2] }
+"#,
+    );
+    write(
+        &templates.join("baselines/sap.yaml"),
+        r#"host:
+  os:
+    users:
+      "{{ host.sap.hana.sid | lower }}adm": { uid: 1001, home: "/home/{{ host.sap.hana.sid | lower }}adm" }
+    hosts_in_model: "{{ model.hosts | length }}"
+cluster:
+  label: "{{ cluster.name }}-{{ cluster.nodes | length }}"
+"#,
+    );
+    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+    let users = |i: usize| scenario.model["hosts"][i]["os"]["users"].clone();
+    assert_eq!(
+        users(0),
+        json!({"prdadm": {"uid": 1001, "home": "/home/prdadm"}})
+    );
+    assert_eq!(
+        users(1),
+        json!({"qasadm": {"uid": 1001, "home": "/home/qasadm"}})
+    );
+    assert_eq!(scenario.model["hosts"][0]["os"]["hosts_in_model"], json!(2));
+    assert_eq!(scenario.model["clusters"][0]["label"], "c1-2");
+}
+
+#[test]
+fn an_unknown_baseline_fails_to_load_and_names_it() {
+    let (_root, scenario_dir, templates) =
+        folders("name: missing\nbaselines: [nowhere]\nhosts:\n  - name: n1\n");
+    let error = format!(
+        "{:#}",
+        Scenario::load(&scenario_dir, &templates, None).unwrap_err()
+    );
+    assert!(error.contains("nowhere"), "{error}");
+}
+
+#[test]
+fn a_baseline_that_fails_to_render_names_the_baseline_and_the_host() {
+    let (_root, scenario_dir, templates) = folders(
+        "name: broken\nbaselines: [sap]\nhosts:\n  - name: plain\nclusters:\n  - { name: c1, nodes: [plain] }\n",
+    );
+    write(
+        &templates.join("baselines/sap.yaml"),
+        "host:\n  user: \"{{ host.sap.hana.sid }}\"\n",
+    );
+    let error = format!(
+        "{:#}",
+        Scenario::load(&scenario_dir, &templates, None).unwrap_err()
+    );
+    assert!(error.contains("sap") && error.contains("plain"), "{error}");
+}
+
+#[test]
+fn a_baseline_with_an_unknown_section_fails_to_load() {
+    let (_root, scenario_dir, templates) =
+        folders("name: odd\nbaselines: [odd]\nhosts:\n  - name: n1\n");
+    write(&templates.join("baselines/odd.yaml"), "hosts:\n  x: 1\n");
+    let error = format!(
+        "{:#}",
+        Scenario::load(&scenario_dir, &templates, None).unwrap_err()
+    );
+    assert!(error.contains("odd") && error.contains("hosts"), "{error}");
+}
+
+/// The baselines describe a cluster type and its provider: the host fragment goes to the
+/// nodes of the clusters, so a host outside every cluster keeps its own values only.
+#[test]
+fn baseline_host_fragments_apply_to_the_nodes_of_the_clusters_only() {
+    let (_root, scenario_dir, templates) = folders(
+        r#"name: mixed
+baselines: [sap]
+hosts:
+  - { name: n1, sap: { hana: { sid: PRD, instance: "00", landscape_id: x } } }
+  - { name: app }
+clusters:
+  - { name: c1, nodes: [n1] }
+"#,
+    );
+    write(
+        &templates.join("baselines/sap.yaml"),
+        "host:\n  user: \"{{ host.sap.hana.sid | lower }}adm\"\n",
+    );
+    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+    assert_eq!(scenario.model["hosts"][0]["user"], "prdadm");
+    assert!(scenario.model["hosts"][1].get("user").is_none());
+}

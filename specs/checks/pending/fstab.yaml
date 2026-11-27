@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Pending (phase 2b): the checks of the catalog 1.4.0 that use this gatherer are for
+# ascs_ers clusters, so none applies to hana-scale-up (kvm, scale-up). No ASCS/ERS scenario
+# exists yet: the import lane brings one in phase 2b. The scenario name is a placeholder.
+# Candidate: E090D8 (/usr/sap is a local file system). The patch adds an nfs4 entry for
+# /usr/sap to os.fstab.
+# `barbecue test specs/checks` does not read this folder. Phase 2b turns this file into a
+# flip spec in specs/checks/: given the baselines the check passes, a patch changes the
+# gathered value, and the same check fails.
+name: Checks flip fstab (pending)
+scenario: ascs-ers

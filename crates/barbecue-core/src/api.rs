@@ -27,6 +27,12 @@ pub struct RenderedFile {
     pub path: String,
     pub content_b64: String,
     pub mode: u32,
+    /// A user name or a numeric uid that fakehost gives the file. `None` leaves the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// A group name or a numeric gid, like `owner`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,5 +1,13 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{# `sap.sapservices` lists the lines as they are, for example systemd lines. Without it, the
+   sapstartsrv line of the HANA instance. #}
+{% if host.sap.sapservices is defined %}
+{% for line in host.sap.sapservices %}
+{{ line }}
+{% endfor %}
+{% else %}
 {% set sid = host.sap.hana.sid %}
 {% set nr = host.sap.hana.instance %}
 LD_LIBRARY_PATH=/usr/sap/{{ sid }}/HDB{{ nr }}/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/{{ sid }}/HDB{{ nr }}/exe/sapstartsrv pf=/usr/sap/{{ sid }}/SYS/profile/{{ sid }}_HDB{{ nr }}_{{ host.name }} -D -u {{ sid | lower }}adm
+{% endif %}
