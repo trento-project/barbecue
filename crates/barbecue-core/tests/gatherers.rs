@@ -925,3 +925,56 @@ fn the_cluster_type_baselines_render_for_the_hosts_of_a_cluster() {
         "generated"
     );
 }
+
+// saptune@v1 with the argument note-verify (agent v3.2.0 gatherers/saptune.go) runs
+// `saptune --format json note verify` and reads the JSON whatever the exit code. Check 3A9890
+// compares the override values of `result.verifications` across the nodes.
+
+#[test]
+fn saptune_note_verify_lists_the_verifications_of_the_model() {
+    let f = Fixture::new();
+    let answer = f.run("node01", &["saptune", "--format", "json", "note", "verify"]);
+    assert_eq!(answer.rule, "saptune-note-verify");
+    let json: serde_json::Value = serde_json::from_str(&answer.stdout).unwrap();
+    assert_eq!(json["command"], "note verify");
+    let result = &json["result"];
+    assert_eq!(
+        result["Notes enabled"],
+        json!(["941735", "1771258", "2684254", "1680803"])
+    );
+    assert_eq!(result["system compliance"], true);
+    let verifications = result["verifications"].as_array().unwrap();
+    assert!(!verifications.is_empty());
+    for v in verifications {
+        for key in [
+            "Note ID",
+            "Note version",
+            "parameter",
+            "compliant",
+            "expected value",
+            "actual value",
+        ] {
+            assert!(v.get(key).is_some(), "{key} missing in {v}");
+        }
+        assert!(
+            v.get("override value").is_none(),
+            "the baseline has no override: {v}"
+        );
+    }
+    let other = f.run("node02", &["saptune", "--format", "json", "note", "verify"]);
+    let other: serde_json::Value = serde_json::from_str(&other.stdout).unwrap();
+    assert_eq!(other["result"]["verifications"], result["verifications"]);
+}
+
+#[test]
+fn saptune_note_verify_shows_an_override_of_the_model() {
+    let f = Fixture::new().patched(&[set(
+        "hosts[name=node01].saptune.verifications",
+        json!([{"note_id": "2684254", "note_version": "26", "parameter": "vm.swappiness", "compliant": true, "expected_value": "10", "actual_value": "30", "override_value": "30"}]),
+    )]);
+    let answer = f.run("node01", &["saptune", "--format", "json", "note", "verify"]);
+    let json: serde_json::Value = serde_json::from_str(&answer.stdout).unwrap();
+    let v = &json["result"]["verifications"][0];
+    assert_eq!(v["override value"], "30");
+    assert_eq!(v["parameter"], "vm.swappiness");
+}

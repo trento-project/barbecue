@@ -115,7 +115,7 @@ next section).
 | `sbd_config` | Reads `/etc/sysconfig/sbd` | File rule `sysconfig-sbd` |
 | `sbd_dump` | Reads `SBD_DEVICE` from `/etc/sysconfig/sbd`, then runs `/usr/sbin/sbd -d <device> dump` | Command rule `sbd-dump` |
 | `cibadmin` | Runs `/usr/sbin/cibadmin --query --local` | Command rule `cibadmin-query` |
-| `saptune` | Runs `rpm -q --qf %{VERSION} saptune`, then `saptune --format json status --non-compliance-check` | Command rules `rpm-saptune-version` and `saptune-status` |
+| `saptune` | Runs `rpm -q --qf %{VERSION} saptune`, then `saptune --format json status --non-compliance-check`, or `note verify` for the argument `note-verify` | Command rules `rpm-saptune-version`, `saptune-status` and `saptune-note-verify` (`host.saptune.verifications`) |
 | `package_version` | Runs `/usr/bin/rpm -q --qf ... <name>` | Command rule `rpm-query-package-version`, `host.packages` |
 | `systemd@v2` | Reads unit properties over D-Bus | fakehost D-Bus service, command rule `systemd-unit-properties`, `host.units` |
 | `hosts` | Reads `/etc/hosts` | File rule `etc-hosts`: `host.network.hosts` first, then every model host and the GCP metadata name |
@@ -160,7 +160,9 @@ method gets the SOAP fault.
 
 - saptune checks with `target_type: host` (for example `3A361F`, `3AF270`): a cluster execution
   does not run them.
-- `3A9890`, `3ADBCB`, `3ADE17`: they need `saptune note-verify`, which has no template yet.
+- `3ADBCB` and `3ADE17` (`target_type: host`): a cluster execution does not run them. Their
+  `saptune note verify` answers from `host.saptune.verifications` (rule
+  `saptune-note-verify`), like `3A9890` on the cluster.
 - `53D035`, `FB0E0D` and the other runtime corosync checks: they work with the same template.
   They are left out to keep the drift to one check. `53D035` reads the runtime token and turns
   critical with the drift too.

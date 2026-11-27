@@ -21,6 +21,10 @@ host:
     solution: HANA
     compliant: true
     notes: ["941735", "1771258", "2684254", "1680803"]
+    # `saptune note verify`: compliant, the same on every node, no override (3A9890).
+    verifications:
+      - { note_id: "1771258", note_version: "6", parameter: LIMIT_@sapsys_hard_nofile, compliant: true, expected_value: "@sapsys hard nofile 1048576", actual_value: "@sapsys hard nofile 1048576" }
+      - { note_id: "2684254", note_version: "26", parameter: kernel.numa_balancing, compliant: true, expected_value: "0", actual_value: "0" }
   os:
     # A test-only password, never a real one (790926).
     users:
