@@ -1,0 +1,537 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use barbecue::controller::{self, Config};
+use barbecue_core::api::{CallRecord, ExecRequest, ExecResponse, HostFiles, HostInfo, StateView};
+use serde_json::{Value, json};
+use std::fs;
+use std::net::SocketAddr;
+use std::path::Path;
+use std::time::Duration;
+use tempfile::TempDir;
+
+const SCENARIO: &str = r#"
+name: demo
+hosts:
+  - name: node01
+    ip: 10.10.0.11
+    sap_instances: ["00"]
+  - name: node02
+    ip: 10.10.0.12
+cluster:
+  name: hana_cluster
+  nodes: [node01, node02]
+  maintenance: false
+"#;
+
+const RULES: &str = r#"
+commands:
+  - id: crm-mon
+    command: crm_mon
+    args: { exact: ["-X"] }
+    template: crm.j2
+    counters: [crm]
+  - id: maintenance-on
+    command: crm
+    args: { exact: ["maintenance", "on"] }
+    stdout: "ok\n"
+    effects:
+      - set: { path: cluster.maintenance, value: true }
+  - id: uptime
+    command: uptime
+    stdout: "up\n"
+  - id: broken
+    command: broken
+    template: broken.j2
+files:
+  - id: motd
+    path: "/etc/motd-{{ host.name }}"
+    template: motd.j2
+  - id: maintenance-flag
+    path: /etc/maintenance
+    template: motd.j2
+    hosts: [node01]
+    when: model.cluster.maintenance
+    mode: 384
+soap:
+  - id: process-list
+    operation: GetProcessList
+    template: plist.j2
+"#;
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+struct Server {
+    base: String,
+    client: reqwest::Client,
+    _dir: TempDir,
+}
+
+impl Server {
+    async fn start() -> Server {
+        Server::start_with(Duration::from_secs(25)).await
+    }
+
+    async fn start_with(long_poll: Duration) -> Server {
+        let dir = TempDir::new().unwrap();
+        let scenario = dir.path().join("demo");
+        write(&scenario.join("scenario.yaml"), SCENARIO);
+        write(&scenario.join("rules.yaml"), RULES);
+        write(
+            &scenario.join("actions.yaml"),
+            "maintain:\n  - set: { path: cluster.maintenance, value: true }\n",
+        );
+        write(
+            &scenario.join("templates/crm.j2"),
+            "maintenance={{ model.cluster.maintenance }} host={{ host.name }} agent={{ host.agent_id }} calls={{ counters.crm | default(0) }}",
+        );
+        write(&scenario.join("templates/broken.j2"), "{{ nope.nothing }}");
+        write(
+            &scenario.join("templates/motd.j2"),
+            "hello {{ host.name }} {{ model.cluster.maintenance }}",
+        );
+        write(
+            &scenario.join("templates/plist.j2"),
+            "<SAPControl:GetProcessListResponse><instance>{{ extra.instance }}</instance></SAPControl:GetProcessListResponse>",
+        );
+        write(
+            &scenario.join("overrides/node01/uptime/-p"),
+            "raw override\n",
+        );
+        fs::create_dir_all(dir.path().join("templates")).unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr: SocketAddr = listener.local_addr().unwrap();
+        let config = Config {
+            scenario,
+            templates: dir.path().join("templates"),
+            salt: None,
+            listen: addr,
+            long_poll,
+        };
+        tokio::spawn(controller::serve(config, listener));
+        Server {
+            base: format!("http://{addr}"),
+            client: reqwest::Client::new(),
+            _dir: dir,
+        }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> T {
+        let response = self.client.get(self.url(path)).send().await.unwrap();
+        assert!(
+            response.status().is_success(),
+            "{path}: {}",
+            response.status()
+        );
+        response.json().await.unwrap()
+    }
+
+    async fn post<T: serde::de::DeserializeOwned>(&self, path: &str, body: Value) -> T {
+        let response = self
+            .client
+            .post(self.url(path))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            response.status().is_success(),
+            "{path}: {}",
+            response.status()
+        );
+        response.json().await.unwrap()
+    }
+
+    async fn exec(&self, host: &str, argv: &[&str]) -> ExecResponse {
+        let request = ExecRequest {
+            argv: argv.iter().map(ToString::to_string).collect(),
+            user: None,
+            stdin: None,
+        };
+        self.post(
+            &format!("/v1/hosts/{host}/exec"),
+            serde_json::to_value(request).unwrap(),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn healthz() {
+    let server = Server::start().await;
+    let response = server
+        .client
+        .get(server.url("/healthz"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.text().await.unwrap().trim(), "ok");
+}
+
+#[tokio::test]
+async fn exec_matches_rule() {
+    let server = Server::start().await;
+    let response = server.exec("node01", &["/usr/sbin/crm_mon", "-X"]).await;
+    assert_eq!(response.exit_code, 0);
+    assert_eq!(response.rule.as_deref(), Some("crm-mon"));
+    let hosts: Vec<HostInfo> = server.get("/v1/hosts").await;
+    let agent_id = &hosts[0].agent_id;
+    assert_eq!(
+        response.stdout,
+        format!("maintenance=False host=node01 agent={agent_id} calls=0")
+    );
+    // The counter named by the rule increments after each match.
+    let again = server.exec("node02", &["crm_mon", "-X"]).await;
+    assert!(again.stdout.ends_with("calls=1"), "{}", again.stdout);
+    let calls: Vec<CallRecord> = server.get("/v1/calls").await;
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].seq + 1, calls[1].seq);
+    assert_eq!(calls[0].host, "node01");
+    assert_eq!(calls[0].rule.as_deref(), Some("crm-mon"));
+    assert_eq!(calls[0].exit_code, Some(0));
+    assert!(
+        calls[0].at.ends_with('Z') && calls[0].at.contains('T'),
+        "{}",
+        calls[0].at
+    );
+}
+
+#[tokio::test]
+async fn exec_no_rule_is_127_and_unmatched() {
+    let server = Server::start().await;
+    let response = server.exec("node01", &["frobnicate", "--now"]).await;
+    assert_eq!(response.exit_code, 127);
+    assert_eq!(response.stderr, "barbecue: no rule for frobnicate --now");
+    assert_eq!(response.rule, None);
+    let calls: Vec<CallRecord> = server.get("/v1/calls?unmatched=true").await;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].rule, None);
+    assert_eq!(calls[0].exit_code, Some(127));
+}
+
+#[tokio::test]
+async fn exec_unknown_host_is_404() {
+    let server = Server::start().await;
+    let response = server
+        .client
+        .post(server.url("/v1/hosts/nope/exec"))
+        .json(&json!({"argv": ["uptime"], "user": null, "stdin": null}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
+}
+
+#[tokio::test]
+async fn exec_override_wins() {
+    let server = Server::start().await;
+    let overridden = server.exec("node01", &["uptime", "-p"]).await;
+    assert_eq!(overridden.stdout, "raw override\n");
+    assert_eq!(overridden.exit_code, 0);
+    let plain = server.exec("node02", &["uptime", "-p"]).await;
+    assert_eq!(plain.stdout, "up\n");
+}
+
+#[tokio::test]
+async fn exec_effect_changes_state() {
+    let server = Server::start().await;
+    let before: StateView = server.get("/v1/state").await;
+    assert_eq!(before.model["cluster"]["maintenance"], json!(false));
+    let response = server.exec("node01", &["crm", "maintenance", "on"]).await;
+    assert_eq!(response.stdout, "ok\n");
+    let after: StateView = server.get("/v1/state").await;
+    assert_eq!(after.model["cluster"]["maintenance"], json!(true));
+    assert!(after.generation > before.generation);
+    // Every node sees the change.
+    let other = server.exec("node02", &["crm_mon", "-X"]).await;
+    assert!(
+        other.stdout.starts_with("maintenance=True"),
+        "{}",
+        other.stdout
+    );
+}
+
+#[tokio::test]
+async fn actions_and_patches_change_state() {
+    let server = Server::start().await;
+    let missing = server
+        .client
+        .post(server.url("/v1/actions/nope"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
+    let view: StateView = server.post("/v1/actions/maintain", json!({})).await;
+    assert_eq!(view.model["cluster"]["maintenance"], json!(true));
+    let before = view.generation;
+    let view: StateView = server
+        .post(
+            "/v1/patches",
+            json!([{"set": {"path": "cluster.maintenance", "value": false}}]),
+        )
+        .await;
+    assert_eq!(view.model["cluster"]["maintenance"], json!(false));
+    assert!(view.generation > before);
+    let bad = server
+        .client
+        .post(server.url("/v1/patches"))
+        .json(&json!([{"set": {"path": "cluster.name.x.y", "value": 1}}]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 400);
+}
+
+#[tokio::test]
+async fn files_are_rendered_per_host() {
+    let server = Server::start().await;
+    let one: HostFiles = server.get("/v1/hosts/node01/files").await;
+    assert_eq!(one.files.len(), 1);
+    assert_eq!(one.files[0].path, "/etc/motd-node01");
+    assert_eq!(one.files[0].mode, 0o644);
+    let _: StateView = server
+        .post(
+            "/v1/patches",
+            json!([{"set": {"path": "cluster.maintenance", "value": true}}]),
+        )
+        .await;
+    let one: HostFiles = server.get("/v1/hosts/node01/files").await;
+    let two: HostFiles = server.get("/v1/hosts/node02/files").await;
+    assert_eq!(one.files.len(), 2);
+    assert_eq!(one.files[1].path, "/etc/maintenance");
+    assert_eq!(one.files[1].mode, 0o600);
+    assert_eq!(two.files.len(), 1);
+}
+
+#[tokio::test]
+async fn files_long_poll_wakes_on_patch() {
+    let server = Server::start().await;
+    let state: StateView = server.get("/v1/state").await;
+    let url = server.url(&format!(
+        "/v1/hosts/node01/files?after={}",
+        state.generation
+    ));
+    let client = server.client.clone();
+    let poll = tokio::spawn(async move {
+        client
+            .get(url)
+            .send()
+            .await
+            .unwrap()
+            .json::<HostFiles>()
+            .await
+            .unwrap()
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !poll.is_finished(),
+        "the poll must wait while nothing changes"
+    );
+    let _: StateView = server
+        .post(
+            "/v1/patches",
+            json!([{"set": {"path": "cluster.maintenance", "value": true}}]),
+        )
+        .await;
+    let files = tokio::time::timeout(Duration::from_secs(5), poll)
+        .await
+        .expect("the poll wakes after the patch")
+        .unwrap();
+    assert!(files.generation > state.generation);
+    assert_eq!(files.files.len(), 2);
+}
+
+#[tokio::test]
+async fn files_long_poll_times_out_with_current_files() {
+    let server = Server::start_with(Duration::from_millis(300)).await;
+    let state: StateView = server.get("/v1/state").await;
+    let files: HostFiles = server
+        .get(&format!(
+            "/v1/hosts/node01/files?after={}",
+            state.generation
+        ))
+        .await;
+    assert_eq!(files.generation, state.generation);
+}
+
+#[tokio::test]
+async fn reset_changes_identity() {
+    let server = Server::start().await;
+    let before: Vec<HostInfo> = server.get("/v1/hosts").await;
+    let state: StateView = server.get("/v1/state").await;
+    let files: HostFiles = server.get("/v1/hosts/node01/files").await;
+    server.exec("node01", &["crm_mon", "-X"]).await;
+    let view: StateView = server.post("/v1/reset", json!({"salt": "other"})).await;
+    assert_eq!(view.salt, "other");
+    assert!(view.generation > state.generation);
+    let after: Vec<HostInfo> = server.get("/v1/hosts").await;
+    assert_ne!(before[0].machine_id, after[0].machine_id);
+    assert_ne!(before[0].agent_id, after[0].agent_id);
+    assert_eq!(after[0].sap_instances, vec!["00".to_string()]);
+    assert!(after[1].sap_instances.is_empty());
+    let new_files: HostFiles = server.get("/v1/hosts/node01/files").await;
+    assert_eq!(new_files.identity_generation, files.identity_generation + 1);
+    // Counters reset, the call log stays.
+    let again = server.exec("node01", &["crm_mon", "-X"]).await;
+    assert!(again.stdout.ends_with("calls=0"), "{}", again.stdout);
+    let calls: Vec<CallRecord> = server.get("/v1/calls").await;
+    assert_eq!(calls.len(), 2);
+    let host: HostInfo = server.get("/v1/hosts/node01").await;
+    assert_eq!(host, after[0]);
+}
+
+#[tokio::test]
+async fn soap_wraps_envelope() {
+    let server = Server::start().await;
+    let request = r#"<?xml version="1.0"?>
+<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/">
+  <SOAP-ENV:Header/>
+  <SOAP-ENV:Body><SAPControl:GetProcessList xmlns:SAPControl="urn:SAPControl"/></SOAP-ENV:Body>
+</SOAP-ENV:Envelope>"#;
+    let response = server
+        .client
+        .post(server.url("/v1/hosts/node01/soap/00"))
+        .body(request)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert!(
+        response.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/xml")
+    );
+    let body = response.text().await.unwrap();
+    assert!(body.contains("<SOAP-ENV:Envelope"), "{body}");
+    assert!(
+        body.contains("http://schemas.xmlsoap.org/soap/envelope/"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<SOAP-ENV:Body><SAPControl:GetProcessListResponse><instance>00</instance>"),
+        "{body}"
+    );
+    let calls: Vec<CallRecord> = server.get("/v1/calls?kind=soap").await;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].summary, "00 GetProcessList");
+    assert_eq!(calls[0].rule.as_deref(), Some("process-list"));
+    let execs: Vec<CallRecord> = server.get("/v1/calls?kind=exec").await;
+    assert!(execs.is_empty());
+}
+
+#[tokio::test]
+async fn soap_unknown_operation_is_a_fault_and_unmatched() {
+    let server = Server::start().await;
+    let response = server
+        .client
+        .post(server.url("/v1/hosts/node01/soap/00"))
+        .body("<e:Envelope xmlns:e='x'><e:Body><Nope/></e:Body></e:Envelope>")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 500);
+    assert!(response.text().await.unwrap().contains("Fault"));
+    let calls: Vec<CallRecord> = server.get("/v1/calls?unmatched=true").await;
+    assert_eq!(calls.len(), 1);
+}
+
+#[tokio::test]
+async fn template_error_is_500_and_recorded() {
+    let server = Server::start().await;
+    let response = server
+        .client
+        .post(server.url("/v1/hosts/node01/exec"))
+        .json(&json!({"argv": ["broken"], "user": null, "stdin": null}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 500);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["template"], json!("broken.j2"));
+    assert!(body["error"].as_str().unwrap().contains("nope"), "{body}");
+    let calls: Vec<CallRecord> = server.get("/v1/calls").await;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].exit_code, None);
+    assert_eq!(calls[0].rule.as_deref(), Some("broken"));
+    // The controller keeps running.
+    let ok = server.exec("node01", &["uptime"]).await;
+    assert_eq!(ok.exit_code, 0);
+}
+
+#[tokio::test]
+async fn agent_config_503_then_yaml() {
+    let server = Server::start().await;
+    let response = server
+        .client
+        .get(server.url("/v1/hosts/node01/agent-config"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 503);
+    let put = server
+        .client
+        .put(server.url("/v1/agent-settings"))
+        .json(&json!({
+            "server_url": "http://web:4000",
+            "api_key": "secret",
+            "facts_service_url": "amqp://guest:guest@rabbitmq:5672",
+            "log_level": "debug"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put.status(), 204);
+    let response = server
+        .client
+        .get(server.url("/v1/hosts/node01/agent-config"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert!(
+        response.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/yaml")
+    );
+    let yaml: Value = serde_yaml_ng::from_str(&response.text().await.unwrap()).unwrap();
+    assert_eq!(
+        yaml,
+        json!({
+            "server-url": "http://web:4000",
+            "api-key": "secret",
+            "facts-service-url": "amqp://guest:guest@rabbitmq:5672",
+            "log-level": "debug"
+        })
+    );
+}
+
+#[tokio::test]
+async fn calls_filter_unmatched() {
+    let server = Server::start().await;
+    server.exec("node01", &["uptime"]).await;
+    server.exec("node01", &["nothing"]).await;
+    server.exec("node02", &["uptime"]).await;
+    let all: Vec<CallRecord> = server.get("/v1/calls").await;
+    assert_eq!(all.len(), 3);
+    let unmatched: Vec<CallRecord> = server.get("/v1/calls?unmatched=true").await;
+    assert_eq!(unmatched.len(), 1);
+    assert_eq!(unmatched[0].summary, "nothing");
+    let matched: Vec<CallRecord> = server.get("/v1/calls?unmatched=false").await;
+    assert_eq!(matched.len(), 2);
+    let node02: Vec<CallRecord> = server.get("/v1/calls?host=node02").await;
+    assert_eq!(node02.len(), 1);
+    let after: Vec<CallRecord> = server.get(&format!("/v1/calls?after={}", all[1].seq)).await;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].seq, all[2].seq);
+}

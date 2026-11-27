@@ -51,7 +51,7 @@ impl Renderer {
             .get_template(template)
             .with_context(|| format!("template {template}"))?;
         tmpl.render(template_context(ctx))
-        .with_context(|| format!("rendering template {template}"))
+            .with_context(|| format!("rendering template {template}"))
     }
 
     /// Renders an inline template string, for example a `FileRule.path`.

@@ -136,8 +136,20 @@ fn eval_when_evaluates_expressions() {
     let host = json!({"name": "node01"});
     let counters = BTreeMap::new();
     let ctx = context(&model, &host, &[], &counters);
-    assert!(renderer.eval_when("model.cluster.maintenance", &ctx).unwrap());
-    assert!(renderer.eval_when("model.cluster.dc == host.name", &ctx).unwrap());
-    assert!(!renderer.eval_when("not model.cluster.maintenance", &ctx).unwrap());
+    assert!(
+        renderer
+            .eval_when("model.cluster.maintenance", &ctx)
+            .unwrap()
+    );
+    assert!(
+        renderer
+            .eval_when("model.cluster.dc == host.name", &ctx)
+            .unwrap()
+    );
+    assert!(
+        !renderer
+            .eval_when("not model.cluster.maintenance", &ctx)
+            .unwrap()
+    );
     assert!(renderer.eval_when("model.nope", &ctx).is_err());
 }

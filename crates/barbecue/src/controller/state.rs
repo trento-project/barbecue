@@ -1,0 +1,618 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The live state: model, counters, generations, agent settings and the call log.
+
+use super::soap;
+use anyhow::Result;
+use barbecue_core::api::{
+    AgentSettings, CallKind, CallRecord, ExecRequest, ExecResponse, HostFiles, HostInfo,
+    RenderedFile, StateView,
+};
+use barbecue_core::identity::agent_id;
+use barbecue_core::model::{Patch, Scenario};
+use barbecue_core::patch;
+use barbecue_core::render::{RenderContext, Renderer};
+use barbecue_core::rules::override_path;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use serde_json::Value;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use tokio::sync::{RwLock, watch};
+use tokio::time::Instant;
+
+pub const CALL_LOG_CAPACITY: usize = 10_000;
+
+/// The rule id the call log shows for an answer that came from an override file.
+const OVERRIDE_RULE: &str = "override";
+
+#[derive(Debug)]
+pub enum ApiError {
+    NotFound(String),
+    BadRequest(String),
+    Unavailable(String),
+    Template { template: String, error: String },
+    Internal(String),
+}
+
+impl ApiError {
+    fn template(template: &str, error: &anyhow::Error) -> ApiError {
+        ApiError::Template {
+            template: template.to_string(),
+            error: format!("{error:#}"),
+        }
+    }
+}
+
+pub enum SoapOutcome {
+    Response(String),
+    NoRule(String),
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct ResetRequest {
+    pub scenario: Option<PathBuf>,
+    pub salt: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct CallFilter {
+    pub after: Option<u64>,
+    pub host: Option<String>,
+    pub kind: Option<String>,
+    pub unmatched: Option<bool>,
+}
+
+/// A ring buffer of the most recent calls, with increasing sequence numbers.
+pub struct CallLog {
+    capacity: usize,
+    next_seq: u64,
+    records: VecDeque<CallRecord>,
+}
+
+impl CallLog {
+    pub fn new(capacity: usize) -> CallLog {
+        CallLog {
+            capacity,
+            next_seq: 1,
+            records: VecDeque::new(),
+        }
+    }
+
+    pub fn push(
+        &mut self,
+        host: &str,
+        kind: CallKind,
+        summary: String,
+        rule: Option<String>,
+        exit_code: Option<i32>,
+    ) {
+        if self.records.len() == self.capacity {
+            self.records.pop_front();
+        }
+        let at = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
+        self.records.push_back(CallRecord {
+            seq: self.next_seq,
+            at,
+            host: host.to_string(),
+            kind,
+            summary,
+            rule,
+            exit_code,
+        });
+        self.next_seq += 1;
+    }
+
+    pub fn query(&self, filter: &CallFilter) -> Vec<CallRecord> {
+        self.records
+            .iter()
+            .filter(|r| filter.after.is_none_or(|after| r.seq > after))
+            .filter(|r| filter.host.as_ref().is_none_or(|h| &r.host == h))
+            .filter(|r| {
+                filter.kind.as_ref().is_none_or(|k| {
+                    let name = match r.kind {
+                        CallKind::Exec => "exec",
+                        CallKind::Soap => "soap",
+                    };
+                    k.eq_ignore_ascii_case(name)
+                })
+            })
+            .filter(|r| filter.unmatched.is_none_or(|u| r.rule.is_none() == u))
+            .cloned()
+            .collect()
+    }
+}
+
+struct Live {
+    scenario: Scenario,
+    renderer: Renderer,
+    model: Value,
+    counters: BTreeMap<String, u64>,
+    salt: String,
+    generation: u64,
+    identity_generation: u64,
+    settings: Option<AgentSettings>,
+    calls: CallLog,
+    changed: watch::Sender<u64>,
+}
+
+/// The shared controller. One lock guards the live state, so the effects of one request
+/// apply as a unit before its response is built.
+pub struct Controller {
+    live: RwLock<Live>,
+    changed: watch::Sender<u64>,
+    templates: PathBuf,
+    long_poll: Duration,
+}
+
+fn load(
+    scenario_dir: &Path,
+    templates: &Path,
+    salt: Option<&str>,
+) -> Result<(Scenario, Renderer, String)> {
+    let scenario = Scenario::load(scenario_dir, templates, salt)?;
+    let renderer = Renderer::new(templates, scenario_dir)?;
+    let salt = salt.unwrap_or(&scenario.name).to_string();
+    Ok((scenario, renderer, salt))
+}
+
+impl Controller {
+    pub fn load(
+        scenario_dir: &Path,
+        templates: &Path,
+        salt: Option<&str>,
+        long_poll: Duration,
+    ) -> Result<Controller> {
+        let (scenario, renderer, salt) = load(scenario_dir, templates, salt)?;
+        let (changed, _) = watch::channel(1);
+        let live = Live {
+            model: scenario.model.clone(),
+            scenario,
+            renderer,
+            counters: BTreeMap::new(),
+            salt,
+            generation: 1,
+            identity_generation: 1,
+            settings: None,
+            calls: CallLog::new(CALL_LOG_CAPACITY),
+            changed: changed.clone(),
+        };
+        Ok(Controller {
+            live: RwLock::new(live),
+            changed,
+            templates: templates.to_path_buf(),
+            long_poll,
+        })
+    }
+
+    pub async fn state(&self) -> StateView {
+        self.live.read().await.view()
+    }
+
+    pub async fn action(&self, name: &str) -> Result<StateView, ApiError> {
+        let mut live = self.live.write().await;
+        let patches = live
+            .scenario
+            .actions
+            .get(name)
+            .cloned()
+            .ok_or_else(|| ApiError::NotFound(format!("no action named {name:?}")))?;
+        live.apply_patches(&patches)
+            .map_err(|e| ApiError::BadRequest(format!("action {name}: {e:#}")))?;
+        Ok(live.view())
+    }
+
+    pub async fn patches(&self, patches: &[Patch]) -> Result<StateView, ApiError> {
+        let mut live = self.live.write().await;
+        live.apply_patches(patches)
+            .map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
+        Ok(live.view())
+    }
+
+    /// Reloads the scenario. Without `scenario` the current folder and salt stay. With a
+    /// new `scenario` and no `salt`, the salt defaults to the scenario name.
+    pub async fn reset(&self, request: ResetRequest) -> Result<StateView, ApiError> {
+        let mut live = self.live.write().await;
+        let (dir, salt) = match request.scenario {
+            Some(dir) => (dir, request.salt),
+            None => (
+                live.scenario.dir.clone(),
+                request.salt.or_else(|| Some(live.salt.clone())),
+            ),
+        };
+        let (scenario, renderer, salt) = load(&dir, &self.templates, salt.as_deref())
+            .map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
+        live.model = scenario.model.clone();
+        live.scenario = scenario;
+        live.renderer = renderer;
+        live.salt = salt;
+        live.counters.clear();
+        live.identity_generation += 1;
+        live.bump();
+        Ok(live.view())
+    }
+
+    pub async fn hosts(&self) -> Vec<HostInfo> {
+        self.live.read().await.hosts()
+    }
+
+    pub async fn host(&self, name: &str) -> Result<HostInfo, ApiError> {
+        self.live.read().await.host_info(name)
+    }
+
+    /// Answers at once when the generation is above `after`, else waits for a change.
+    pub async fn files(&self, host: &str, after: u64) -> Result<HostFiles, ApiError> {
+        let mut changes = self.changed.subscribe();
+        let deadline = Instant::now() + self.long_poll;
+        loop {
+            {
+                let live = self.live.read().await;
+                live.host_object(host)?;
+                if live.generation > after {
+                    return live.files(host);
+                }
+            }
+            match tokio::time::timeout_at(deadline, changes.changed()).await {
+                Ok(Ok(())) => {}
+                _ => return self.live.read().await.files(host),
+            }
+        }
+    }
+
+    pub async fn exec(&self, host: &str, request: ExecRequest) -> Result<ExecResponse, ApiError> {
+        self.live.write().await.exec(host, request)
+    }
+
+    pub async fn soap(
+        &self,
+        host: &str,
+        instance: &str,
+        xml: &str,
+    ) -> Result<SoapOutcome, ApiError> {
+        self.live.write().await.soap(host, instance, xml)
+    }
+
+    pub async fn agent_config(&self, host: &str) -> Result<String, ApiError> {
+        let live = self.live.read().await;
+        live.host_object(host)?;
+        let settings = live
+            .settings
+            .as_ref()
+            .ok_or_else(|| ApiError::Unavailable("the agent settings are not set yet".into()))?;
+        let config = BTreeMap::from([
+            ("server-url", settings.server_url.as_str()),
+            ("api-key", settings.api_key.as_str()),
+            ("facts-service-url", settings.facts_service_url.as_str()),
+            ("log-level", settings.log_level.as_str()),
+        ]);
+        serde_yaml_ng::to_string(&config).map_err(|e| ApiError::Internal(e.to_string()))
+    }
+
+    pub async fn set_agent_settings(&self, settings: AgentSettings) {
+        let mut live = self.live.write().await;
+        live.settings = Some(settings);
+        live.bump();
+    }
+
+    pub async fn calls(&self, filter: &CallFilter) -> Vec<CallRecord> {
+        self.live.read().await.calls.query(filter)
+    }
+}
+
+impl Live {
+    fn bump(&mut self) {
+        self.generation += 1;
+        self.changed.send_replace(self.generation);
+    }
+
+    fn view(&self) -> StateView {
+        StateView {
+            scenario: self.scenario.name.clone(),
+            salt: self.salt.clone(),
+            generation: self.generation,
+            model: self.model.clone(),
+        }
+    }
+
+    /// Applies all patches or none.
+    fn apply_patches(&mut self, patches: &[Patch]) -> Result<()> {
+        let mut model = self.model.clone();
+        for p in patches {
+            patch::apply(&mut model, p)?;
+        }
+        self.model = model;
+        self.bump();
+        Ok(())
+    }
+
+    fn host_object(&self, name: &str) -> Result<&Value, ApiError> {
+        self.model
+            .get("hosts")
+            .and_then(Value::as_array)
+            .and_then(|hosts| {
+                hosts
+                    .iter()
+                    .find(|h| h.get("name").and_then(Value::as_str) == Some(name))
+            })
+            .ok_or_else(|| ApiError::NotFound(format!("no host named {name:?}")))
+    }
+
+    /// The model's host object plus its `agent_id`, as templates see it.
+    fn host_context(&self, name: &str) -> Result<Value, ApiError> {
+        let mut host = self.host_object(name)?.clone();
+        let machine_id = host
+            .get("machine_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        host["agent_id"] = Value::from(agent_id(machine_id));
+        Ok(host)
+    }
+
+    fn host_info(&self, name: &str) -> Result<HostInfo, ApiError> {
+        let host = self.host_context(name)?;
+        let text = |key: &str| {
+            host.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        Ok(HostInfo {
+            name: text("name"),
+            ip: text("ip"),
+            machine_id: text("machine_id"),
+            agent_id: text("agent_id"),
+            sap_instances: host
+                .get("sap_instances")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|i| i.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        })
+    }
+
+    fn hosts(&self) -> Vec<HostInfo> {
+        self.model
+            .get("hosts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|h| h.get("name").and_then(Value::as_str))
+            .filter_map(|name| self.host_info(name).ok())
+            .collect()
+    }
+
+    fn files(&self, host: &str) -> Result<HostFiles, ApiError> {
+        let host_value = self.host_context(host)?;
+        let ctx = RenderContext {
+            model: &self.model,
+            host: &host_value,
+            args: &[],
+            counters: &self.counters,
+            extra: Value::Null,
+        };
+        let mut files = Vec::new();
+        for rule in &self.scenario.rules.files {
+            if rule
+                .hosts
+                .as_ref()
+                .is_some_and(|hosts| !hosts.iter().any(|h| h == host))
+            {
+                continue;
+            }
+            if let Some(when) = &rule.when {
+                let on = self
+                    .renderer
+                    .eval_when(when, &ctx)
+                    .map_err(|e| ApiError::template(&format!("{}:when", rule.id), &e))?;
+                if !on {
+                    continue;
+                }
+            }
+            let path = self
+                .renderer
+                .render_str(&rule.path, &ctx)
+                .map_err(|e| ApiError::template(&format!("{}:path", rule.id), &e))?;
+            let content = self
+                .renderer
+                .render(&rule.template, &ctx)
+                .map_err(|e| ApiError::template(&rule.template, &e))?;
+            files.push(RenderedFile {
+                path,
+                content_b64: STANDARD.encode(content),
+                mode: rule.mode,
+            });
+        }
+        Ok(HostFiles {
+            generation: self.generation,
+            identity_generation: self.identity_generation,
+            files,
+        })
+    }
+
+    fn exec(&mut self, host: &str, request: ExecRequest) -> Result<ExecResponse, ApiError> {
+        let host_value = self.host_context(host)?;
+        let Some(program) = request.argv.first() else {
+            return Err(ApiError::BadRequest("argv is empty".into()));
+        };
+        let summary = request.argv.join(" ");
+        let command = Path::new(program)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(program)
+            .to_string();
+
+        let raw = override_path(&self.scenario.dir, host, &command, &request.argv[1..]);
+        if raw.is_file()
+            && let Ok(stdout) = std::fs::read_to_string(&raw)
+        {
+            self.calls.push(
+                host,
+                CallKind::Exec,
+                summary,
+                Some(OVERRIDE_RULE.into()),
+                Some(0),
+            );
+            return Ok(ExecResponse {
+                stdout,
+                stderr: String::new(),
+                exit_code: 0,
+                rule: Some(OVERRIDE_RULE.into()),
+            });
+        }
+
+        let rule = self
+            .scenario
+            .rules
+            .match_command(host, &request.argv, request.user.as_deref())
+            .cloned();
+        let Some(rule) = rule else {
+            self.calls
+                .push(host, CallKind::Exec, summary.clone(), None, Some(127));
+            return Ok(ExecResponse {
+                stdout: String::new(),
+                stderr: format!("barbecue: no rule for {summary}"),
+                exit_code: 127,
+                rule: None,
+            });
+        };
+
+        let outcome = self.run_command_rule(&rule, &host_value, &request);
+        match outcome {
+            Ok(stdout) => {
+                self.finish(&rule.effects, &rule.counters)
+                    .inspect_err(|_| {
+                        self.calls.push(
+                            host,
+                            CallKind::Exec,
+                            summary.clone(),
+                            Some(rule.id.clone()),
+                            None,
+                        );
+                    })?;
+                self.calls.push(
+                    host,
+                    CallKind::Exec,
+                    summary,
+                    Some(rule.id.clone()),
+                    Some(rule.exit_code),
+                );
+                Ok(ExecResponse {
+                    stdout,
+                    stderr: rule.stderr.clone().unwrap_or_default(),
+                    exit_code: rule.exit_code,
+                    rule: Some(rule.id),
+                })
+            }
+            Err(error) => {
+                self.calls
+                    .push(host, CallKind::Exec, summary, Some(rule.id), None);
+                Err(error)
+            }
+        }
+    }
+
+    fn run_command_rule(
+        &self,
+        rule: &barbecue_core::model::CommandRule,
+        host: &Value,
+        request: &ExecRequest,
+    ) -> Result<String, ApiError> {
+        match (&rule.template, &rule.stdout) {
+            (Some(template), _) => {
+                let ctx = RenderContext {
+                    model: &self.model,
+                    host,
+                    args: &request.argv[1..],
+                    counters: &self.counters,
+                    extra: serde_json::json!({"user": request.user, "stdin": request.stdin}),
+                };
+                self.renderer
+                    .render(template, &ctx)
+                    .map_err(|e| ApiError::template(template, &e))
+            }
+            (None, Some(stdout)) => Ok(stdout.clone()),
+            (None, None) => Ok(String::new()),
+        }
+    }
+
+    /// Applies the effects of a rule in order, then increments its counters.
+    fn finish(&mut self, effects: &[Patch], counters: &[String]) -> Result<(), ApiError> {
+        if effects.is_empty() && counters.is_empty() {
+            return Ok(());
+        }
+        let mut model = self.model.clone();
+        for effect in effects {
+            patch::apply(&mut model, effect)
+                .map_err(|e| ApiError::Internal(format!("applying an effect: {e:#}")))?;
+        }
+        self.model = model;
+        for name in counters {
+            *self.counters.entry(name.clone()).or_insert(0) += 1;
+        }
+        self.bump();
+        Ok(())
+    }
+
+    fn soap(&mut self, host: &str, instance: &str, xml: &str) -> Result<SoapOutcome, ApiError> {
+        let host_value = self.host_context(host)?;
+        let operation = soap::operation(xml).map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
+        let summary = format!("{instance} {operation}");
+        let rule = self
+            .scenario
+            .rules
+            .soap
+            .iter()
+            .find(|r| r.operation == operation)
+            .cloned();
+        let Some(rule) = rule else {
+            self.calls.push(host, CallKind::Soap, summary, None, None);
+            return Ok(SoapOutcome::NoRule(operation));
+        };
+        let ctx = RenderContext {
+            model: &self.model,
+            host: &host_value,
+            args: &[],
+            counters: &self.counters,
+            extra: serde_json::json!({"instance": instance, "operation": operation}),
+        };
+        let rendered = self.renderer.render(&rule.template, &ctx);
+        let element = match rendered {
+            Ok(element) => element,
+            Err(e) => {
+                self.calls
+                    .push(host, CallKind::Soap, summary, Some(rule.id), None);
+                return Err(ApiError::template(&rule.template, &e));
+            }
+        };
+        self.finish(&rule.effects, &[])?;
+        self.calls
+            .push(host, CallKind::Soap, summary, Some(rule.id), None);
+        Ok(SoapOutcome::Response(soap::envelope(&element)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_call_log_keeps_the_newest_records() {
+        let mut log = CallLog::new(3);
+        for i in 0..5 {
+            log.push("h", CallKind::Exec, format!("c{i}"), None, Some(0));
+        }
+        let all = log.query(&CallFilter::default());
+        assert_eq!(all.iter().map(|r| r.seq).collect::<Vec<_>>(), [3, 4, 5]);
+        assert_eq!(all[0].summary, "c2");
+    }
+}

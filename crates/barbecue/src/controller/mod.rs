@@ -1,0 +1,59 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The controller: the HTTP service that owns the live state of a scenario.
+
+mod routes;
+mod soap;
+mod state;
+
+use anyhow::{Context, Result};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+pub use state::Controller;
+
+/// How long a files request waits for a change before it answers with the current files.
+pub const LONG_POLL: Duration = Duration::from_secs(25);
+
+pub struct Config {
+    pub scenario: PathBuf,
+    pub templates: PathBuf,
+    pub salt: Option<String>,
+    pub listen: SocketAddr,
+    pub long_poll: Duration,
+}
+
+/// Loads the scenario and serves the API on an already bound listener.
+pub async fn serve(config: Config, listener: tokio::net::TcpListener) -> Result<()> {
+    axum::serve(listener, app(&config)?)
+        .await
+        .context("serving the controller API")
+}
+
+/// Binds the configured address and serves until Ctrl-C.
+pub async fn run(config: Config) -> Result<()> {
+    let app = app(&config)?;
+    let listener = tokio::net::TcpListener::bind(config.listen)
+        .await
+        .with_context(|| format!("binding {}", config.listen))?;
+    tracing::info!("controller listening on {}", listener.local_addr()?);
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await
+        .context("serving the controller API")
+}
+
+fn app(config: &Config) -> Result<axum::Router> {
+    let controller = Controller::load(
+        &config.scenario,
+        &config.templates,
+        config.salt.as_deref(),
+        config.long_poll,
+    )?;
+    Ok(routes::router(Arc::new(controller)))
+}
