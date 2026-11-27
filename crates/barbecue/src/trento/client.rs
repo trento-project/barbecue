@@ -221,11 +221,29 @@ impl Trento {
     }
 }
 
-/// What an operation runs on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What an operation runs on, with the web IDs.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OperationTarget {
-    Cluster,
-    Host,
+    Cluster(String),
+    Host(String),
+    /// One host of a cluster.
+    ClusterHost {
+        cluster: String,
+        host: String,
+    },
+}
+
+impl OperationTarget {
+    /// The path below `/api/v1` that the operations of the target hang from.
+    fn path(&self) -> String {
+        match self {
+            OperationTarget::Cluster(id) => format!("clusters/{id}"),
+            OperationTarget::Host(id) => format!("hosts/{id}"),
+            OperationTarget::ClusterHost { cluster, host } => {
+                format!("clusters/{cluster}/hosts/{host}")
+            }
+        }
+    }
 }
 
 impl Trento {
@@ -263,23 +281,20 @@ impl Trento {
     }
 
     /// Requests an operation and returns its `operation_id`:
-    /// `POST /api/v1/clusters/:id/operations/<operation>` or
-    /// `POST /api/v1/hosts/:id/operations/<operation>` (web 3.2.0 router, one route per value
-    /// of the `*Operations` enums; the body holds the parameters, the answer is 202).
+    /// `POST /api/v1/clusters/:id/operations/<operation>`,
+    /// `POST /api/v1/hosts/:id/operations/<operation>` or
+    /// `POST /api/v1/clusters/:id/hosts/:host_id/operations/<operation>` (web 3.2.0 router, one
+    /// route per value of the `*Operations` enums; the body holds the parameters, the answer
+    /// is 202).
     pub async fn request_operation(
         &self,
-        target: OperationTarget,
-        id: &str,
+        target: &OperationTarget,
         operation: &str,
         params: &Value,
     ) -> Result<String> {
-        let kind = match target {
-            OperationTarget::Cluster => "clusters",
-            OperationTarget::Host => "hosts",
-        };
         let answer = self
             .post(
-                &format!("/api/v1/{kind}/{id}/operations/{operation}"),
+                &format!("/api/v1/{}/operations/{operation}", target.path()),
                 params,
             )
             .await?;

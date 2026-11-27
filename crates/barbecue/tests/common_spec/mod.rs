@@ -103,6 +103,10 @@ impl Mock {
             .route("/api/v1/clusters/{id}/operations/{op}", post(web_operation))
             .route("/api/v1/hosts/{id}/operations/{op}", post(web_operation))
             .route(
+                "/api/v1/clusters/{id}/hosts/{host}/operations/{op}",
+                post(web_operation),
+            )
+            .route(
                 "/api/v2/checks/groups/{id}/executions/last",
                 get(last_execution),
             )
