@@ -6,12 +6,12 @@
 use super::soap;
 use crate::stack::compose::Subnet;
 use anyhow::{Context as _, Result};
+use barbecue_core::agent;
 use barbecue_core::api::{
     AgentSettings, CallKind, CallRecord, CollectedPayload, EffectFailure, ExecRequest,
     ExecResponse, HostFiles, HostInfo, HostNetwork, StateView,
 };
 use barbecue_core::deferred::{self, Applied, Deferred, Failure, Pending};
-use barbecue_core::identity::agent_id;
 use barbecue_core::model::{Effect, MetadataRule, Patch, Scenario};
 use barbecue_core::patch;
 use barbecue_core::render::{RenderContext, Renderer};
@@ -683,7 +683,7 @@ impl Live {
         Ok(())
     }
 
-    /// The model host whose machine ID gives this agent ID.
+    /// The model host with this agent ID: its forced ID, or the ID of its machine ID.
     fn host_of_agent(&self, agent: &str) -> Option<String> {
         self.hosts()
             .into_iter()
@@ -706,11 +706,7 @@ impl Live {
     /// The model's host object plus its `agent_id`, as templates see it.
     fn host_context(&self, name: &str) -> Result<Value, ApiError> {
         let mut host = self.host_object(name)?.clone();
-        let machine_id = host
-            .get("machine_id")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        host["agent_id"] = Value::from(agent_id(machine_id));
+        host["agent_id"] = Value::from(agent::agent_id_of(&host));
         Ok(host)
     }
 
@@ -738,6 +734,7 @@ impl Live {
                 })
                 .unwrap_or_default(),
             synced_generation: None,
+            agent: agent::launch_of(&host),
         })
     }
 

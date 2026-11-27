@@ -3,7 +3,7 @@
 
 //! Runs specs: reset with the spec's salt, wait for the hosts, then given, when, then.
 
-use super::model::{Phase, PlannedStep, Spec};
+use super::model::{Phase, PlannedStep, Spec, StackKind};
 use super::report::{Report, SpecResult, Status, StepResult, StepStatus};
 use super::steps::{self, Env, Fail, Scope};
 use crate::stack::ControllerClient;
@@ -20,6 +20,10 @@ pub struct Options {
     /// How long an `act` or `patch` step waits for every host to apply the new files.
     pub sync_timeout: Duration,
     pub sync_every: Duration,
+    /// How long `select_checks` waits for web to store the selection, and how long
+    /// `start_checks` retries web's "no checks selected" answer, and how often they look.
+    pub checks_timeout: Duration,
+    pub checks_every: Duration,
     pub fail_fast: bool,
     /// Run only the specs whose name or file contains this text, ignoring case.
     pub filter: Option<String>,
@@ -34,6 +38,8 @@ impl Default for Options {
             setup_every: Duration::from_secs(2),
             sync_timeout: Duration::from_secs(10),
             sync_every: Duration::from_millis(100),
+            checks_timeout: Duration::from_secs(10),
+            checks_every: Duration::from_millis(250),
             fail_fast: false,
             filter: None,
             progress: false,
@@ -43,7 +49,8 @@ impl Default for Options {
 
 pub struct Runner<'a> {
     controller: &'a ControllerClient,
-    trento: &'a Trento,
+    /// `None` on a collector stack.
+    trento: Option<&'a Trento>,
     options: Options,
 }
 
@@ -73,6 +80,12 @@ where
                 return Err(StepError {
                     message,
                     infra: false,
+                });
+            }
+            Err(Fail::Broken(message)) => {
+                return Err(StepError {
+                    message,
+                    infra: true,
                 });
             }
             Err(Fail::Retry(message)) => (message, false),
@@ -105,6 +118,7 @@ fn millis(d: Duration) -> u64 {
 }
 
 impl<'a> Runner<'a> {
+    /// A runner for a stack with a Trento server.
     pub fn new(
         controller: &'a ControllerClient,
         trento: &'a Trento,
@@ -112,8 +126,25 @@ impl<'a> Runner<'a> {
     ) -> Runner<'a> {
         Runner {
             controller,
-            trento,
+            trento: Some(trento),
             options,
+        }
+    }
+
+    /// A runner for a collector stack: no Trento server, the controller keeps the payloads.
+    pub fn collector(controller: &'a ControllerClient, options: Options) -> Runner<'a> {
+        Runner {
+            controller,
+            trento: None,
+            options,
+        }
+    }
+
+    fn stack(&self) -> StackKind {
+        if self.trento.is_some() {
+            StackKind::Server
+        } else {
+            StackKind::Collector
         }
     }
 
@@ -158,6 +189,8 @@ impl<'a> Runner<'a> {
             trento: self.trento,
             sync_timeout: self.options.sync_timeout,
             sync_every: self.options.sync_every,
+            checks_timeout: self.options.checks_timeout,
+            checks_every: self.options.checks_every,
         };
         let mut steps = Vec::new();
         let mut status = Status::Passed;
@@ -170,8 +203,12 @@ impl<'a> Runner<'a> {
             .chain(&spec.when)
             .chain(&spec.then)
             .collect();
+        let waits_for = match spec.stack {
+            StackKind::Server => "the hosts",
+            StackKind::Collector => "the host payloads",
+        };
         let label = format!(
-            "setup: reset to {} with salt {salt}, wait for the hosts",
+            "setup: reset to {} with salt {salt}, wait for {waits_for}",
             spec.scenario_name()
         );
         let scope = match setup {
@@ -260,8 +297,22 @@ impl<'a> Runner<'a> {
     }
 
     /// Resets the controller with the spec's salt, then waits until every host of the model
-    /// is registered in Trento with a passing heartbeat. Part of `given`.
+    /// is registered in Trento with a passing heartbeat, or on a collector stack until every
+    /// host has sent its host payload. Part of `given`.
     async fn setup(&self, env: &Env<'_>, spec: &Spec, salt: &str) -> Result<Scope, String> {
+        match (spec.stack, self.stack()) {
+            (StackKind::Collector, StackKind::Server) => {
+                return Err(
+                    "the spec has `stack: collector`, and this stack has a Trento server: run it on a stack from `barbecue up --collector`".into(),
+                );
+            }
+            (StackKind::Server, StackKind::Collector) => {
+                return Err(
+                    "the spec needs a Trento server, and this is a collector stack: add `stack: collector` to the spec or run it on a stack with a server".into(),
+                );
+            }
+            _ => {}
+        }
         let state = self
             .controller
             .reset(&spec.scenario_name(), salt)
@@ -277,6 +328,10 @@ impl<'a> Runner<'a> {
             .await
             .map_err(|e| format!("reading the calls from the controller: {e:#}"))?;
         let scope = Scope::new(salt.to_string(), hosts, state.model, baseline);
+        if spec.stack == StackKind::Collector {
+            self.wait_for_host_payloads(&scope).await?;
+            return Ok(scope);
+        }
         eventually(self.options.setup_timeout, self.options.setup_every, || async {
             let found = steps::registered_hosts(env, &scope).await?;
             let passing = found
@@ -296,6 +351,41 @@ impl<'a> Runner<'a> {
         .await
         .map_err(|e| format!("waiting for the hosts of the spec: {}", e.message))?;
         Ok(scope)
+    }
+
+    /// The reset empties the payloads of the controller: waits until every host of the scope
+    /// has sent its host payload again.
+    async fn wait_for_host_payloads(&self, scope: &Scope) -> Result<(), String> {
+        eventually(
+            self.options.setup_timeout,
+            self.options.setup_every,
+            || async {
+                let collected = self.controller.collected().await.map_err(|e| {
+                    Fail::Infra(format!("reading the payloads from the controller: {e:#}"))
+                })?;
+                let waiting: Vec<&str> = scope
+                    .hosts
+                    .iter()
+                    .filter(|h| {
+                        !collected.iter().any(|c| {
+                            c.host.as_deref() == Some(h.name.as_str())
+                                && c.discovery_type == "host_discovery"
+                        })
+                    })
+                    .map(|h| h.name.as_str())
+                    .collect();
+                if waiting.is_empty() {
+                    Ok(())
+                } else {
+                    Err(Fail::Retry(format!(
+                        "no host payload yet from {}",
+                        waiting.join(", ")
+                    )))
+                }
+            },
+        )
+        .await
+        .map_err(|e| format!("waiting for the host payloads of the spec: {}", e.message))
     }
 
     /// An assertion polls. An action runs once.

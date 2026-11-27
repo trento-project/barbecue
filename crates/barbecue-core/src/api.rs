@@ -51,13 +51,38 @@ pub struct HostInfo {
     pub name: String,
     pub ip: String,
     pub machine_id: String,
-    /// UUIDv5 of the machine ID in the agent namespace, see `identity::agent_id`.
+    /// The ID the agent reports: `agent.force_id` of the model, or else the UUIDv5 of the
+    /// machine ID in the agent namespace (see `agent::agent_id_of`).
     pub agent_id: String,
     pub sap_instances: Vec<String>,
     /// The generation whose files the host has on disk: the last `after` it sent on the files
     /// long poll. `None` until the host has polled.
     #[serde(default)]
     pub synced_generation: Option<u64>,
+    /// What fakehost sets up before it starts the agent of the host.
+    #[serde(default)]
+    pub agent: AgentLaunch,
+}
+
+/// What fakehost sets up before it starts `trento-agent start`, from the host model (see
+/// `agent::launch_of`). Everything is optional: the default is a plain start.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentLaunch {
+    /// `--force-agent-id <id>` (agent v3.2.0 `cmd/start.go`, a hidden flag that
+    /// `cmd/config.go` reads before it derives the ID from /etc/machine-id). From
+    /// `agent.force_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub force_id: Option<String>,
+    /// `HOST_PROC=<folder>` for the agent process only. gopsutil reads cpuinfo, meminfo and
+    /// stat from there. Set when the model has `hardware`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_proc: Option<String>,
+    /// `--prometheus-node-exporter-target`. From `agent.prometheus.target`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prometheus_target: Option<String>,
+    /// `--prometheus-exporter-name`. From `agent.prometheus.exporter_name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prometheus_exporter_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

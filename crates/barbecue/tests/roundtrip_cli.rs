@@ -276,3 +276,54 @@ async fn a_stack_that_is_not_a_collector_is_exit_2_at_once() {
     assert!(error.contains("collector"), "{error}");
     assert!(start.elapsed() < Duration::from_secs(10), "{error}");
 }
+
+/// `--types` compares only those discovery types and waits only for them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn types_limit_the_comparison() {
+    let stack = Stack::start().await;
+    for (host, agent) in [
+        ("vmangi01", "851a4dd3-9693-44c3-a40b-b32d22872e74"),
+        ("vmangi02", "4b67842f-ccf7-46a4-a344-9e918648b117"),
+    ] {
+        let fixture: Value = serde_json::from_str(
+            &fs::read_to_string(fixture_dir().join(format!("{agent}_host_discovery.json")))
+                .unwrap(),
+        )
+        .unwrap();
+        stack
+            .post(host, "host_discovery", &fixture["payload"])
+            .await;
+    }
+    let only_hosts = stack
+        .roundtrip(&["--types", "host_discovery", "--wait", "5s", "--json"])
+        .await;
+    assert_eq!(only_hosts.status.code(), Some(0), "{}", stderr(&only_hosts));
+    let report: Value = serde_json::from_slice(&only_hosts.stdout).unwrap();
+    assert_eq!(report["payloads"].as_array().unwrap().len(), 2);
+
+    // The host files still map the agents to hosts when their type is not compared.
+    let cloud: Value = serde_json::from_str(
+        &fs::read_to_string(
+            fixture_dir().join("4b67842f-ccf7-46a4-a344-9e918648b117_cloud_discovery.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    stack
+        .post("vmangi02", "cloud_discovery", &cloud["payload"])
+        .await;
+    let only_cloud = stack
+        .roundtrip(&["--types", "cloud_discovery", "--wait", "5s", "--json"])
+        .await;
+    assert_eq!(only_cloud.status.code(), Some(0), "{}", stderr(&only_cloud));
+    let report: Value = serde_json::from_slice(&only_cloud.stdout).unwrap();
+    assert_eq!(report["payloads"].as_array().unwrap().len(), 1);
+
+    let typo = stack.roundtrip(&["--types", "host"]).await;
+    assert_eq!(typo.status.code(), Some(2));
+    assert!(
+        stderr(&typo).contains("host_discovery"),
+        "{}",
+        stderr(&typo)
+    );
+}

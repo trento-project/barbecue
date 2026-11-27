@@ -51,6 +51,20 @@ struct Inner {
     synced: HashMap<String, Option<u64>>,
     /// Answers 500 to a select of an empty check list.
     fail_deselect: bool,
+    /// The check selection web reports per cluster id in `GET /api/v2/clusters`.
+    selected: HashMap<String, Vec<String>>,
+    /// A selection that web stored but does not report yet: (cluster id, checks, cluster
+    /// reads left before it shows). Web 3.2.0 projects the selection after it answers.
+    pending_selection: Option<(String, Vec<String>, u32)>,
+    /// How many cluster reads after a select still show the old selection.
+    selection_lag: u32,
+    /// `request_execution` answers 422 "No checks were selected" this many times first.
+    start_rejections: u32,
+    /// `request_execution` answers 422 with this message this many times first.
+    start_other_422: Option<(u32, String)>,
+    /// Like web 3.2.0: `request_execution` answers 422 "No checks were selected" while the
+    /// cluster reports no selection.
+    start_needs_selection: bool,
 }
 
 #[derive(Clone)]
@@ -74,6 +88,7 @@ fn hosts_of(salt: &str) -> Vec<HostInfo> {
                 machine_id: id,
                 sap_instances: vec!["00".into()],
                 synced_generation: Some(1000),
+                agent: Default::default(),
             }
         })
         .collect()
@@ -176,6 +191,28 @@ impl Mock {
     pub fn set_operation_result(&self, result: &str) {
         self.with(|i| i.operation_result = result.into());
     }
+    /// Cluster reads after a select that still show the old selection (`u32::MAX`: never).
+    pub fn set_selection_lag(&self, reads: u32) {
+        self.with(|i| i.selection_lag = reads);
+    }
+    pub fn start_needs_selection(&self, on: bool) {
+        self.with(|i| i.start_needs_selection = on);
+    }
+    pub fn reject_starts(&self, times: u32) {
+        self.with(|i| i.start_rejections = times);
+    }
+    pub fn reject_starts_with(&self, times: u32, detail: &str) {
+        self.with(|i| i.start_other_422 = Some((times, detail.into())));
+    }
+    /// The `request_execution` posts the runner made.
+    pub fn starts(&self) -> usize {
+        self.with(|i| {
+            i.web_posts
+                .iter()
+                .filter(|(path, _)| path.ends_with("/request_execution"))
+                .count()
+        })
+    }
     pub fn web_posts(&self) -> Vec<(String, Value)> {
         self.with(|i| i.web_posts.clone())
     }
@@ -232,6 +269,8 @@ async fn run_specs_full(
         setup_every: Duration::from_millis(20),
         sync_timeout,
         sync_every: Duration::from_millis(10),
+        checks_timeout: Duration::from_millis(300),
+        checks_every: Duration::from_millis(10),
         fail_fast,
         filter: filter.map(str::to_string),
         progress: false,
@@ -299,6 +338,13 @@ async fn web_clusters(State(i): Shared, headers: HeaderMap) -> Response {
     }
     i.cluster_polls += 1;
     let polls = i.cluster_polls;
+    if let Some((id, checks, left)) = i.pending_selection.take() {
+        if left == 0 {
+            i.selected.insert(id, checks);
+        } else {
+            i.pending_selection = Some((id, checks, left - 1));
+        }
+    }
     let early = i
         .health_before
         .clone()
@@ -307,8 +353,10 @@ async fn web_clusters(State(i): Shared, headers: HeaderMap) -> Response {
     let clusters: Vec<Value> = known(&i)
         .iter()
         .map(|(salt, health)| {
+            let id = web_cluster_id(&authkey(salt, "hana_cluster"));
             json!({
-                "id": web_cluster_id(&authkey(salt, "hana_cluster")),
+                "selected_checks": i.selected.get(&id).cloned().unwrap_or_default(),
+                "id": id,
                 "name": "hana_cluster",
                 "health": early.clone().unwrap_or_else(|| health.clone()),
                 "details": {
@@ -358,10 +406,48 @@ async fn web_post(
     if i.fail_deselect && body["checks"].as_array().is_some_and(Vec::is_empty) {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    if uri.path().ends_with("/request_execution")
-        && let Some(next) = i.execution_after_start.take()
-    {
-        i.last_execution = Some(next);
+    let path = uri.path().to_string();
+    if path.ends_with("/request_execution") {
+        let id = path
+            .trim_start_matches("/api/v1/clusters/")
+            .trim_end_matches("/checks/request_execution");
+        let unselected = i.selected.get(id).is_none_or(Vec::is_empty);
+        let rejected = if i.start_needs_selection && unselected {
+            Some("No checks were selected for the target.".to_string())
+        } else if i.start_rejections > 0 {
+            i.start_rejections -= 1;
+            Some("No checks were selected for the target.".to_string())
+        } else if let Some((times, detail)) = i.start_other_422.as_mut()
+            && *times > 0
+        {
+            *times -= 1;
+            Some(detail.clone())
+        } else {
+            None
+        };
+        if let Some(detail) = rejected {
+            let body = json!({"errors": [{"title": "Unprocessable Entity", "detail": detail}]});
+            return (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response();
+        }
+        if let Some(next) = i.execution_after_start.take() {
+            i.last_execution = Some(next);
+        }
+    } else if let Some(checks) = body["checks"].as_array() {
+        let id = path
+            .trim_start_matches("/api/v1/clusters/")
+            .trim_end_matches("/checks")
+            .to_string();
+        let checks: Vec<String> = checks
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        if i.selection_lag == 0 {
+            i.selected.insert(id, checks);
+        } else {
+            let lag = i.selection_lag;
+            i.pending_selection = Some((id, checks, lag));
+        }
     }
     (StatusCode::ACCEPTED, Json(json!({}))).into_response()
 }

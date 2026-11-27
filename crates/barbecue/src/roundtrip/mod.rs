@@ -30,16 +30,66 @@ pub struct Fixture {
     pub payload: Value,
 }
 
-#[derive(Deserialize)]
-struct FixtureFile {
-    agent_id: String,
-    discovery_type: String,
-    payload: Value,
+/// The discovery types of agent 3.2.0 (internal/agent/agent.go).
+pub const DISCOVERY_TYPES: &[&str] = &[
+    "host_discovery",
+    "cloud_discovery",
+    "subscription_discovery",
+    "saptune_discovery",
+    "ha_cluster_discovery",
+    "sap_system_discovery",
+];
+
+/// Reads one fixture file. The agent ID and the discovery type come from the file content,
+/// so a file name with a truncated agent ID (web 3.2.0 hana-scale-out) does not matter.
+/// One file of web 3.2.0 (hana-scale-up-cost-opt, a saptune payload) has a broken wrapper:
+/// the root holds only `payload`, with `agent_id` and `discovery_type` inside it. Then the
+/// type comes from the file name, `<agent_id>_<type>[_<variant>].json`, the agent ID from
+/// the payload or the name, and the two keys leave the payload.
+fn parse_fixture(file: &Path, text: &str) -> Result<(String, String, Value)> {
+    let not_a_payload = || {
+        format!(
+            "{} is not a discovery payload ({{agent_id, discovery_type, payload}})",
+            file.display()
+        )
+    };
+    let mut root: Value = serde_json::from_str(text).with_context(not_a_payload)?;
+    let text_of = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_string);
+    if let (Some(agent_id), Some(discovery_type), Some(_)) = (
+        text_of(&root, "agent_id"),
+        text_of(&root, "discovery_type"),
+        root.get("payload"),
+    ) {
+        return Ok((agent_id, discovery_type, root["payload"].take()));
+    }
+    let only_payload = root.as_object().is_some_and(|o| o.len() == 1);
+    let mut payload = root
+        .get_mut("payload")
+        .filter(|_| only_payload)
+        .map(Value::take)
+        .with_context(not_a_payload)?;
+    let name = file
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (name_agent, rest) = name.split_once('_').with_context(not_a_payload)?;
+    let discovery_type = DISCOVERY_TYPES
+        .iter()
+        .find(|t| rest == **t || rest.starts_with(&format!("{t}_")))
+        .with_context(not_a_payload)?
+        .to_string();
+    let inner = payload.as_object_mut().with_context(not_a_payload)?;
+    let agent_id = inner
+        .remove("agent_id")
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| name_agent.to_string());
+    inner.remove("discovery_type");
+    Ok((agent_id, discovery_type, payload))
 }
 
-/// Reads every `*.json` file of a fixture folder, sorted by name. The agent ID and the
-/// discovery type come from the file content. Two files of one agent and type are an error:
-/// the comparison would not know which one the agent should match.
+/// Reads every `*.json` file of a fixture folder, sorted by name (see `parse_fixture`). Two
+/// files of one agent and type are an error: the comparison would not know which one the
+/// agent should match.
 pub fn load_fixtures(dir: &Path) -> Result<Vec<Fixture>> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .with_context(|| format!("reading the fixture folder {}", dir.display()))?
@@ -57,32 +107,62 @@ pub fn load_fixtures(dir: &Path) -> Result<Vec<Fixture>> {
     for file in files {
         let text = std::fs::read_to_string(&file)
             .with_context(|| format!("reading {}", file.display()))?;
-        let parsed: FixtureFile = serde_json::from_str(&text).with_context(|| {
-            format!(
-                "{} is not a discovery payload ({{agent_id, discovery_type, payload}})",
-                file.display()
-            )
-        })?;
+        let (agent_id, discovery_type, payload) = parse_fixture(&file, &text)?;
         if let Some(other) = fixtures
             .iter()
-            .find(|f| f.agent_id == parsed.agent_id && f.discovery_type == parsed.discovery_type)
+            .find(|f| f.agent_id == agent_id && f.discovery_type == discovery_type)
         {
             bail!(
                 "{} and {} both hold {} of agent {}",
                 other.file.display(),
                 file.display(),
-                parsed.discovery_type,
-                parsed.agent_id
+                discovery_type,
+                agent_id
             );
         }
         fixtures.push(Fixture {
             file,
-            agent_id: parsed.agent_id,
-            discovery_type: parsed.discovery_type,
-            payload: parsed.payload,
+            agent_id,
+            discovery_type,
+            payload,
         });
     }
     Ok(fixtures)
+}
+
+/// Fails on a name that is not a discovery type of agent 3.2.0, so a typo does not compare
+/// nothing.
+pub fn check_types(types: &[String]) -> Result<()> {
+    if let Some(unknown) = types
+        .iter()
+        .find(|t| !DISCOVERY_TYPES.contains(&t.as_str()))
+    {
+        bail!(
+            "{unknown:?} is not a discovery type; the types are {}",
+            DISCOVERY_TYPES.join(", ")
+        );
+    }
+    Ok(())
+}
+
+/// `map_to_hosts`, then only the fixtures of `types` (all when `types` is empty). The host
+/// files map the agents to hosts also when their type is not compared.
+pub fn map_types_to_hosts<'a>(
+    fixtures: &'a [Fixture],
+    hosts: &[HostInfo],
+    types: &[String],
+) -> Result<Vec<(String, &'a Fixture)>> {
+    check_types(types)?;
+    let mut mapping = map_to_hosts(fixtures, hosts)?;
+    if !types.is_empty() {
+        mapping.retain(|(_, f)| types.contains(&f.discovery_type));
+    }
+    ensure!(
+        !mapping.is_empty(),
+        "the fixture folder has no file of the types {}",
+        types.join(", ")
+    );
+    Ok(mapping)
 }
 
 /// Maps each fixture to a fake host. The host discovery of a fixture agent names its host;
@@ -159,6 +239,8 @@ pub struct Rules {
     pub text: Vec<PathRule>,
     #[serde(default)]
     pub stack_address: Vec<StackAddressRule>,
+    #[serde(default)]
+    pub drop_address: Vec<DropAddressRule>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -180,6 +262,47 @@ pub struct StackAddressRule {
     #[serde(default)]
     pub parallel: Vec<Pattern>,
     pub reason: String,
+}
+
+/// Addresses of one kind that both sides lose before the comparison, with the items at the
+/// same index of the parallel lists.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DropAddressRule {
+    pub discovery_type: String,
+    pub list: Pattern,
+    #[serde(default)]
+    pub parallel: Vec<Pattern>,
+    pub kind: AddressKind,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AddressKind {
+    /// 127.0.0.0/8 and ::1.
+    Loopback,
+    /// 169.254.0.0/16 and fe80::/10.
+    LinkLocal,
+    /// A value that is not an IP address.
+    Invalid,
+}
+
+impl AddressKind {
+    fn matches(self, value: &Value) -> bool {
+        let ip = value
+            .as_str()
+            .and_then(|s| s.parse::<std::net::IpAddr>().ok());
+        match (self, ip) {
+            (AddressKind::Invalid, ip) => ip.is_none(),
+            (AddressKind::Loopback, Some(ip)) => ip.is_loopback(),
+            (AddressKind::LinkLocal, Some(std::net::IpAddr::V4(v4))) => v4.is_link_local(),
+            (AddressKind::LinkLocal, Some(std::net::IpAddr::V6(v6))) => {
+                v6.segments()[0] & 0xffc0 == 0xfe80
+            }
+            _ => false,
+        }
+    }
 }
 
 impl Rules {
@@ -441,7 +564,18 @@ pub fn compare(
     hosts: &[HostInfo],
     collected: &[CollectedPayload],
 ) -> Result<Report> {
-    let mapping = map_to_hosts(fixtures, hosts)?;
+    compare_types(rules, fixtures, &[], hosts, collected)
+}
+
+/// `compare` for the fixtures of `types` only (see `map_types_to_hosts`).
+pub fn compare_types(
+    rules: &Rules,
+    fixtures: &[Fixture],
+    types: &[String],
+    hosts: &[HostInfo],
+    collected: &[CollectedPayload],
+) -> Result<Report> {
+    let mapping = map_types_to_hosts(fixtures, hosts, types)?;
     let mut payloads = Vec::new();
     for (host, fixture) in mapping {
         let found = collected
@@ -463,13 +597,16 @@ pub fn compare(
             .unwrap_or_default();
         let mut payload = found.payload.clone();
         drop_stack_address(rules, &fixture.discovery_type, &mut payload, &stack_ip);
+        drop_addresses(rules, &fixture.discovery_type, &mut payload);
+        let mut wanted = fixture.payload.clone();
+        drop_addresses(rules, &fixture.discovery_type, &mut wanted);
         let mut differences = Vec::new();
         Comparison {
             rules,
             discovery_type: &fixture.discovery_type,
             out: &mut differences,
         }
-        .diff(&mut Vec::new(), Some(&fixture.payload), Some(&payload));
+        .diff(&mut Vec::new(), Some(&wanted), Some(&payload));
         payloads.push(PayloadReport {
             host,
             discovery_type: fixture.discovery_type.clone(),
@@ -530,6 +667,38 @@ fn drop_stack_address(rules: &Rules, discovery_type: &str, payload: &mut Value, 
     }
 }
 
+/// Removes the addresses of the `drop_address` kinds from the list, and the items at their
+/// indexes from the parallel lists.
+fn drop_addresses(rules: &Rules, discovery_type: &str, payload: &mut Value) {
+    for rule in rules
+        .drop_address
+        .iter()
+        .filter(|r| r.discovery_type == "*" || r.discovery_type == discovery_type)
+    {
+        let Some(items) = at_mut(payload, &rule.list).and_then(Value::as_array_mut) else {
+            continue;
+        };
+        let indexes: Vec<usize> = items
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| rule.kind.matches(v))
+            .map(|(i, _)| i)
+            .collect();
+        for &i in indexes.iter().rev() {
+            items.remove(i);
+        }
+        for parallel in &rule.parallel {
+            if let Some(items) = at_mut(payload, parallel).and_then(Value::as_array_mut) {
+                for &i in indexes.iter().rev() {
+                    if i < items.len() {
+                        items.remove(i);
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct Comparison<'a> {
     rules: &'a Rules,
     discovery_type: &'a str,
@@ -541,11 +710,12 @@ fn present(value: Option<&Value>) -> Option<&Value> {
     value.filter(|v| !v.is_null())
 }
 
-/// An empty list or map.
+/// An empty list, map or string.
 fn is_empty(value: &Value) -> bool {
     match value {
         Value::Array(items) => items.is_empty(),
         Value::Object(map) => map.is_empty(),
+        Value::String(text) => text.is_empty(),
         _ => false,
     }
 }
@@ -586,7 +756,8 @@ impl Comparison<'_> {
         let (fixture, collected) = (present(fixture), present(collected));
         match (fixture, collected) {
             (None, None) => {}
-            // Go writes a nil slice or map as null; an older agent may send [] or {}.
+            // Go writes a nil slice or map as null; an older agent may send [] or {}. A string
+            // field sends "" or no key at all, as its omitempty tag says.
             (None, Some(value)) | (Some(value), None) if is_empty(value) => {}
             (Some(Value::Object(f)), Some(Value::Object(c))) => {
                 // Keys that only the collected payload has are newer agent fields.

@@ -26,6 +26,10 @@ pub struct RoundtripArgs {
     /// or 2m.
     #[arg(long, default_value = "120s", value_parser = parse_wait)]
     pub wait: Duration,
+    /// Compare only these discovery types, for example
+    /// `host_discovery,cloud_discovery`. All types by default.
+    #[arg(long, value_delimiter = ',')]
+    pub types: Vec<String>,
     /// Print the report as one JSON document.
     #[arg(long)]
     pub json: bool,
@@ -47,6 +51,7 @@ fn parse_wait(text: &str) -> Result<Duration> {
 }
 
 pub async fn run(args: RoundtripArgs) -> Result<i32> {
+    roundtrip::check_types(&args.types)?;
     let fixtures = roundtrip::load_fixtures(&args.fixture)?;
     let stack = StackDir::open(&args.project.project)?;
     // Only the controller of a collector stack receives the payloads: elsewhere they go to
@@ -58,7 +63,7 @@ pub async fn run(args: RoundtripArgs) -> Result<i32> {
     );
     let controller = stack.controller()?;
     let hosts = controller.hosts().await?;
-    let mapping = roundtrip::map_to_hosts(&fixtures, &hosts)?;
+    let mapping = roundtrip::map_types_to_hosts(&fixtures, &hosts, &args.types)?;
     let wanted = roundtrip::wanted(&mapping);
 
     progress(format!(
@@ -91,7 +96,13 @@ pub async fn run(args: RoundtripArgs) -> Result<i32> {
         tokio::time::sleep(Duration::from_secs(1)).await;
     };
 
-    let report = roundtrip::compare(&Rules::shipped(), &fixtures, &hosts, &collected)?;
+    let report = roundtrip::compare_types(
+        &Rules::shipped(),
+        &fixtures,
+        &args.types,
+        &hosts,
+        &collected,
+    )?;
     if args.json {
         print_json(&report)?;
     } else {
