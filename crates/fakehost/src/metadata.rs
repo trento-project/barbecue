@@ -61,17 +61,45 @@ pub fn router(ctl: Arc<Ctl>) -> Router {
     Router::new().fallback(forward).with_state(ctl)
 }
 
+/// True when a segment of the path is `.` or `..`, also written `%2e`. The URL parser of the
+/// client removes such segments, and a backslash counts as a slash there, so the request
+/// could leave `/v1/hosts/{host}/metadata/` and reach any controller route with the token.
+fn has_dot_segment(path: &str) -> bool {
+    path.split(['/', '\\']).any(|segment| {
+        let decoded = segment.to_ascii_lowercase().replace("%2e", ".");
+        decoded == "." || decoded == ".."
+    })
+}
+
 async fn forward(
     State(ctl): State<Arc<Ctl>>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
+    // The providers read with GET, and AWS asks for its token with PUT.
+    if method != Method::GET && method != Method::PUT {
+        return (
+            StatusCode::METHOD_NOT_ALLOWED,
+            [(header::ALLOW, "GET, PUT")],
+            "barbecue: the metadata endpoint takes GET and PUT\n",
+        )
+            .into_response();
+    }
+    if has_dot_segment(uri.path()) {
+        return bad_request(uri.path());
+    }
     let mut url = ctl.host_url(&format!("/metadata{}", uri.path()));
     if let Some(query) = uri.query() {
         url.push('?');
         url.push_str(query);
     }
+    // The parsed URL must stay below the metadata route of this host.
+    let prefix = format!("/v1/hosts/{}/metadata/", ctl.host);
+    let url = match reqwest::Url::parse(&url) {
+        Ok(url) if url.path().starts_with(&prefix) => url,
+        _ => return bad_request(uri.path()),
+    };
     let method =
         reqwest::Method::from_bytes(method.as_str().as_bytes()).unwrap_or(reqwest::Method::GET);
     let mut request = ctl.http.request(method, url);
@@ -97,6 +125,14 @@ async fn forward(
         }
         Err(e) => bad_gateway(&e.to_string()),
     }
+}
+
+fn bad_request(path: &str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        format!("barbecue: the metadata path {path:?} has a . or .. segment\n"),
+    )
+        .into_response()
 }
 
 fn bad_gateway(reason: &str) -> Response {
@@ -265,5 +301,82 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), 502);
+    }
+
+    /// Sends one request as raw HTTP, so the path reaches the forwarder unchanged (reqwest
+    /// would remove the dot segments first). Returns the status code.
+    async fn raw(base: &str, method: &str, target: &str) -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let addr = base.trim_start_matches("http://");
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "{method} {target} HTTP/1.1\r\nHost: 169.254.169.254\r\nMetadata: true\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).await.unwrap();
+        answer
+            .split_whitespace()
+            .nth(1)
+            .and_then(|code| code.parse().ok())
+            .unwrap_or_else(|| panic!("no status line in {answer:?}"))
+    }
+
+    /// The URL parser of the forwarder removes dot segments, also `%2e%2e`. Without a check,
+    /// `/../../../../v1/state` reaches `/v1/state` of the controller, with the token.
+    #[tokio::test]
+    async fn dot_segments_never_reach_the_controller() {
+        let (controller, seen) = fake_controller().await;
+        let base = forwarder(&controller).await;
+        for target in [
+            "/../../../../v1/state",
+            "/latest/../../../../../v1/actions/failover",
+            "/metadata/%2e%2e/%2E%2E/%2e%2e/%2e%2e/v1/state",
+            "/metadata/.%2e/x",
+            "/metadata/./instance",
+        ] {
+            assert_eq!(raw(&base, "GET", target).await, 400, "{target}");
+        }
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "{:?}",
+            seen.lock().unwrap()
+        );
+        // A normal path still goes through.
+        assert_eq!(raw(&base, "GET", "/metadata/instance").await, 200);
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    /// The providers use GET, and PUT for the AWS token. Nothing else goes to the controller.
+    #[tokio::test]
+    async fn only_get_and_put_are_forwarded() {
+        let (controller, seen) = fake_controller().await;
+        let base = forwarder(&controller).await;
+        for method in ["POST", "DELETE", "PATCH"] {
+            assert_eq!(
+                raw(&base, method, "/metadata/instance").await,
+                405,
+                "{method}"
+            );
+        }
+        assert!(seen.lock().unwrap().is_empty());
+        assert_eq!(raw(&base, "PUT", "/latest/api/token").await, 404);
+        assert_eq!(seen.lock().unwrap()[0].method, "PUT");
+    }
+
+    #[test]
+    fn dot_segments_are_found_in_every_spelling() {
+        for path in ["/..", "/a/./b", "/a/%2E%2e/b", "/a/.%2E", "/a\\..\\b"] {
+            assert!(has_dot_segment(path), "{path}");
+        }
+        for path in [
+            "/metadata/instance",
+            "/latest/meta-data/",
+            "/a/...",
+            "/a/.b",
+            "/a/%252e%252e",
+        ] {
+            assert!(!has_dot_segment(path), "{path}");
+        }
     }
 }
