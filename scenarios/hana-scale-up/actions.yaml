@@ -11,6 +11,7 @@ failover:
 sr-broken:
   - set: { path: hana.sr_status, value: SFAIL }
 
-# Placeholder: Task 7 sets the final value, the one the chosen check rejects.
+# Someone copies the corosync token of an Azure or AWS cluster to this kvm cluster. Check 156F64
+# expects 5000 on kvm, so it turns critical. No other check of docs/checks-coverage.md reads it.
 corosync-token-drift:
-  - set: { path: cluster.corosync.token, value: 5000 }
+  - set: { path: cluster.corosync.token, value: 30000 }

@@ -574,3 +574,136 @@ fn the_saptune_gatherer_reads_the_status_json() {
     assert_eq!(json["argv"], argv.join(" "));
     assert_eq!(json["result"]["Solution enabled"][0], "HANA");
 }
+
+/// One rendered file of a host, as text.
+fn file(f: &Fixture, host: &str, path: &str) -> String {
+    let files = f.world().files(host).unwrap();
+    let file = files
+        .iter()
+        .find(|file| file.path == path)
+        .unwrap_or_else(|| panic!("{path} is not rendered"));
+    String::from_utf8(STANDARD.decode(&file.content_b64).unwrap()).unwrap()
+}
+
+/// `section.key` -> value for the keys of corosync.conf, like the agent's `corosync.conf`
+/// gatherer flattens it. Keys of repeated sections (`nodelist.node`) keep the last value.
+fn corosync_conf(text: &str) -> BTreeMap<String, String> {
+    let mut path: Vec<String> = Vec::new();
+    let mut map = BTreeMap::new();
+    for line in text.lines().map(str::trim) {
+        if let Some(section) = line.strip_suffix('{') {
+            path.push(section.trim().to_string());
+        } else if line == "}" {
+            path.pop();
+        } else if let Some((key, value)) = line.split_once(':') {
+            let mut full = path.clone();
+            full.push(key.trim().to_string());
+            map.insert(full.join("."), value.trim().to_string());
+        }
+    }
+    map
+}
+
+/// `NAME=value` lines without quotes, for `/etc/sysconfig/sbd` and `sbd dump`-like text.
+fn pairs(text: &str, separator: &str) -> BTreeMap<String, String> {
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once(separator))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string()))
+        .collect()
+}
+
+/// Whether each check of docs/checks-coverage.md passes on what the hosts answer, with the
+/// expectation of the check (trento-checks 1.4.0) for provider `kvm`. The live proof is
+/// `specs/increment-b`; this keeps the claims of the coverage document honest offline.
+fn check_results(f: &Fixture) -> BTreeMap<&'static str, bool> {
+    let mut results = BTreeMap::new();
+    let saptune = |host: &str| -> serde_json::Value {
+        let argv = [
+            "saptune",
+            "--format",
+            "json",
+            "status",
+            "--non-compliance-check",
+        ];
+        serde_json::from_str(&f.run(host, &argv, None)).unwrap()
+    };
+    for host in ["node01", "node02"] {
+        let conf_text = file(f, host, "/etc/corosync/corosync.conf");
+        let conf = corosync_conf(&conf_text);
+        let cmap = cmapctl(f, host);
+        let sbd = pairs(&file(f, host, "/etc/sysconfig/sbd"), "=");
+        let dump = pairs(&f.run(host, &["sbd", "-d", "/dev/vdb", "dump"], None), ":");
+        let cib = f.run(host, &["cibadmin", "--query", "--local"], None);
+        let watchdog: u64 = dump["Timeout (watchdog)"].parse().unwrap();
+        let msgwait: u64 = dump["Timeout (msgwait)"].parse().unwrap();
+        let corosync_nodes = conf_text.matches("ring0_addr:").count();
+        let cib_nodes = cib.matches("<node ").count();
+        let solution = saptune(host)["result"]["Solution enabled"][0]
+            .as_str()
+            .unwrap_or("")
+            .split('_')
+            .next()
+            .unwrap()
+            .to_string();
+        let host_results = [
+            ("156F64", conf["totem.token"] == "5000"),
+            ("A1244C", conf["totem.consensus"] == "6000"),
+            (
+                "6E9B82",
+                corosync_nodes == cib_nodes
+                    && corosync_nodes == 2
+                    && conf["quorum.two_node"] == "1",
+            ),
+            ("822E47", cmap["runtime.config.totem.join"] == "60"),
+            ("0B6DB2", sbd["SBD_PACEMAKER"] == "yes"),
+            ("68626E", msgwait >= 2 * watchdog),
+            ("B089BE", watchdog == 15),
+            (
+                "205AF7",
+                cib.contains(r#"name="stonith-enabled" value="true""#),
+            ),
+            (
+                "3A59DC",
+                ["HANA", "S4HANA-DBSERVER", "NETWEAVER+HANA", "S4HANA-APP+DB"]
+                    .contains(&solution.as_str()),
+            ),
+        ];
+        for (check, passing) in host_results {
+            let all = results.entry(check).or_insert(true);
+            *all = *all && passing;
+        }
+    }
+    let (one, two) = (saptune("node01"), saptune("node02"));
+    let same = [
+        "Solution enabled",
+        "Notes enabled",
+        "Solution applied",
+        "Notes applied",
+    ]
+    .iter()
+    .all(|key| one["result"][key] == two["result"][key]);
+    results.insert("3AD734", same);
+    results
+}
+
+#[test]
+fn the_baseline_passes_every_chosen_check() {
+    let results = check_results(&Fixture::new());
+    assert_eq!(results.len(), 10, "{results:?}");
+    let failing: Vec<_> = results.iter().filter(|(_, ok)| !**ok).collect();
+    assert!(failing.is_empty(), "failing at baseline: {failing:?}");
+}
+
+#[test]
+fn corosync_token_drift_fails_only_156f64() {
+    let f = Fixture::new().act("corosync-token-drift");
+    let conf = corosync_conf(&file(&f, "node01", "/etc/corosync/corosync.conf"));
+    assert_eq!(conf["totem.token"], "30000");
+    let failing: Vec<_> = check_results(&f)
+        .into_iter()
+        .filter(|(_, ok)| !ok)
+        .map(|(check, _)| check)
+        .collect();
+    assert_eq!(failing, ["156F64"]);
+}

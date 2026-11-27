@@ -22,18 +22,20 @@ cluster:
   dc: node01
   maintenance: false
   vip: 172.31.0.100
+  # Corosync and SBD follow the SUSE best practice for on-premises and kvm, so the checks in
+  # docs/checks-coverage.md pass at baseline.
   corosync:
-    token: 30000
-    consensus: 36000
+    token: 5000
+    consensus: 6000
     join: 60
     max_messages: 20
     token_retransmits_before_loss_const: 10
   sbd:
     devices: [/dev/vdb]
-    watchdog_timeout: 5
+    watchdog_timeout: 15
     allocate_timeout: 2
     loop_timeout: 1
-    msgwait_timeout: 10
+    msgwait_timeout: 30
 hana:
   sid: PRD
   instance: "00"
