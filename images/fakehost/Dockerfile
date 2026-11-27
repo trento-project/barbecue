@@ -22,11 +22,14 @@ ARG AGENT_VERSION=3.2.0
 ARG GO_VERSION=1.26.0
 
 FROM docker.io/library/rust:1.97-slim-bookworm AS fakehost-build
+# Cargo decides freshness by file times, so each project of `barbecue up` other than
+# `default` builds in its own target cache (see stack/compose.rs).
+ARG CARGO_TARGET_CACHE=barbecue-target-amd64
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 RUN --mount=type=cache,id=barbecue-cargo-registry,target=/usr/local/cargo/registry \
-    --mount=type=cache,id=barbecue-target-amd64,target=/src/target,sharing=locked \
+    --mount=type=cache,id=${CARGO_TARGET_CACHE},target=/src/target,sharing=locked \
     cargo build --release --locked -p fakehost \
     && cp target/release/fakehost /fakehost
 

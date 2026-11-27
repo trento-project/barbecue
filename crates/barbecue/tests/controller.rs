@@ -80,6 +80,10 @@ impl Server {
     }
 
     async fn start_configured(long_poll: Duration, token: Option<&str>) -> Server {
+        Server::start_full(long_poll, token, None).await
+    }
+
+    async fn start_full(long_poll: Duration, token: Option<&str>, subnet: Option<&str>) -> Server {
         let dir = TempDir::new().unwrap();
         let scenario = dir.path().join("demo");
         write(&scenario.join("scenario.yaml"), SCENARIO);
@@ -117,6 +121,7 @@ impl Server {
             long_poll,
             scenarios_root: None,
             token: token.map(ToString::to_string),
+            subnet: subnet.map(|s| s.parse().unwrap()),
         };
         tokio::spawn(controller::serve(config, listener));
         Server {
@@ -703,4 +708,20 @@ async fn the_first_poll_of_a_host_is_not_a_synced_generation() {
         .await;
     let host: HostInfo = server.get("/v1/hosts/node01").await;
     assert_eq!(host.synced_generation, None);
+}
+
+/// A second stack runs on another subnet: the controller moves the host IPs of the model
+/// into it, so its answers name the addresses that the containers really have.
+#[tokio::test]
+async fn host_ips_come_from_the_subnet() {
+    let server = Server::start_full(Duration::from_secs(25), None, Some("10.10.5.0/24")).await;
+    let hosts: Vec<HostInfo> = server.get("/v1/hosts").await;
+    let ips: Vec<&str> = hosts.iter().map(|h| h.ip.as_str()).collect();
+    assert_eq!(ips, ["10.10.5.11", "10.10.5.12"]);
+    let state: StateView = server.get("/v1/state").await;
+    assert_eq!(state.model["hosts"][0]["ip"], "10.10.5.11");
+
+    // A reset reloads the scenario and moves the IPs again.
+    let after: StateView = server.post("/v1/reset", json!({ "salt": "other" })).await;
+    assert_eq!(after.model["hosts"][1]["ip"], "10.10.5.12");
 }

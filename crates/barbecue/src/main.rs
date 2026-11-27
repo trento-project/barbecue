@@ -94,6 +94,9 @@ struct ControllerArgs {
     /// Require this bearer token on every route except `/healthz`.
     #[arg(long, env = "BARBECUE_TOKEN", hide_env_values = true)]
     token: Option<String>,
+    /// The network of the stack: the host IPs of the model move into it.
+    #[arg(long, env = "BARBECUE_SUBNET")]
+    subnet: Option<barbecue::stack::compose::Subnet>,
 }
 
 #[tokio::main]
@@ -143,6 +146,7 @@ async fn main() -> Result<()> {
                 long_poll: controller::LONG_POLL,
                 scenarios_root: args.scenarios_root,
                 token: args.token.filter(|t| !t.is_empty()),
+                subnet: args.subnet,
             })
             .await
         }

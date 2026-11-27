@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: SUSE LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use barbecue::stack::compose::{self, AgentSource, ComposeSpec, FakeHost, Subnet};
+use barbecue::stack::compose::{self, AgentSource, ComposeSpec, FakeHost, Ports, Subnet};
 use barbecue_core::model::Scenario;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -23,6 +23,7 @@ fn spec(with_server: bool, arm64: bool) -> ComposeSpec {
     ComposeSpec {
         project: "demo".into(),
         subnet: "172.31.0.0/24".parse().unwrap(),
+        ports: Ports::default(),
         hosts: hosts(),
         repo: PathBuf::from("/src/barbecue"),
         scenarios_root: PathBuf::from("/src/barbecue/scenarios"),
@@ -238,7 +239,7 @@ fn compose_builds_the_agent_source_into_the_image() {
         node.pointer("/build/args/AGENT_REF"),
         Some(&Value::from("v3.2.0"))
     );
-    assert_eq!(node["image"], "barbecue/fakehost:git-v3.2.0");
+    assert_eq!(node["image"], "barbecue/fakehost:git-v3.2.0-demo");
 }
 
 /// The global constraint pins the agent to 3.2.0: the image asks zypper for exactly that
@@ -255,7 +256,7 @@ fn compose_pins_the_agent_rpm_version() {
         node.pointer("/build/args/AGENT_VERSION"),
         Some(&Value::from("3.2.0"))
     );
-    assert_eq!(node["image"], "barbecue/fakehost:rpm-3.2.0");
+    assert_eq!(node["image"], "barbecue/fakehost:rpm-3.2.0-demo");
 }
 
 #[test]
@@ -296,4 +297,162 @@ fn the_shipped_scenario_fits_the_default_subnet() {
     s.hosts = compose::fake_hosts(&scenario.model).unwrap();
     assert_eq!(s.hosts.len(), 2);
     compose::render(&s).expect("the shipped scenario fits the default subnet");
+}
+
+fn published_ports(compose: &Value) -> Vec<u16> {
+    let mut ports = Vec::new();
+    for s in compose["services"].as_object().unwrap().values() {
+        for port in strings(&s["ports"]) {
+            // 127.0.0.1:<host>:<container>
+            let host = port.split(':').nth(1).unwrap();
+            ports.push(host.parse().unwrap());
+        }
+    }
+    ports.sort_unstable();
+    ports
+}
+
+/// A second stack runs beside the first: another port base, another subnet, the same
+/// scenario.
+fn second_stack() -> ComposeSpec {
+    let subnet: Subnet = "172.31.8.0/24".parse().unwrap();
+    let mut s = spec(true, false);
+    s.project = "collect".into();
+    s.subnet = subnet;
+    s.ports = "25000".parse().unwrap();
+    s.hosts = compose::relocate_hosts(subnet, &hosts());
+    s
+}
+
+#[test]
+fn two_projects_share_no_port_and_no_subnet() {
+    let mut first = spec(true, false);
+    first.project = "default".into();
+    let first = generate(&first);
+    let second = generate(&second_stack());
+
+    let first_ports = published_ports(&first);
+    let second_ports = published_ports(&second);
+    assert_eq!(first_ports, [24000, 24001, 24900]);
+    assert_eq!(second_ports, [25000, 25001, 25900]);
+
+    let subnet = |c: &Value| {
+        c.pointer("/networks/barbecue/ipam/config/0/subnet")
+            .cloned()
+    };
+    assert_eq!(subnet(&first), Some(Value::from("172.31.0.0/24")));
+    assert_eq!(subnet(&second), Some(Value::from("172.31.8.0/24")));
+    assert_eq!(
+        service(&second, "node01").pointer("/networks/barbecue/ipv4_address"),
+        Some(&Value::from("172.31.8.11"))
+    );
+    assert_ne!(first["name"], second["name"]);
+}
+
+#[test]
+fn every_published_port_follows_the_port_base() {
+    let compose = generate(&second_stack());
+    let mut published: Vec<String> = compose["services"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|s| strings(&s["ports"]))
+        .collect();
+    published.sort();
+    assert_eq!(
+        published,
+        [
+            "127.0.0.1:25000:4000",
+            "127.0.0.1:25001:4000",
+            "127.0.0.1:25900:24900"
+        ]
+    );
+    // The browser reaches web and wanda on the published ports.
+    let web = service(&compose, "web");
+    assert_eq!(
+        web.pointer("/environment/CHECKS_SERVICE_BASE_URL"),
+        Some(&Value::from("http://localhost:25001"))
+    );
+    assert_eq!(
+        service(&compose, "wanda").pointer("/environment/CORS_ORIGIN"),
+        Some(&Value::from("http://localhost:25000"))
+    );
+}
+
+#[test]
+fn port_bases_leave_room_for_every_offset() {
+    assert_eq!(Ports::default().web(), 24000);
+    assert_eq!(Ports::default().wanda(), 24001);
+    assert_eq!(Ports::default().controller(), 24900);
+    for bad in ["80", "1023", "64636", "nope"] {
+        assert!(bad.parse::<Ports>().is_err(), "{bad} was accepted");
+    }
+    assert_eq!("64635".parse::<Ports>().unwrap().controller(), 65535);
+}
+
+#[test]
+fn hosts_take_their_ips_from_the_subnet() {
+    let default: Subnet = compose::DEFAULT_SUBNET.parse().unwrap();
+    let ip = "172.31.0.11".parse().unwrap();
+    // The host part of the model IP stays, the network part comes from the subnet.
+    assert_eq!(default.relocate(ip).to_string(), "172.31.0.11");
+    let other: Subnet = "172.31.8.0/24".parse().unwrap();
+    assert_eq!(other.relocate(ip).to_string(), "172.31.8.11");
+    let wide: Subnet = "10.20.0.0/16".parse().unwrap();
+    assert_eq!(wide.relocate(ip).to_string(), "10.20.0.11");
+
+    let moved = compose::relocate_hosts(other, &hosts());
+    assert_eq!(moved[1].name, "node02");
+    assert_eq!(moved[1].ip.to_string(), "172.31.8.12");
+}
+
+#[test]
+fn the_controller_learns_the_subnet() {
+    let compose = generate(&second_stack());
+    assert_eq!(
+        service(&compose, "controller").pointer("/environment/BARBECUE_SUBNET"),
+        Some(&Value::from("172.31.8.0/24"))
+    );
+}
+
+/// The default stack keeps its image names. Another project builds its own images, so a
+/// build from another checkout never replaces the images of a running stack.
+#[test]
+fn a_second_project_builds_its_own_images() {
+    let mut first = spec(false, false);
+    first.project = "default".into();
+    let first = generate(&first);
+    assert_eq!(
+        service(&first, "controller")["image"],
+        "barbecue/controller:local"
+    );
+    assert_eq!(
+        service(&first, "node01")["image"],
+        "barbecue/fakehost:rpm-3.2.0"
+    );
+    for name in ["controller", "node01"] {
+        assert_eq!(
+            service(&first, name).pointer("/build/args/CARGO_TARGET_CACHE"),
+            None,
+            "{name}"
+        );
+    }
+
+    let second = generate(&second_stack());
+    assert_eq!(
+        service(&second, "controller")["image"],
+        "barbecue/controller:local-collect"
+    );
+    assert_eq!(
+        service(&second, "node01")["image"],
+        "barbecue/fakehost:rpm-3.2.0-collect"
+    );
+    // Cargo decides freshness by file times, so two checkouts must not share a target cache.
+    for name in ["controller", "node01"] {
+        assert_eq!(
+            service(&second, name).pointer("/build/args/CARGO_TARGET_CACHE"),
+            Some(&Value::from("barbecue-target-amd64-collect")),
+            "{name}"
+        );
+    }
 }

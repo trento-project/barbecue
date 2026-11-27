@@ -7,12 +7,15 @@
 # it for linux/amd64, like the fake hosts.
 
 FROM docker.io/library/rust:1.97-slim-bookworm AS build
+# Cargo decides freshness by file times, so each project of `barbecue up` other than
+# `default` builds in its own target cache (see stack/compose.rs).
+ARG CARGO_TARGET_CACHE=barbecue-target-amd64
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 # Without the `tls` feature: the controller serves and calls plain HTTP only.
 RUN --mount=type=cache,id=barbecue-cargo-registry,target=/usr/local/cargo/registry \
-    --mount=type=cache,id=barbecue-target-amd64,target=/src/target,sharing=locked \
+    --mount=type=cache,id=${CARGO_TARGET_CACHE},target=/src/target,sharing=locked \
     cargo build --release --locked -p barbecue --no-default-features \
     && cp target/release/barbecue /barbecue
 

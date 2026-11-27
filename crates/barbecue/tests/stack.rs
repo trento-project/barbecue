@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use barbecue::controller::{self, Config};
-use barbecue::stack::compose::{self, AgentSource, ComposeSpec};
+use barbecue::stack::compose::{self, AgentSource, ComposeSpec, Ports};
 use barbecue::stack::secrets::{self, Secrets};
 use barbecue::stack::trento::Trento;
 use barbecue::stack::{ControllerClient, StackDir};
@@ -97,6 +97,7 @@ fn compose_spec(stack: &StackDir) -> ComposeSpec {
     ComposeSpec {
         project: "demo".into(),
         subnet: compose::DEFAULT_SUBNET.parse().unwrap(),
+        ports: Ports::default(),
         hosts: vec![compose::FakeHost {
             name: "node01".into(),
             ip: "172.31.0.11".parse().unwrap(),
@@ -341,6 +342,7 @@ async fn real_controller(token: &str) -> (String, tempfile::TempDir) {
         long_poll: Duration::from_millis(100),
         scenarios_root: None,
         token: Some(token.to_string()),
+        subnet: None,
     };
     tokio::spawn(async move { controller::serve(config, listener).await.unwrap() });
     (format!("http://{addr}"), tmp)
@@ -378,4 +380,46 @@ async fn an_unknown_action_names_itself() {
     let client = ControllerClient::new(&base, Some("t".into())).unwrap();
     let error = client.action("nope").await.unwrap_err().to_string();
     assert!(error.contains("nope"), "{error}");
+}
+
+/// A stack file written before `--port-base` and `--subnet` existed belongs to a stack on
+/// the default ports and subnet.
+#[test]
+fn an_old_stack_file_means_the_default_ports_and_subnet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let stack = StackDir::new(tmp.path(), "default").unwrap();
+    let old = json!({
+        "project": "default",
+        "compose_project": "barbecue-default",
+        "scenario": "/src/scenarios/hana-scale-up",
+        "controller_url": "http://127.0.0.1:24900",
+        "server_url": "http://127.0.0.1:24000",
+        "admin_user": "admin",
+        "admin_password_file": null,
+        "with_server": true
+    });
+    fs::write(stack.path("stack.json"), old.to_string()).unwrap();
+    let info = stack.read_info().unwrap();
+    assert_eq!(info.port_base, 24000);
+    assert_eq!(info.subnet, compose::DEFAULT_SUBNET);
+    assert_eq!(info.ports().unwrap().wanda(), 24001);
+}
+
+#[test]
+fn a_stack_file_records_the_port_base_and_the_subnet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let stack = StackDir::new(tmp.path(), "collect").unwrap();
+    let info = barbecue::stack::StackInfo::new(
+        &stack,
+        PathBuf::from("/src/scenarios/hana-scale-up"),
+        "25000".parse().unwrap(),
+        "172.31.8.0/24".parse().unwrap(),
+    );
+    assert_eq!(info.controller_url, "http://127.0.0.1:25900");
+    stack.write_info(&info).unwrap();
+    let text = fs::read_to_string(stack.path("stack.json")).unwrap();
+    let written: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(written["port_base"], 25000);
+    assert_eq!(written["subnet"], "172.31.8.0/24");
+    assert_eq!(stack.read_info().unwrap().ports().unwrap().wanda(), 25001);
 }

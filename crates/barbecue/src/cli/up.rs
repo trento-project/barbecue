@@ -5,7 +5,7 @@
 
 use super::{ProjectArg, print_json, progress};
 use crate::stack::compose::{
-    self, AgentSource, CONTROLLER_PORT, ComposeSpec, DEFAULT_SUBNET, Subnet, WEB_PORT, WEB_URL,
+    self, AgentSource, ComposeSpec, DEFAULT_SUBNET, Ports, Subnet, WEB_URL,
 };
 use crate::stack::secrets::{self, Secrets};
 use crate::stack::trento::Trento;
@@ -51,9 +51,14 @@ pub struct UpArgs {
     /// Where the fake-host image gets the agent: rpm, git:<ref> or file:<path>.
     #[arg(long, default_value = "rpm")]
     pub agent_source: AgentSource,
-    /// The network of the stack. Every host IP of the model must be in its lower half.
+    /// The network of the stack. Each host IP keeps its host part and takes the network part
+    /// of this subnet; it must land in the lower half. A second stack needs another subnet.
     #[arg(long, default_value = DEFAULT_SUBNET)]
     pub subnet: Subnet,
+    /// Every published port is this plus an offset, on 127.0.0.1: web +0, wanda +1,
+    /// controller +900. A second stack needs another port base, for example 25000.
+    #[arg(long, default_value_t = Ports::default())]
+    pub port_base: Ports,
     /// Build the images even when they exist.
     #[arg(long)]
     pub build: bool,
@@ -154,7 +159,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let stack = StackDir::open(&args.project.project)?;
     let paths = resolve_paths(&args.scenario, args.templates.as_deref())?;
     let scenario = Scenario::load(&paths.scenario, &paths.templates, None)?;
-    let hosts = compose::fake_hosts(&scenario.model)?;
+    let hosts = compose::relocate_hosts(args.subnet, &compose::fake_hosts(&scenario.model)?);
     let arm64 = docker_is_arm64()?;
 
     let secrets = Secrets::load_or_create(&stack)?;
@@ -164,6 +169,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let spec = ComposeSpec {
         project: stack.project().to_string(),
         subnet: args.subnet,
+        ports: args.port_base,
         hosts: hosts.clone(),
         repo: paths.repo.clone(),
         scenarios_root: paths.scenarios_root.clone(),
@@ -180,7 +186,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
 
     let (cli_server_url, agent_server_url, password_file, facts_service_url) = if args.with_server {
         (
-            format!("http://127.0.0.1:{WEB_PORT}"),
+            format!("http://127.0.0.1:{}", args.port_base.web()),
             WEB_URL.to_string(),
             stack.path(secrets::ADMIN_PASSWORD),
             secrets.facts_service_url(),
@@ -200,14 +206,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
         (url.clone(), url, password_file, facts)
     };
     let info = StackInfo {
-        project: stack.project().to_string(),
-        compose_project: compose::project_name(stack.project()),
-        scenario: paths.scenario.clone(),
-        controller_url: format!("http://127.0.0.1:{CONTROLLER_PORT}"),
         server_url: Some(cli_server_url.clone()),
         admin_user: args.admin_user.clone(),
         admin_password_file: Some(password_file.clone()),
         with_server: args.with_server,
+        ..StackInfo::new(&stack, paths.scenario.clone(), args.port_base, args.subnet)
     };
     stack.write_info(&info)?;
 
@@ -277,7 +280,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
     println!("Stack {} is up.", report.compose_project);
     if args.with_server {
         println!(
-            "Trento web:  http://localhost:{WEB_PORT}  (user {}, password in {})",
+            "Trento web:  http://localhost:{}  (user {}, password in {})",
+            args.port_base.web(),
             report.admin_user,
             password_file.display()
         );

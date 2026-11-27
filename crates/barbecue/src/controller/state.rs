@@ -4,6 +4,7 @@
 //! The live state: model, counters, generations, agent settings and the call log.
 
 use super::soap;
+use crate::stack::compose::Subnet;
 use anyhow::{Context as _, Result};
 use barbecue_core::api::{
     AgentSettings, CallKind, CallRecord, ExecRequest, ExecResponse, HostFiles, HostInfo, StateView,
@@ -157,6 +158,7 @@ pub struct Controller {
     templates: PathBuf,
     scenarios_root: PathBuf,
     long_poll: Duration,
+    subnet: Option<Subnet>,
     /// The last `after` each host sent on the files long poll, by host name.
     synced: Mutex<BTreeMap<String, u64>>,
 }
@@ -165,11 +167,31 @@ fn load(
     scenario_dir: &Path,
     templates: &Path,
     salt: Option<&str>,
+    subnet: Option<Subnet>,
 ) -> Result<(Scenario, Renderer, String)> {
-    let scenario = Scenario::load(scenario_dir, templates, salt)?;
+    let mut scenario = Scenario::load(scenario_dir, templates, salt)?;
+    if let Some(subnet) = subnet {
+        relocate_host_ips(&mut scenario.model, subnet)?;
+    }
     let renderer = Renderer::new(templates, scenario_dir)?;
     let salt = salt.unwrap_or(&scenario.name).to_string();
     Ok((scenario, renderer, salt))
+}
+
+/// Moves `hosts[].ip` into the subnet of the stack, as `barbecue up` does for the containers.
+/// Other addresses of the model (`network.addresses`, a cluster IP) stay as they are.
+fn relocate_host_ips(model: &mut Value, subnet: Subnet) -> Result<()> {
+    let hosts = model.get_mut("hosts").and_then(Value::as_array_mut);
+    for host in hosts.into_iter().flatten() {
+        let Some(ip) = host.get("ip").and_then(Value::as_str) else {
+            continue;
+        };
+        let ip: std::net::Ipv4Addr = ip
+            .parse()
+            .with_context(|| format!("host ip {ip:?} is not an IPv4 address"))?;
+        host["ip"] = Value::from(subnet.relocate(ip).to_string());
+    }
+    Ok(())
 }
 
 impl Controller {
@@ -180,6 +202,25 @@ impl Controller {
         scenarios_root: Option<&Path>,
         long_poll: Duration,
     ) -> Result<Controller> {
+        Controller::load_in_subnet(
+            scenario_dir,
+            templates,
+            salt,
+            scenarios_root,
+            long_poll,
+            None,
+        )
+    }
+
+    /// Like `load`, and moves the host IPs of the model into `subnet` at load and at reset.
+    pub fn load_in_subnet(
+        scenario_dir: &Path,
+        templates: &Path,
+        salt: Option<&str>,
+        scenarios_root: Option<&Path>,
+        long_poll: Duration,
+        subnet: Option<Subnet>,
+    ) -> Result<Controller> {
         let scenarios_root = match scenarios_root {
             Some(root) => root.canonicalize(),
             None => scenario_dir.canonicalize().and_then(|dir| {
@@ -189,7 +230,7 @@ impl Controller {
             }),
         }
         .context("resolving the scenarios root")?;
-        let (scenario, renderer, salt) = load(scenario_dir, templates, salt)?;
+        let (scenario, renderer, salt) = load(scenario_dir, templates, salt, subnet)?;
         let (changed, _) = watch::channel(1);
         let live = Live {
             model: scenario.model.clone(),
@@ -209,6 +250,7 @@ impl Controller {
             templates: templates.to_path_buf(),
             scenarios_root,
             long_poll,
+            subnet,
             synced: Mutex::new(BTreeMap::new()),
         })
     }
@@ -248,7 +290,7 @@ impl Controller {
                 request.salt.or_else(|| Some(live.salt.clone())),
             ),
         };
-        let (scenario, renderer, salt) = load(&dir, &self.templates, salt.as_deref())
+        let (scenario, renderer, salt) = load(&dir, &self.templates, salt.as_deref(), self.subnet)
             .map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
         live.model = scenario.model.clone();
         live.scenario = scenario;

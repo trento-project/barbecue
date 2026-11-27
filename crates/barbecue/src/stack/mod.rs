@@ -120,9 +120,50 @@ pub struct StackInfo {
     pub admin_user: String,
     pub admin_password_file: Option<PathBuf>,
     pub with_server: bool,
+    /// Every published port is `port_base + offset`, see `compose::Ports`. A stack file
+    /// without it is from a stack on the default ports.
+    #[serde(default = "default_port_base")]
+    pub port_base: u16,
+    /// The network of the stack. The host IPs come from it.
+    #[serde(default = "default_subnet")]
+    pub subnet: String,
+}
+
+fn default_port_base() -> u16 {
+    compose::DEFAULT_PORT_BASE
+}
+
+fn default_subnet() -> String {
+    compose::DEFAULT_SUBNET.to_string()
 }
 
 impl StackInfo {
+    /// A stack without a Trento server yet: the controller URL follows the port base.
+    pub fn new(
+        stack: &StackDir,
+        scenario: PathBuf,
+        ports: compose::Ports,
+        subnet: compose::Subnet,
+    ) -> StackInfo {
+        StackInfo {
+            project: stack.project().to_string(),
+            compose_project: compose::project_name(stack.project()),
+            scenario,
+            controller_url: format!("http://127.0.0.1:{}", ports.controller()),
+            server_url: None,
+            admin_user: "admin".to_string(),
+            admin_password_file: None,
+            with_server: false,
+            port_base: ports.base(),
+            subnet: subnet.to_string(),
+        }
+    }
+
+    /// The published ports of the stack.
+    pub fn ports(&self) -> Result<compose::Ports> {
+        compose::Ports::new(self.port_base)
+    }
+
     /// Logs in to the attached Trento server.
     pub async fn trento(&self) -> Result<trento::Trento> {
         let (Some(url), Some(file)) = (&self.server_url, &self.admin_password_file) else {

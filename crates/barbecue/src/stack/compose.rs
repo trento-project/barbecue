@@ -16,9 +16,13 @@ use std::str::FromStr;
 
 pub const DEFAULT_SUBNET: &str = "172.31.0.0/24";
 pub const NETWORK: &str = "barbecue";
+/// The port the controller listens on inside its container.
 pub const CONTROLLER_PORT: u16 = 24900;
-pub const WEB_PORT: u16 = 24000;
-pub const WANDA_PORT: u16 = 24001;
+/// The published ports of the default stack: web 24000, wanda 24001, controller 24900.
+pub const DEFAULT_PORT_BASE: u16 = 24000;
+const WEB_OFFSET: u16 = 0;
+const WANDA_OFFSET: u16 = 1;
+const CONTROLLER_OFFSET: u16 = 900;
 /// The address of the controller inside the compose network.
 pub const CONTROLLER_URL: &str = "http://controller:24900";
 /// The address of web inside the compose network, as the agents and wanda see it.
@@ -31,6 +35,11 @@ const CHECKS_IMAGE: &str = "registry.suse.com/trento/trento-checks:1.4.0";
 const POSTGRES_IMAGE: &str = "registry.suse.com/suse/postgres:17.5";
 const RABBITMQ_IMAGE: &str = "docker.io/rabbitmq:3.12.6-management-alpine";
 const CONTROLLER_IMAGE: &str = "barbecue/controller:local";
+/// The cargo target cache of the image builds. A second project gets its own, see
+/// `ComposeSpec::build_args`.
+const TARGET_CACHE: &str = "barbecue-target-amd64";
+/// The project whose images keep the plain names.
+const DEFAULT_PROJECT: &str = "default";
 /// The agent RPM version the fake-host image installs (global constraint: agent 3.2.0).
 pub const AGENT_VERSION: &str = "3.2.0";
 /// BEAM under amd64 emulation on arm64 runs stale JIT code unless it maps code once.
@@ -115,6 +124,73 @@ impl std::fmt::Display for Subnet {
     }
 }
 
+impl Subnet {
+    /// The address with the host part of `ip` in this subnet. A model IP keeps its host
+    /// part, so `172.31.0.11` becomes `172.31.8.11` in `172.31.8.0/24` and stays
+    /// `172.31.0.11` in the default subnet.
+    pub fn relocate(self, ip: Ipv4Addr) -> Ipv4Addr {
+        Ipv4Addr::from(self.base() | (u32::from(ip) & (self.size() - 1)))
+    }
+}
+
+/// The published ports of a stack: `port base + offset`, on 127.0.0.1 only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ports {
+    base: u16,
+}
+
+impl Default for Ports {
+    fn default() -> Ports {
+        Ports {
+            base: DEFAULT_PORT_BASE,
+        }
+    }
+}
+
+impl Ports {
+    pub fn new(base: u16) -> Result<Ports> {
+        ensure!(
+            (1024..=u16::MAX - CONTROLLER_OFFSET).contains(&base),
+            "port base {base}: use 1024 to {}, so that every port (base + {CONTROLLER_OFFSET} for the controller) is unprivileged and valid",
+            u16::MAX - CONTROLLER_OFFSET
+        );
+        Ok(Ports { base })
+    }
+
+    pub fn base(self) -> u16 {
+        self.base
+    }
+
+    pub fn web(self) -> u16 {
+        self.base + WEB_OFFSET
+    }
+
+    pub fn wanda(self) -> u16 {
+        self.base + WANDA_OFFSET
+    }
+
+    pub fn controller(self) -> u16 {
+        self.base + CONTROLLER_OFFSET
+    }
+}
+
+impl std::fmt::Display for Ports {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.base)
+    }
+}
+
+impl FromStr for Ports {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Ports> {
+        let base: u16 = s
+            .parse()
+            .with_context(|| format!("port base {s:?} is not a port number"))?;
+        Ports::new(base)
+    }
+}
+
 /// Where the fake-host image gets the agent from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentSource {
@@ -137,11 +213,14 @@ impl AgentSource {
     }
 
     /// The image tag. An rpm tag names the pinned version. A file source is local to one
-    /// project, so its tag names the project.
+    /// project, so its tag names the project. Other projects than `default` add their name
+    /// to every tag, see `image_suffix`.
     pub fn image(&self, project: &str) -> String {
         let tag = match self {
-            AgentSource::Rpm => format!("rpm-{AGENT_VERSION}"),
-            AgentSource::Git(reference) => format!("git-{}", tag_safe(reference)),
+            AgentSource::Rpm => format!("rpm-{AGENT_VERSION}{}", image_suffix(project)),
+            AgentSource::Git(reference) => {
+                format!("git-{}{}", tag_safe(reference), image_suffix(project))
+            }
             AgentSource::File(_) => format!("file-{}", tag_safe(project)),
         };
         format!("barbecue/fakehost:{tag}")
@@ -161,6 +240,21 @@ impl FromStr for AgentSource {
             _ => bail!("agent source {s:?}: use rpm, git:<ref> or file:<path>"),
         }
     }
+}
+
+/// The default project keeps the plain image names. Any other project builds its own images,
+/// so a stack from another checkout never replaces the images of a running stack.
+fn image_suffix(project: &str) -> String {
+    if project == DEFAULT_PROJECT {
+        String::new()
+    } else {
+        format!("-{}", tag_safe(project))
+    }
+}
+
+/// The controller image of a project.
+pub fn controller_image(project: &str) -> String {
+    format!("{CONTROLLER_IMAGE}{}", image_suffix(project))
 }
 
 /// A docker tag allows `[A-Za-z0-9_.-]`, at most 128 characters, and no leading `.` or `-`.
@@ -183,6 +277,17 @@ fn tag_safe(text: &str) -> String {
 pub struct FakeHost {
     pub name: String,
     pub ip: Ipv4Addr,
+}
+
+/// The hosts with their IPs moved into the subnet, see `Subnet::relocate`.
+pub fn relocate_hosts(subnet: Subnet, hosts: &[FakeHost]) -> Vec<FakeHost> {
+    hosts
+        .iter()
+        .map(|host| FakeHost {
+            name: host.name.clone(),
+            ip: subnet.relocate(host.ip),
+        })
+        .collect()
 }
 
 /// The hosts of a model with their static IPs.
@@ -217,6 +322,8 @@ pub fn fake_hosts(model: &Value) -> Result<Vec<FakeHost>> {
 pub struct ComposeSpec {
     pub project: String,
     pub subnet: Subnet,
+    pub ports: Ports,
+    /// The hosts with their IPs in `subnet`, see `relocate_hosts`.
     pub hosts: Vec<FakeHost>,
     /// The barbecue checkout: the build context of both images.
     pub repo: PathBuf,
@@ -236,6 +343,20 @@ pub struct ComposeSpec {
 impl ComposeSpec {
     fn state_file(&self, name: &str) -> String {
         path_text(&self.state_dir.join(name))
+    }
+
+    /// The build arguments every image of the stack shares. Cargo decides freshness by file
+    /// times, so a build from another checkout could reuse the binaries of this one: each
+    /// project other than `default` gets its own cargo target cache.
+    fn build_args(&self) -> BTreeMap<String, String> {
+        let mut args = BTreeMap::new();
+        if self.project != DEFAULT_PROJECT {
+            args.insert(
+                "CARGO_TARGET_CACHE".to_string(),
+                format!("{TARGET_CACHE}-{}", tag_safe(&self.project)),
+            );
+        }
+        args
     }
 }
 
@@ -362,17 +483,19 @@ fn controller(spec: &ComposeSpec) -> Service {
         format!("0.0.0.0:{CONTROLLER_PORT}"),
     ];
     Service {
-        image: CONTROLLER_IMAGE.into(),
+        image: controller_image(&spec.project),
         build: Some(Build {
             context: path_text(&spec.repo),
             dockerfile: "images/controller/Dockerfile".into(),
-            args: BTreeMap::new(),
+            args: spec.build_args(),
             additional_contexts: BTreeMap::new(),
         }),
         platform: Some(PLATFORM),
         command: Some(args),
+        // An environment variable, not a flag: an older controller image ignores it.
+        environment: BTreeMap::from([("BARBECUE_SUBNET".to_string(), spec.subnet.to_string())]),
         env_file: vec![spec.state_file("barbecue.env")],
-        ports: vec![localhost_port(CONTROLLER_PORT, CONTROLLER_PORT)],
+        ports: vec![localhost_port(spec.ports.controller(), CONTROLLER_PORT)],
         volumes: vec![
             format!("{}:/scenarios:ro", path_text(&spec.scenarios_root)),
             format!("{}:/templates:ro", path_text(&spec.templates)),
@@ -384,7 +507,8 @@ fn controller(spec: &ComposeSpec) -> Service {
 
 fn fake_host(spec: &ComposeSpec, host: &FakeHost) -> Service {
     let source = &spec.agent_source;
-    let mut args = BTreeMap::from([("AGENT_SOURCE".to_string(), source.kind().to_string())]);
+    let mut args = spec.build_args();
+    args.insert("AGENT_SOURCE".to_string(), source.kind().to_string());
     match source {
         AgentSource::Rpm => {
             args.insert("AGENT_VERSION".into(), AGENT_VERSION.into());
@@ -514,7 +638,10 @@ fn wanda(spec: &ComposeSpec) -> Service {
         ("PORT".to_string(), "4000".to_string()),
         ("AUTH_SERVER_URL".into(), WEB_URL.into()),
         // The browser calls wanda from the web page, so the allowed origin is the web URL.
-        ("CORS_ORIGIN".into(), format!("http://localhost:{WEB_PORT}")),
+        (
+            "CORS_ORIGIN".into(),
+            format!("http://localhost:{}", spec.ports.web()),
+        ),
     ]);
     erl_flags(spec, &mut environment);
     Service {
@@ -524,7 +651,7 @@ fn wanda(spec: &ComposeSpec) -> Service {
         command: Some(command),
         environment,
         env_file: vec![spec.state_file("wanda.env")],
-        ports: vec![localhost_port(WANDA_PORT, 4000)],
+        ports: vec![localhost_port(spec.ports.wanda(), 4000)],
         volumes: vec![format!("checks:{CHECKS_DIR}:ro")],
         networks: on_network(),
         depends_on: depends(&[
@@ -546,7 +673,7 @@ fn web(spec: &ComposeSpec) -> Service {
         // The browser reaches wanda here (web 3.2.0 config/runtime.exs, page_controller.ex).
         (
             "CHECKS_SERVICE_BASE_URL".into(),
-            format!("http://localhost:{WANDA_PORT}"),
+            format!("http://localhost:{}", spec.ports.wanda()),
         ),
         ("CHARTS_ENABLED".into(), "false".into()),
         ("ENABLE_ALERTING".into(), "false".into()),
@@ -559,7 +686,7 @@ fn web(spec: &ComposeSpec) -> Service {
         command: Some(command),
         environment,
         env_file: vec![spec.state_file("web.env")],
-        ports: vec![localhost_port(WEB_PORT, 4000)],
+        ports: vec![localhost_port(spec.ports.web(), 4000)],
         networks: on_network(),
         depends_on: depends(&[
             ("postgres", "service_healthy"),
