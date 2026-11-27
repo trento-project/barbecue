@@ -4,6 +4,13 @@
 # The host itself: identity files, subscription and packages (`host.packages`, keyed by
 # package name).
 commands:
+  # An imported host (`barbecue import`) holds the `SUSEConnect -s` list of its fixture as
+  # it is. The agent keeps every key it knows (internal/core/subscription).
+  - id: suseconnect-products
+    when: host.subscription is defined and host.subscription is mapping and "products" in host.subscription
+    command: SUSEConnect
+    args: { exact: ["-s"] }
+    template: host/suseconnect_products.json.j2
   - id: suseconnect-status
     when: host.subscription is defined
     command: SUSEConnect
@@ -14,6 +21,14 @@ commands:
     command: rpm
     args: { exact: ["-q", "--qf", "%{VERSION}", "saptune"] }
     template: host/rpm_saptune_version.j2
+  # A host with `packages` but no saptune: rpm fails as for a package that is not there, and
+  # saptune discovery reports saptune_installed false.
+  - id: rpm-saptune-missing
+    when: host.packages is defined and "saptune" not in host.packages
+    command: rpm
+    args: { exact: ["-q", "--qf", "%{VERSION}", "saptune"] }
+    stdout: "package saptune is not installed\n"
+    exit_code: 1
   # package_version@v1 (agent v3.2.0 internal/factsengine/gatherers/packageversion.go)
   # runs /usr/bin/rpm with this --qf format and one package name. `host.packages.<name>` is
   # one {version, installtime} map, or a list of them. A package that the host lacks answers

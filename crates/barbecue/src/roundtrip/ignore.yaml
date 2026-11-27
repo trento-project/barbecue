@@ -26,25 +26,12 @@ ignore:
     path: $.agent_version
     reason: The agent under test is 3.2.0. The fixtures name the agent that recorded them.
   - discovery_type: host_discovery
-    path: $.cpu_count
-    reason: >-
-      A container sees the CPUs of the Docker VM (gopsutil cpu.Counts, internal/discovery/
-      host.go). It cannot fake them.
-  - discovery_type: host_discovery
-    path: $.socket_count
-    reason: >-
-      From /proc/cpuinfo of the Docker VM (getCPUSocketCount, internal/discovery/host.go).
-      A container cannot fake it.
-  - discovery_type: host_discovery
-    path: $.total_memory_mb
-    reason: >-
-      The memory of the Docker VM (gopsutil mem.VirtualMemory, internal/discovery/host.go).
-      A container cannot fake it.
-  - discovery_type: host_discovery
     path: $.last_boot_timestamp
     reason: >-
-      A timestamp: the boot time of the Docker VM (getLastBootTimestamp,
-      internal/discovery/host.go). Fixtures that have it name another boot.
+      A timestamp (getLastBootTimestamp, internal/discovery/host.go). fakehost writes
+      `btime` from hardware.boot_time into the fake /proc/stat, but gopsutil v3.21.11
+      BootTime reads /proc/uptime instead when it detects a container guest, and then the
+      value moves with the clock. Only one fixture has the key.
   - discovery_type: ha_cluster_discovery
     path: $.Id
     reason: >-
@@ -112,3 +99,32 @@ stack_address:
       Each fake host has one address on the compose network, and the agent lists every
       interface address (getNetworksData, internal/discovery/host.go). The fixture
       addresses come on top of it (network.addresses in the model).
+
+# Addresses that both sides lose before the comparison, with the netmask at the same index.
+# Report paths count the items that are left.
+drop_address:
+  - discovery_type: host_discovery
+    list: $.ip_addresses
+    parallel: [$.netmasks]
+    kind: loopback
+    reason: >-
+      The agent lists the addresses of `lo` first (getNetworksData,
+      internal/discovery/host.go). 127.0.0.1 is always there, and ::1 depends on the IPv6
+      setting of the container network, not on the model.
+  - discovery_type: host_discovery
+    list: $.ip_addresses
+    parallel: [$.netmasks]
+    kind: link_local
+    reason: >-
+      The kernel derives an IPv6 link-local address from the MAC of the interface, and
+      fakehost refuses link-local model addresses (crates/fakehost/src/net.rs), so the
+      fixture value cannot come back. `barbecue import` leaves them out of
+      network.addresses.
+  - discovery_type: host_discovery
+    list: $.ip_addresses
+    parallel: [$.netmasks]
+    kind: invalid
+    reason: >-
+      Some fixtures hold a value that is not an IP address (web 3.2.0
+      hana-scale-up-angi: "82ef:e867:1dcc:8e1a:50a6"). The agent parses every address
+      (net.ParseCIDR), so it never sends one.
