@@ -384,20 +384,27 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
             command,
             args_contain,
         } => {
-            scope.host_id(host)?;
+            if let Some(host) = host {
+                scope.host_id(host)?;
+            }
+            // The controller holds only this spec's hosts after the reset.
             let calls = io(env
                 .controller
                 .calls(&CallQuery {
                     after: Some(scope.call_baseline()),
-                    host: Some(host.clone()),
+                    host: host.clone(),
                     unmatched: false,
                 })
                 .await)?;
             if calls.iter().any(|c| call_matches(c, command, args_contain)) {
                 Ok(())
             } else {
+                let (place, counted) = match host {
+                    Some(host) => (host.as_str(), host.as_str()),
+                    None => ("any host", "all hosts"),
+                };
                 Err(retry(format!(
-                    "no call of {command}{} on {host} since the reset ({} calls on {host})",
+                    "no call of {command}{} on {place} since the reset ({} calls on {counted})",
                     if args_contain.is_empty() {
                         String::new()
                     } else {

@@ -447,6 +447,36 @@ async fn agent_calls_and_unmatched_calls_come_from_the_controller() {
     assert!(message.contains("frobnicate"), "{message}");
 }
 
+/// Web runs a cluster operation on one node it picks itself, so a spec can ask for a call on
+/// any host of the spec.
+#[tokio::test]
+async fn agent_called_without_a_host_matches_any_host_of_the_spec() {
+    let mock = Mock::start().await;
+    let text = spec(
+        "Any host",
+        TWO_HOSTS_UP,
+        "",
+        "  - agent_called: { command: crm, args_contain: [\"maintenance on\"], within: 200ms, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 1, "{report:#?}");
+    let message = report.specs[0]
+        .steps
+        .last()
+        .unwrap()
+        .message
+        .clone()
+        .unwrap();
+    assert!(
+        message.contains("crm") && message.contains("any host"),
+        "{message}"
+    );
+
+    mock.add_call("node02", "crm maintenance on", Some("crm-maintenance-on"));
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+}
+
 #[tokio::test]
 async fn junit_one_testcase_per_spec() {
     let mock = Mock::start().await;

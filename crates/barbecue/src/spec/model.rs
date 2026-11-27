@@ -130,8 +130,10 @@ pub enum Step {
         target: Target,
         result: String,
     },
+    /// `host: None` matches a call on any host of the spec: web picks the node that runs a
+    /// cluster operation.
     AgentCalled {
-        host: String,
+        host: Option<String>,
         command: String,
         args_contain: Vec<String>,
     },
@@ -379,7 +381,7 @@ struct OperationBody {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AgentCalledBody {
-    host: String,
+    host: Option<String>,
     command: String,
     #[serde(default)]
     args_contain: Vec<String>,
