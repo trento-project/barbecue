@@ -26,12 +26,32 @@ reads the new value.
 
 ## The baseline model
 
-The model follows the SUSE best practice for on-premises and `kvm` clusters, so every check
-in the list passes at baseline:
+The best-practice values come from baselines, model fragments in `templates/baselines/`:
+one per provider (`azure`, `aws`, `gcp`, `kvm`, `vmware`, `nutanix`) and one per cluster type
+(`hana-scale-up`, `hana-scale-out`, `ascs-ers`). The values follow the expectations of the
+checks catalog 1.4.0. A scenario lists the baselines it uses:
+
+```yaml
+baselines: [kvm, hana-scale-up]
+```
+
+`Scenario::load` merges them under the scenario's own values, so the scenario wins. The
+`host` fragment goes to every node of a cluster, the `cluster` fragment to every cluster. Maps
+merge deeply, other values replace. Text values are templates: the `hana-scale-up` baseline
+writes the `<sid>adm` user and its sudoers entries from `host.sap.hana.sid`. A spec patches the
+merged model.
+
+`hana-scale-up` uses `kvm` and `hana-scale-up`, so every check in the list passes at baseline:
 
 - Corosync `token` is 5000 and `consensus` is 6000 (Azure and AWS use 30000 and 36000).
-- SBD `watchdog_timeout` is 15 and `msgwait_timeout` is 30.
+- SBD `watchdog_timeout` is 15, `msgwait_timeout` is 30 and `SBD_STARTMODE` is `clean`.
 - saptune applies the `HANA` solution with the same notes on both nodes.
+- The classic SAPHanaSR hooks are in `global.ini`, `prdadm` has their sudoers entries, the
+  `hacluster` password is not `linux`, and the SAP host agent answers Ping.
+
+Known gaps of the kvm scale-up baseline, outside the gatherers of this list: `DA114A` and
+`32CFC6` want two corosync rings, and `61451E` wants three SBD devices. The templates write one
+ring, and the scenario has one device.
 
 ## The checks
 

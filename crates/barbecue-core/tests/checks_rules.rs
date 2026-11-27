@@ -158,7 +158,10 @@ fn rpm_answers_one_block_per_installed_version() {
 #[test]
 fn rpm_answers_a_missing_package_like_the_real_rpm() {
     let f = Fixture::new();
-    for (host, package) in [("node01", "SAPHanaSR"), ("node02", "SAPHanaSR-angi")] {
+    for (host, package) in [
+        ("node01", "SAPHanaSR-ScaleOut"),
+        ("node02", "SAPHanaSR-angi"),
+    ] {
         let answer = f.rpm(host, package);
         assert_eq!(answer.rule, "rpm-query-package-version");
         assert_eq!(answer.exit_code, 1, "{host} {package}");

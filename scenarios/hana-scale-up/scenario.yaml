@@ -5,13 +5,16 @@
 #
 # The model mirrors what the agent reads, grouped by source:
 # - Each host keeps `name`, `ip`, `machine_id` and `sap_instances` at the top: the stack reads
-#   them. The agent inputs sit under `cloud`, `subscription`, `packages`, `units`, `saptune`
-#   and `sap`.
+#   them. The agent inputs sit under `cloud`, `subscription`, `packages`, `units`, `os`,
+#   `network`, `saptune` and `sap`.
 # - Each cluster in `clusters` is shared by its nodes: `corosync`, `sbd`, and the CIB and
 #   crm_mon output as XML trees (`cib`, `crm_mon`). Templates see the cluster of the current
 #   host as `cluster`.
 # - Keys with dots (units, packages) stay map keys. Address them with a quoted segment:
 #   hosts[name=node01].units["saptune.service"].active_state
+# - The best-practice values come from the baselines in templates/baselines/: kvm for the
+#   provider, hana-scale-up for the cluster type. They merge under the values of this file,
+#   so this file wins. A spec patches the merged model.
 #
 # Machine IDs, the corosync authkey and the HANA landscape id are not pinned: they derive from
 # the scenario name (or from the spec name in a test run), so two specs never share a host, a
@@ -19,6 +22,7 @@
 # The IPs sit in the lower half of the default stack subnet 172.31.0.0/24: `barbecue up`
 # gives each fake host its IP, and docker hands the upper half to the other services.
 name: hana-scale-up
+baselines: [kvm, hana-scale-up]
 hosts:
   - name: node01
     ip: 172.31.0.11
@@ -26,35 +30,12 @@ hosts:
     cloud: &cloud { provider: kvm }
     subscription: &subscription { product: SLES_SAP, version: "16.0", arch: x86_64 }
     # rpm answers from `packages`, keyed by package name: one {version, installtime} map, or a
-    # list of them when several versions are installed.
-    packages: &packages
-      saptune: { version: "3.1.2" }
-      pacemaker: { version: "2.1.10+20250718.fdf796ebc8", installtime: 1767225600 }
-    # systemd answers over D-Bus from `units`, keyed by unit name. Host discovery asks for
-    # pacemaker.service.
-    units: &units
-      saptune.service: { unit_file_state: enabled, active_state: active }
-      pacemaker.service: { description: Pacemaker High Availability Cluster Manager, load_state: loaded, unit_file_state: enabled, active_state: active }
-    # The operating system as the checks gatherers read it: accounts, sudo, kernel
-    # parameters, file systems, products and the release (templates/rules/os.yaml).
+    # list of them when several versions are installed. systemd answers over D-Bus from
+    # `units`, keyed by unit name. The baselines bring both.
+    # The operating system as the checks gatherers read it (templates/rules/os.yaml). The
+    # accounts, sudo and kernel parameters come from the hana-scale-up baseline.
     os: &os
       release: { NAME: SLES, VERSION: "16.0", VERSION_ID: "16.0", PRETTY_NAME: SUSE Linux Enterprise Server 16.0, ID: sles, ID_LIKE: suse, ANSI_COLOR: "0;32", CPE_NAME: "cpe:/o:suse:sles:16:16.0" }
-      sysctl: { kernel.numa_balancing: 0, kernel.pid_max: 4194304, vm.max_map_count: 2147483647 }
-      # `password` is a test-only value: /etc/shadow gets its SHA-512 crypt hash with a fixed
-      # salt. Check 790926 fails when the hacluster password is the setup default `linux`.
-      users:
-        hacluster: { uid: 90, gid: 90, description: heartbeat processes, home: /var/lib/heartbeat/cores/hacluster, shell: /bin/bash, password: barbecue-test-only }
-        prdadm: { uid: 1001, gid: 79, description: SAP System Administrator, home: /home/prdadm, shell: /bin/sh }
-      groups:
-        haclient: { gid: 90, users: [hacluster] }
-        sapsys: { gid: 79, users: [] }
-        sapinst: { gid: 1001, users: [prdadm] }
-      # The SAPHanaSR hooks need these entries (checks 8F6362 and 8F6363). sudo prints the
-      # escaped `=` of the sudoers file.
-      sudoers:
-        prdadm:
-          - { run_as: ALL, nopasswd: true, commands: ["/usr/sbin/crm_attribute -n hana_prd_site_srHook_*"] }
-          - { run_as: ALL, nopasswd: true, commands: ['/usr/sbin/SAPHanaSR-hookHelper --sid\=PRD --case\=checkTakeover'] }
       fstab:
         - { device: /dev/vda2, mount_point: /, fs_type: btrfs, options: [defaults], backup: 0, check_order: 0 }
         - { device: /dev/mapper/vg_hana-lv_data, mount_point: /hana/data, fs_type: xfs, options: [defaults], backup: 0, check_order: 0 }
@@ -78,15 +59,7 @@ hosts:
             - { tag: arch, text: x86_64 }
             - { tag: productline, text: sles_sap }
             - { tag: summary, text: SUSE Linux Enterprise Server for SAP applications 16.0 }
-    # /etc/hosts names every host of the model, the same on each node (check 438525).
-    # `network.hosts` adds entries before them, none here.
-    network: &network
-      hosts: []
-    saptune:
-      # null means that no solution is applied.
-      solution: HANA
-      compliant: true
-      notes: &notes ["941735", "1771258", "2684254", "1680803"]
+    # `saptune.solution` null means that no solution is applied. The baseline applies HANA.
     sap:
       # What SAPControl reports: the instances of this host and their processes. A stopped
       # HANA instance is SAPControl-GRAY and lists only its daemon, GRAY.
@@ -118,15 +91,6 @@ hosts:
           mode: sync
           operation_mode: logreplay
           status: SOK
-        # More global.ini sections: the classic SAPHanaSR hooks (checks 2A4BEE, 2A4BEF and
-        # 2A4BF0). Section names are lower case, like HANA writes them.
-        global_ini: &global_ini
-          ha_dr_provider_saphanasr: { provider: SAPHanaSR, path: /usr/share/SAPHanaSR, execution_order: 1 }
-          ha_dr_provider_sustkover: { provider: susTkOver, path: /usr/share/SAPHanaSR, execution_order: 2 }
-          ha_dr_provider_suschksrv: { provider: susChkSrv, path: /usr/share/SAPHanaSR, execution_order: 3, action_on_lost: stop }
-          trace: { ha_dr_saphanasr: info, ha_dr_sustkover: info, ha_dr_suschksrv: info }
-      # The SAP host agent answers Ping (check ABA3CA).
-      hostctrl: &hostctrl { ping: SUCCESS, elapsed_usec: 543 }
       # /sapmnt/<SID>/profile/ of the sap_profiles gatherer.
       profiles:
         - { sid: PRD, name: DEFAULT.PFL, content: { SAPSYSTEMNAME: PRD, SAPGLOBALHOST: node01, SAPDBHOST: node01 } }
@@ -136,14 +100,7 @@ hosts:
     sap_instances: ["00"]
     cloud: *cloud
     subscription: *subscription
-    packages: *packages
-    units: *units
     os: *os
-    network: *network
-    saptune:
-      solution: HANA
-      compliant: true
-      notes: *notes
     sap:
       instances:
         - sid: PRD
@@ -157,28 +114,16 @@ hosts:
         instance: "00"
         site: Site2
         sr: *sr
-        global_ini: *global_ini
-      hostctrl: *hostctrl
       profiles:
         - { sid: PRD, name: DEFAULT.PFL, content: { SAPSYSTEMNAME: PRD, SAPGLOBALHOST: node01, SAPDBHOST: node01 } }
         - { sid: PRD, name: PRD_HDB00_node02, content: { SAPSYSTEMNAME: PRD, SAPSYSTEM: "00", INSTANCE_NAME: HDB00, SAPLOCALHOST: node02 } }
 clusters:
   - name: hana_cluster
     nodes: [node01, node02]
-    # Corosync and SBD follow the SUSE best practice for on-premises and kvm, so the checks in
-    # docs/checks-coverage.md pass at baseline.
-    corosync:
-      token: 5000
-      consensus: 6000
-      join: 60
-      max_messages: 20
-      token_retransmits_before_loss_const: 10
+    # The corosync and SBD timeouts come from the kvm baseline (the SUSE best practice for
+    # on-premises and kvm), so the checks in docs/checks-coverage.md pass.
     sbd:
       devices: [/dev/vdb]
-      watchdog_timeout: 15
-      allocate_timeout: 2
-      loop_timeout: 1
-      msgwait_timeout: 30
     # `cibadmin --query --local`. The virtual IP of the database is the `ip` of rsc_ip_PRD_HDB00.
     cib:
       tag: cib

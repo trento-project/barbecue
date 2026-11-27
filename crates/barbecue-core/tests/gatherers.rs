@@ -822,3 +822,96 @@ fn ascsers_cluster_inputs_answer_from_the_model() {
     );
     assert!(f.soap("node01", "00", "GetProcessList").is_some());
 }
+
+// Baselines (templates/baselines/): every file loads, and each one carries the values of the
+// checks catalog 1.4.0 for its environment.
+
+/// `hana-scale-up` with other baselines in place of `kvm, hana-scale-up`.
+fn with_baselines(list: &str) -> serde_json::Value {
+    let text = std::fs::read_to_string(root().join("scenarios/hana-scale-up/scenario.yaml"))
+        .unwrap()
+        .replace(
+            "baselines: [kvm, hana-scale-up]",
+            &format!("baselines: [{list}]"),
+        );
+    assert!(text.contains(&format!("baselines: [{list}]")));
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("scenario.yaml"), text).unwrap();
+    Scenario::load(dir.path(), &root().join("templates"), None)
+        .unwrap()
+        .model
+}
+
+#[test]
+fn each_provider_baseline_has_the_corosync_and_sbd_values_of_its_provider() {
+    for (provider, token, consensus, retransmits, sbd) in [
+        ("kvm", 5000, 6000, 10, Some((15, "clean"))),
+        ("vmware", 5000, 6000, 10, Some((15, "clean"))),
+        ("nutanix", 5000, 6000, 10, Some((15, "clean"))),
+        ("azure", 30000, 36000, 10, Some((60, "always"))),
+        ("aws", 30000, 36000, 6, None),
+        ("gcp", 20000, 24000, 10, None),
+    ] {
+        let model = with_baselines(&format!("{provider}, hana-scale-up"));
+        let cluster = &model["clusters"][0];
+        let c = &cluster["corosync"];
+        assert_eq!(
+            (c["token"].as_u64(), c["consensus"].as_u64()),
+            (Some(token), Some(consensus)),
+            "{provider}"
+        );
+        assert_eq!(
+            c["token_retransmits_before_loss_const"], retransmits,
+            "{provider}"
+        );
+        assert_eq!(
+            (c["join"].as_u64(), c["max_messages"].as_u64()),
+            (Some(60), Some(20))
+        );
+        match sbd {
+            Some((watchdog, startmode)) => {
+                let s = &cluster["sbd"];
+                assert_eq!(s["watchdog_timeout"], watchdog, "{provider}");
+                assert!(
+                    s["msgwait_timeout"].as_u64() >= Some(2 * watchdog),
+                    "{provider}"
+                );
+                assert_eq!(s["startmode"], startmode, "{provider}");
+                let unit = &model["hosts"][0]["units"]["sbd.service"];
+                assert_eq!(unit["active_state"], "active", "{provider}");
+                assert!(
+                    model["hosts"][0]["packages"]["sbd"].is_object(),
+                    "{provider}"
+                );
+            }
+            None => assert!(cluster["sbd"].get("startmode").is_none(), "{provider}"),
+        }
+        // The scenario keeps its own values.
+        assert_eq!(cluster["sbd"]["devices"], json!(["/dev/vdb"]));
+    }
+}
+
+#[test]
+fn the_cluster_type_baselines_render_for_the_hosts_of_a_cluster() {
+    let out = with_baselines("kvm, hana-scale-out");
+    assert!(out["hosts"][0]["packages"]["SAPHanaSR-angi"].is_object());
+    assert!(out["hosts"][0]["packages"].get("SAPHanaSR").is_none());
+
+    let ascs = with_baselines("kvm, ascs-ers");
+    let host = &ascs["hosts"][1];
+    assert!(host["os"]["users"]["prdadm"].is_object());
+    assert!(host["os"]["users"]["sapadm"].is_object());
+    assert_eq!(
+        host["os"]["groups"]["sapinst"]["users"],
+        json!(["root", "prdadm"])
+    );
+    assert_eq!(
+        host["os"]["groups"]["haclient"]["users"],
+        json!(["hacluster", "prdadm"])
+    );
+    assert_eq!(host["sap"]["disp_work"]["PRD"]["kernel_release"], "793");
+    assert_eq!(
+        host["units"]["sapinit.service"]["unit_file_state"],
+        "generated"
+    );
+}

@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Best practice for a HANA scale-up cluster with the classic SAPHanaSR (SAPHana resource
+# agent): the values that the checks catalog 1.4.0 expects for hana_scale_up clusters. Every
+# host must have `sap.hana` with its `sid`: the texts below are templates that read it. A
+# scenario lists the baselines it uses, and its own values win.
+host:
+  # 9FEFB0, 9FAAD0, 82A031 (pacemaker), DC5429, DF8328 (corosync), 31BDCB, 0B0F87 (SAPHanaSR),
+  # F50AF5, BC9DF9 (python3), CAEFF1, D028B9 (SLES_SAP-release).
+  packages:
+    pacemaker: { version: "2.1.10+20250718.fdf796ebc8", installtime: 1767225600 }
+    corosync: { version: "3.1.9", installtime: 1767225600 }
+    SAPHanaSR: { version: "0.162.3", installtime: 1767225600 }
+    python3: { version: "3.13.5", installtime: 1767225600 }
+    SLES_SAP-release: { version: "16.0", installtime: 1767225600 }
+    saptune: { version: "3.1.2" }
+  # Host discovery reads pacemaker.service.
+  units:
+    pacemaker.service: { description: Pacemaker High Availability Cluster Manager, load_state: loaded, unit_file_state: enabled, active_state: active }
+    saptune.service: { unit_file_state: enabled, active_state: active }
+  # 3A59DC and 3AD734: the HANA solution with the same notes on every node.
+  saptune:
+    solution: HANA
+    compliant: true
+    notes: ["941735", "1771258", "2684254", "1680803"]
+  os:
+    # SAP note 2684254.
+    sysctl: { kernel.numa_balancing: 0, kernel.pid_max: 4194304, vm.max_map_count: 2147483647 }
+    # `password` is a test-only value, never a real one: /etc/shadow gets its SHA-512 crypt
+    # hash with a fixed salt. 790926 fails when the hacluster password is the setup default
+    # `linux`.
+    users:
+      hacluster: { uid: 90, gid: 90, description: heartbeat processes, home: /var/lib/heartbeat/cores/hacluster, shell: /bin/bash, password: barbecue-test-only }
+      "{{ host.sap.hana.sid | lower }}adm": { uid: 1001, gid: 79, description: SAP System Administrator, home: "/home/{{ host.sap.hana.sid | lower }}adm", shell: /bin/sh }
+    groups:
+      haclient: { gid: 90, users: [hacluster] }
+      sapsys: { gid: 79, users: [] }
+      sapinst: { gid: 1001, users: ["{{ host.sap.hana.sid | lower }}adm"] }
+    # 8F6362 and 8F6363: the SAPHanaSR hooks write the cluster attributes through sudo. sudo
+    # prints the escaped `=` of the sudoers file.
+    sudoers:
+      "{{ host.sap.hana.sid | lower }}adm":
+        - { run_as: ALL, nopasswd: true, commands: ["/usr/sbin/crm_attribute -n hana_{{ host.sap.hana.sid | lower }}_site_srHook_*"] }
+        - { run_as: ALL, nopasswd: true, commands: ['/usr/sbin/SAPHanaSR-hookHelper --sid\={{ host.sap.hana.sid }} --case\=checkTakeover'] }
+  # 438525: /etc/hosts names every cluster node, the same on each node.
+  network:
+    hosts: []
+  sap:
+    hana:
+      # 2A4BEE, 2A4BEF, 2A4BF0: the classic hooks in global.ini. Section names are lower
+      # case, like HANA writes them.
+      global_ini:
+        ha_dr_provider_saphanasr: { provider: SAPHanaSR, path: /usr/share/SAPHanaSR, execution_order: 1 }
+        ha_dr_provider_sustkover: { provider: susTkOver, path: /usr/share/SAPHanaSR, execution_order: 2 }
+        ha_dr_provider_suschksrv: { provider: susChkSrv, path: /usr/share/SAPHanaSR, execution_order: 3, action_on_lost: stop }
+        trace: { ha_dr_saphanasr: info, ha_dr_sustkover: info, ha_dr_suschksrv: info }
+    # ABA3CA: the SAP host agent answers Ping.
+    hostctrl: { ping: SUCCESS, elapsed_usec: 543 }

@@ -725,3 +725,145 @@ fn a_mode_expr_that_is_not_a_mode_is_an_error_that_names_the_rule() {
     let error = world.files("n1").unwrap_err().to_string();
     assert!(error.contains("odd:mode_expr"), "{error}");
 }
+
+// Baselines: model fragments in `templates/baselines/<name>.yaml` that a scenario lists.
+
+#[test]
+fn baselines_merge_under_the_scenario_in_list_order() {
+    let (_root, scenario_dir, templates) = folders(
+        r#"name: based
+baselines: [first, second]
+hosts:
+  - name: n1
+    os: { sysctl: { y: 9, z: 3 } }
+    list: [3]
+clusters:
+  - name: c1
+    nodes: [n1]
+    corosync: { consensus: 7 }
+"#,
+    );
+    write(
+        &templates.join("baselines/first.yaml"),
+        "host:\n  os: { sysctl: { x: 1, y: 1 } }\n  list: [1, 2]\n  packages: { sbd: { version: \"1.5\" } }\ncluster:\n  corosync: { token: 5000, join: 60 }\n",
+    );
+    write(
+        &templates.join("baselines/second.yaml"),
+        "host:\n  os: { sysctl: { y: 2 } }\ncluster:\n  corosync: { token: 30000 }\n",
+    );
+    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+    let host = &scenario.model["hosts"][0];
+    // Maps merge deeply, a later baseline wins, and the scenario wins over all of them.
+    assert_eq!(host["os"]["sysctl"], json!({"x": 1, "y": 9, "z": 3}));
+    // A list replaces the list of a baseline.
+    assert_eq!(host["list"], json!([3]));
+    assert_eq!(host["packages"]["sbd"]["version"], "1.5");
+    assert_eq!(
+        scenario.model["clusters"][0]["corosync"],
+        json!({"token": 30000, "join": 60, "consensus": 7})
+    );
+    // The list itself is not part of the model.
+    assert!(scenario.model.get("baselines").is_none());
+}
+
+/// Text values are templates. A host fragment sees `host` (the host of the scenario) and
+/// `model`, a cluster fragment `cluster` and `model`. A text that is one expression keeps the
+/// type of its value.
+#[test]
+fn baseline_texts_are_templates_rendered_per_host_and_per_cluster() {
+    let (_root, scenario_dir, templates) = folders(
+        r#"name: templated
+baselines: [sap]
+hosts:
+  - { name: n1, sap: { hana: { sid: PRD, instance: "00", landscape_id: x } } }
+  - { name: n2, sap: { hana: { sid: QAS, instance: "10", landscape_id: y } } }
+clusters:
+  - { name: c1, nodes: [n1, n2] }
+"#,
+    );
+    write(
+        &templates.join("baselines/sap.yaml"),
+        r#"host:
+  os:
+    users:
+      "{{ host.sap.hana.sid | lower }}adm": { uid: 1001, home: "/home/{{ host.sap.hana.sid | lower }}adm" }
+    hosts_in_model: "{{ model.hosts | length }}"
+cluster:
+  label: "{{ cluster.name }}-{{ cluster.nodes | length }}"
+"#,
+    );
+    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+    let users = |i: usize| scenario.model["hosts"][i]["os"]["users"].clone();
+    assert_eq!(
+        users(0),
+        json!({"prdadm": {"uid": 1001, "home": "/home/prdadm"}})
+    );
+    assert_eq!(
+        users(1),
+        json!({"qasadm": {"uid": 1001, "home": "/home/qasadm"}})
+    );
+    assert_eq!(scenario.model["hosts"][0]["os"]["hosts_in_model"], json!(2));
+    assert_eq!(scenario.model["clusters"][0]["label"], "c1-2");
+}
+
+#[test]
+fn an_unknown_baseline_fails_to_load_and_names_it() {
+    let (_root, scenario_dir, templates) =
+        folders("name: missing\nbaselines: [nowhere]\nhosts:\n  - name: n1\n");
+    let error = format!(
+        "{:#}",
+        Scenario::load(&scenario_dir, &templates, None).unwrap_err()
+    );
+    assert!(error.contains("nowhere"), "{error}");
+}
+
+#[test]
+fn a_baseline_that_fails_to_render_names_the_baseline_and_the_host() {
+    let (_root, scenario_dir, templates) = folders(
+        "name: broken\nbaselines: [sap]\nhosts:\n  - name: plain\nclusters:\n  - { name: c1, nodes: [plain] }\n",
+    );
+    write(
+        &templates.join("baselines/sap.yaml"),
+        "host:\n  user: \"{{ host.sap.hana.sid }}\"\n",
+    );
+    let error = format!(
+        "{:#}",
+        Scenario::load(&scenario_dir, &templates, None).unwrap_err()
+    );
+    assert!(error.contains("sap") && error.contains("plain"), "{error}");
+}
+
+#[test]
+fn a_baseline_with_an_unknown_section_fails_to_load() {
+    let (_root, scenario_dir, templates) =
+        folders("name: odd\nbaselines: [odd]\nhosts:\n  - name: n1\n");
+    write(&templates.join("baselines/odd.yaml"), "hosts:\n  x: 1\n");
+    let error = format!(
+        "{:#}",
+        Scenario::load(&scenario_dir, &templates, None).unwrap_err()
+    );
+    assert!(error.contains("odd") && error.contains("hosts"), "{error}");
+}
+
+/// The baselines describe a cluster type and its provider: the host fragment goes to the
+/// nodes of the clusters, so a host outside every cluster keeps its own values only.
+#[test]
+fn baseline_host_fragments_apply_to_the_nodes_of_the_clusters_only() {
+    let (_root, scenario_dir, templates) = folders(
+        r#"name: mixed
+baselines: [sap]
+hosts:
+  - { name: n1, sap: { hana: { sid: PRD, instance: "00", landscape_id: x } } }
+  - { name: app }
+clusters:
+  - { name: c1, nodes: [n1] }
+"#,
+    );
+    write(
+        &templates.join("baselines/sap.yaml"),
+        "host:\n  user: \"{{ host.sap.hana.sid | lower }}adm\"\n",
+    );
+    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+    assert_eq!(scenario.model["hosts"][0]["user"], "prdadm");
+    assert!(scenario.model["hosts"][1].get("user").is_none());
+}

@@ -163,6 +163,14 @@ pub(crate) fn template_context(ctx: &RenderContext) -> Value {
     }
 }
 
+/// The variables of a baseline cluster fragment: `model` and `cluster`.
+pub(crate) fn cluster_context(model: &Json, cluster: &Json) -> Value {
+    context! {
+        model => ser(model),
+        cluster => ser(cluster),
+    }
+}
+
 fn host_cluster<'m>(model: &'m Json, host: &Json) -> Option<&'m Json> {
     let name = host.get("name")?.as_str()?;
     model.get("clusters")?.as_array()?.iter().find(|cluster| {
