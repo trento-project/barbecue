@@ -20,7 +20,9 @@ const ENVELOPE_CLOSE: &str = "</SOAP-ENV:Body></SOAP-ENV:Envelope>";
 
 /// The operation and its fields, for the rules. A leaf child gives its text, and an empty
 /// one gives `""`. A child with children gives a map. A repeated name gives a list.
-/// Namespace prefixes are dropped, and so are attributes.
+/// Namespace prefixes are dropped, and so are attributes. The body is untrusted:
+/// `tree_from_xml` refuses a nesting deeper than `MAX_DEPTH`, which also bounds the recursion
+/// of `fields`.
 pub fn request(xml: &str) -> Result<(String, Value)> {
     let tree = tree_from_xml(xml)?;
     let element = children(&tree)
@@ -126,5 +128,17 @@ mod tests {
     fn rejects_a_request_without_operation() {
         assert!(request("<s:Envelope xmlns:s='x'><s:Body/></s:Envelope>").is_err());
         assert!(request("not xml").is_err());
+    }
+
+    /// The body is untrusted: a deeply nested one is an error, not a stack overflow.
+    #[test]
+    fn rejects_a_request_nested_too_deep() {
+        let depth = 200_000;
+        let xml = format!(
+            "<s:Envelope xmlns:s='x'><s:Body><Start>{}{}</Start></s:Body></s:Envelope>",
+            "<x>".repeat(depth),
+            "</x>".repeat(depth)
+        );
+        assert!(request(&xml).is_err());
     }
 }

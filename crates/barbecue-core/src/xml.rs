@@ -14,7 +14,8 @@
 //!
 //! Limits: comments, processing instructions and the DOCTYPE are dropped. Whitespace-only
 //! text between elements is dropped. An element keeps one `text`: with mixed content, the
-//! text pieces are joined and written before the children.
+//! text pieces are joined and written before the children. Both directions refuse an
+//! element nesting deeper than [`MAX_DEPTH`].
 
 use anyhow::{Context, Result, bail};
 use quick_xml::escape::resolve_predefined_entity;
@@ -25,6 +26,10 @@ use serde_json::{Map, Value};
 pub(crate) const FIELDS: [&str; 5] = ["tag", "attrs", "children", "text", "declaration"];
 const DECLARATION_KEYS: [&str; 3] = ["version", "encoding", "standalone"];
 const INDENT: &str = "  ";
+
+/// The deepest element nesting that `tree_from_xml` reads and `xml_from_tree` writes. The
+/// root element is level 1. A CIB or a `crm_mon` document nests fewer than 15 levels.
+pub const MAX_DEPTH: usize = 64;
 
 /// True when `value` has the shape of an XML element: a map with a text `tag` and no keys
 /// other than `tag`, `attrs`, `children`, `text` and `declaration`.
@@ -44,7 +49,7 @@ pub fn xml_from_tree(tree: &Value) -> Result<String> {
         write_declaration(&mut out, declaration)?;
         out.push('\n');
     }
-    write_element(&mut out, tree, Layout::Indented(0), true)?;
+    write_element(&mut out, tree, Layout::Indented(0), 1)?;
     Ok(out)
 }
 
@@ -85,7 +90,11 @@ fn write_declaration(out: &mut String, declaration: &Value) -> Result<()> {
     Ok(())
 }
 
-fn write_element(out: &mut String, element: &Value, layout: Layout, root: bool) -> Result<()> {
+/// Writes one element at nesting `level`, where the root is level 1.
+fn write_element(out: &mut String, element: &Value, layout: Layout, level: usize) -> Result<()> {
+    if level > MAX_DEPTH {
+        bail!("the XML tree nests deeper than {MAX_DEPTH} levels");
+    }
     let map = element
         .as_object()
         .with_context(|| format!("an XML element must be a map, got {element}"))?;
@@ -97,7 +106,7 @@ fn write_element(out: &mut String, element: &Value, layout: Layout, root: bool) 
     if let Some(key) = map.keys().find(|key| !FIELDS.contains(&key.as_str())) {
         bail!("<{tag}>: unknown key {key:?}");
     }
-    if !root && map.contains_key("declaration") {
+    if level > 1 && map.contains_key("declaration") {
         bail!("<{tag}>: only the root element can carry a declaration");
     }
     let empty = Map::new();
@@ -133,7 +142,7 @@ fn write_element(out: &mut String, element: &Value, layout: Layout, root: bool) 
         (None, Layout::Indented(depth)) => {
             out.push_str(">\n");
             for child in children {
-                write_element(out, child, Layout::Indented(depth + 1), false)?;
+                write_element(out, child, Layout::Indented(depth + 1), level + 1)?;
                 out.push('\n');
             }
             out.push_str(&INDENT.repeat(depth));
@@ -143,7 +152,7 @@ fn write_element(out: &mut String, element: &Value, layout: Layout, root: bool) 
             out.push('>');
             out.push_str(&escape(text.as_deref().unwrap_or_default(), false));
             for child in children {
-                write_element(out, child, Layout::Compact, false)?;
+                write_element(out, child, Layout::Compact, level + 1)?;
             }
             out.push_str(&format!("</{tag}>"));
         }
@@ -246,12 +255,14 @@ pub fn tree_from_xml(xml: &str) -> Result<Value> {
         match event {
             Event::Decl(decl) => declaration = Some(read_declaration(&decl)?),
             Event::Start(start) => {
+                check_depth(&stack)?;
                 if let Some(parent) = stack.last_mut() {
                     parent.flush_run();
                 }
                 stack.push(Open::new(&start)?);
             }
             Event::Empty(start) => {
+                check_depth(&stack)?;
                 if let Some(parent) = stack.last_mut() {
                     parent.flush_run();
                 }
@@ -276,6 +287,15 @@ pub fn tree_from_xml(xml: &str) -> Result<Value> {
         map.insert("declaration".into(), declaration);
     }
     Ok(root)
+}
+
+/// A new element inside the open ones must stay within [`MAX_DEPTH`]. Deeper trees would
+/// overflow the stack of the code that walks them, and the input can be untrusted.
+fn check_depth(open: &[Open]) -> Result<()> {
+    if open.len() >= MAX_DEPTH {
+        bail!("the XML nests deeper than {MAX_DEPTH} levels");
+    }
+    Ok(())
 }
 
 fn attach(stack: &mut [Open], root: &mut Option<Value>, element: Value) -> Result<()> {

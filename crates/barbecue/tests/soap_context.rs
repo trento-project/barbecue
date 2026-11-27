@@ -4,7 +4,7 @@
 //! A SOAP rule sees the host, the instance number and the fields of the request body: its
 //! `when`, its template and its effects.
 
-use barbecue::controller::{Controller, LONG_POLL, SoapOutcome};
+use barbecue::controller::{self, Config, Controller, LONG_POLL, SoapOutcome};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -120,4 +120,47 @@ async fn another_option_falls_through_to_the_next_soap_rule() {
     assert_eq!(started(&c.state().await.model, "node01"), Value::Null);
     let calls = c.calls(&Default::default()).await;
     assert_eq!(calls[0].rule.as_deref(), Some("start-system"));
+}
+
+/// A request body nested deeper than the XML limit gets the SOAP fault over HTTP, and the
+/// controller keeps answering.
+#[tokio::test]
+async fn a_request_nested_too_deep_gets_the_soap_fault() {
+    let dir = TempDir::new().unwrap();
+    controller(&dir);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let config = Config {
+        scenario: dir.path().join("scenarios/soap"),
+        templates: dir.path().join("templates"),
+        salt: None,
+        listen: listener.local_addr().unwrap(),
+        long_poll: LONG_POLL,
+        scenarios_root: None,
+        token: None,
+        subnet: None,
+    };
+    tokio::spawn(controller::serve(config, listener));
+    let client = reqwest::Client::new();
+    let post = |body: String| {
+        client
+            .post(format!("{base}/v1/hosts/node01/soap/00"))
+            .body(body)
+            .send()
+    };
+    let depth = 100_000;
+    let deep = format!(
+        "<s:Envelope xmlns:s='x'><s:Body><StartSystem>{}{}</StartSystem></s:Body></s:Envelope>",
+        "<x>".repeat(depth),
+        "</x>".repeat(depth)
+    );
+    let response = post(deep).await.unwrap();
+    assert_eq!(response.status(), 500);
+    let body = response.text().await.unwrap();
+    assert!(body.contains("<SOAP-ENV:Fault>"), "{body}");
+    assert!(body.contains("levels"), "{body}");
+    let ok = post(start_system("SAPControl-ALL-INSTANCES"))
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), 200);
 }
