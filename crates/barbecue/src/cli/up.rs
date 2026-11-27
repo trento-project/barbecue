@@ -336,3 +336,40 @@ async fn wait_registered(
         tokio::time::sleep(Duration::from_secs(3)).await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_source_is_staged_and_other_sources_clear_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let stack = StackDir::new(tmp.path(), "demo").unwrap();
+        fs::create_dir_all(stack.path("agent")).unwrap();
+        let binary = tmp.path().join("my-agent");
+        fs::write(&binary, b"#!/bin/sh\n").unwrap();
+
+        stage_agent_file(&stack, &AgentSource::File(binary.clone())).unwrap();
+        let staged = stack.path("agent/trento-agent");
+        assert_eq!(fs::read(&staged).unwrap(), b"#!/bin/sh\n");
+        assert_eq!(
+            fs::metadata(&staged).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+
+        // A later rpm stack must not ship a stale binary in its build context.
+        stage_agent_file(&stack, &AgentSource::Rpm).unwrap();
+        assert!(!staged.exists());
+    }
+
+    #[test]
+    fn a_missing_agent_file_names_its_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let stack = StackDir::new(tmp.path(), "demo").unwrap();
+        fs::create_dir_all(stack.path("agent")).unwrap();
+        let error = stage_agent_file(&stack, &AgentSource::File("/nonexistent/agent".into()))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("/nonexistent/agent"), "{error}");
+    }
+}

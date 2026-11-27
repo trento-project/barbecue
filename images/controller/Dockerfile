@@ -3,9 +3,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # The barbecue controller. The build context is the repository root. The stack mounts the
-# scenarios at /scenarios and the template library at /templates, read-only.
+# scenarios at /scenarios and the template library at /templates, read-only. Compose builds
+# it for linux/amd64, like the fake hosts.
 
-FROM --platform=linux/amd64 docker.io/library/rust:1.97-slim-bookworm AS build
+FROM docker.io/library/rust:1.97-slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
@@ -15,7 +16,7 @@ RUN --mount=type=cache,id=barbecue-cargo-registry,target=/usr/local/cargo/regist
     cargo build --release --locked -p barbecue --no-default-features \
     && cp target/release/barbecue /barbecue
 
-FROM --platform=linux/amd64 registry.suse.com/bci/bci-base:16.0
+FROM registry.suse.com/bci/bci-base:16.0
 COPY --from=build /barbecue /usr/local/bin/barbecue
 EXPOSE 24900
 ENTRYPOINT ["/usr/local/bin/barbecue", "controller"]
