@@ -31,13 +31,6 @@ ignore:
   - discovery_type: host_discovery
     path: $.agent_version
     reason: The agent under test is 3.2.0. The fixtures name the agent that recorded them.
-  - discovery_type: host_discovery
-    path: $.last_boot_timestamp
-    reason: >-
-      A timestamp (getLastBootTimestamp, internal/discovery/host.go). fakehost writes
-      `btime` from hardware.boot_time into the fake /proc/stat, but gopsutil v3.21.11
-      BootTime reads /proc/uptime instead when it detects a container guest, and then the
-      value moves with the clock. Only one fixture has the key.
   - discovery_type: ha_cluster_discovery
     path: $.Id
     reason: >-

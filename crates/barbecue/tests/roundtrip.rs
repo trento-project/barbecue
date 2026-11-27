@@ -281,6 +281,30 @@ fn hardware_values_count() {
     }
 }
 
+/// fakehost writes `btime` into the fake /proc/stat, and the live round-trip of
+/// sap-system-java showed that gopsutil reads it there (docs/evidence/import-phase2b.md), so a
+/// boot time that differs is a difference.
+#[test]
+fn the_last_boot_timestamp_counts() {
+    let mut fixtures = fixtures();
+    let host = fixtures
+        .iter_mut()
+        .find(|f| f.agent_id == VMANGI01 && f.discovery_type == "host_discovery")
+        .unwrap();
+    host.payload["last_boot_timestamp"] = json!("2026-01-01T00:00:00Z");
+    let mut collected = collected_as_fixtures();
+    payload_mut(&mut collected, "vmangi01", "host_discovery")["last_boot_timestamp"] =
+        json!("2026-01-02T00:00:00Z");
+    let report =
+        roundtrip::compare(&Rules::shipped(), &fixtures, &stack_hosts(), &collected).unwrap();
+    assert_eq!(report.exit_code(), 1, "{}", report.text());
+    assert!(
+        report.text().contains("$.last_boot_timestamp"),
+        "{}",
+        report.text()
+    );
+}
+
 /// Loopback addresses depend on the IPv6 setup of the container, link-local addresses on the
 /// MAC, and some fixtures hold an address that is not an IP (vmangi02). Both sides lose
 /// them, with the netmask at the same index.
