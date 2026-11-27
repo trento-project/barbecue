@@ -1,17 +1,23 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
 {# `crm resource meta <id> show maintenance|is-managed`. The fake keeps the maintenance of a
-   resource in crm_mon: the top-level resource, clone or group with that id carries
-   `maintenance` and `managed`. A missing attribute answers like crmsh, and the agent then
-   reads is-managed. #}
-{% set id = args[2] %}
-{% set attr = "managed" if args[4] == "is-managed" else "maintenance" %}
-{% set r = at(cluster.crm_mon, "resources.resource[id=" ~ id ~ "].@" ~ attr) %}
-{% set c = at(cluster.crm_mon, "resources.clone[id=" ~ id ~ "].@" ~ attr) %}
-{% set g = at(cluster.crm_mon, "resources.group[id=" ~ id ~ "].@" ~ attr) %}
-{% set value = r if r is not none else (c if c is not none else g) %}
-{% if value is none %}
-Attribute '{{ args[4] }}' not found for '{{ id }}'
+   resource in crm_mon: the resource, clone or group with that id carries `maintenance` and
+   `managed`, at the top level or inside a clone or a group. A missing attribute answers like
+   crmsh, and the agent then reads is-managed. #}
+{% set x = args[2] %}
+{% set p = "].@" ~ ("managed" if args[4] == "is-managed" else "maintenance") %}
+{% set m = cluster.crm_mon %}
+{% set values = [
+     at(m, "resources.resource[id=" ~ x ~ p),
+     at(m, "resources.clone[id=" ~ x ~ p),
+     at(m, "resources.group[id=" ~ x ~ p)]
+   + at(m, "resources.group[*].resource[id=" ~ x ~ p)
+   + at(m, "resources.clone[*].resource[id=" ~ x ~ p)
+   + at(m, "resources.clone[*].group[id=" ~ x ~ p)
+   + at(m, "resources.clone[*].group[*].resource[id=" ~ x ~ p) %}
+{% set found = values | reject("none") | list %}
+{% if found | length == 0 %}
+Attribute '{{ args[4] }}' not found for '{{ x }}'
 {% else %}
-{{ value }}
+{{ found[0] }}
 {% endif %}

@@ -10,7 +10,7 @@
 //! that they copy.
 
 use barbecue_core::deferred::{self, Pending};
-use barbecue_core::model::Scenario;
+use barbecue_core::model::{Patch, Scenario};
 use barbecue_core::patch::apply;
 use barbecue_core::render::Renderer;
 use barbecue_core::surface::{Call, World};
@@ -596,11 +596,123 @@ fn clone_maintenance_covers_its_instances() {
         "node01",
         &["@systemd", "DisableUnitFiles", "a\"].x", "false"]
     ));
-    // An id that is not a top-level resource has no rule, as the web UI never sends one.
-    assert!(!f.has_rule(
-        "node01",
-        &["crm", "maintenance", "on", "rsc_SAPHana_PRD_HDB00"]
-    ));
+    // An id that the cluster does not have has no rule.
+    assert!(!f.has_rule("node01", &["crm", "maintenance", "on", "rsc_nosuch"]));
+}
+
+/// The `<resource>` lines of crm_mon with this id: every instance of a cloned primitive.
+fn instances<'a>(mon: &'a str, id: &str) -> Vec<&'a str> {
+    mon.lines()
+        .filter(|l| l.contains("<resource ") && l.contains(&format!(r#"id="{id}""#)))
+        .collect()
+}
+
+/// Web 3.2.0 offers the maintenance operation on the child rows of a clone or a group too
+/// (assets/js/pages/ClusterDetails/Resources.jsx renders the operations column for each child,
+/// and clusterOperations.js sends the child's id). Phase 2 needs it: the SAP instance policies
+/// ask whether the instance's primitive, a child, is managed. Every instance of the primitive
+/// inside the HANA clone turns unmanaged, the clone does not, and the rollback (the same set
+/// with the value before) turns it back.
+#[test]
+fn child_resource_maintenance_passes_the_operator_checks() {
+    let mut f = Ops::new();
+    let child = "rsc_SAPHana_PRD_HDB00";
+    let clone = "msl_SAPHana_PRD_HDB00";
+    assert!(!resource_maintenance(&mut f, "node01", child));
+    assert_eq!(
+        f.exec("node01", &["crm", "maintenance", "on", child]).code,
+        0
+    );
+    assert!(resource_maintenance(&mut f, "node02", child));
+    let mon = crm_mon(&mut f, "node02");
+    let lines = instances(&mon, child);
+    assert_eq!(lines.len(), 2, "{mon}");
+    for line in lines {
+        assert!(line.contains(r#"managed="false""#), "{line}");
+        assert!(line.contains(r#"maintenance="true""#), "{line}");
+    }
+    assert!(line_with(&mon, &format!(r#"id="{clone}""#)).contains(r#"managed="true""#));
+    assert!(!resource_maintenance(&mut f, "node01", clone));
+
+    // ROLLBACK, or the operation that turns it off.
+    assert_eq!(
+        f.exec("node01", &["crm", "maintenance", "off", child]).code,
+        0
+    );
+    assert!(!resource_maintenance(&mut f, "node01", child));
+    for line in instances(&crm_mon(&mut f, "node01"), child) {
+        assert!(line.contains(r#"managed="true""#), "{line}");
+    }
+}
+
+fn element(tag: &str, id: &str, children: Vec<Value>) -> Value {
+    serde_json::json!({
+        "tag": tag,
+        "attrs": {"id": id, "managed": "true", "maintenance": "false"},
+        "children": children,
+    })
+}
+
+/// hana-scale-up plus a group of two primitives and a clone of a group with two instances,
+/// as crm_mon shows them.
+fn with_groups() -> Ops {
+    let member = |id: &str| element("resource", id, vec![]);
+    let group = element(
+        "group",
+        "grp_web",
+        vec![member("rsc_web_ip"), member("rsc_web_fs")],
+    );
+    let instance = || {
+        element(
+            "group",
+            "grp_dlm",
+            vec![member("rsc_dlm"), member("rsc_lvm")],
+        )
+    };
+    let clone = element("clone", "cln_grp_dlm", vec![instance(), instance()]);
+    let mut f = Ops::new();
+    for value in [group, clone] {
+        apply(
+            &mut f.model,
+            &Patch::Append {
+                path: "clusters[name=hana_cluster].crm_mon.resources.children".into(),
+                value,
+            },
+        )
+        .unwrap();
+    }
+    f
+}
+
+/// Members of a group, members of a cloned group and the cloned group itself.
+#[test]
+fn group_member_maintenance_passes_the_operator_checks() {
+    let mut f = with_groups();
+    // A member of a top-level group: only that member changes.
+    f.exec("node01", &["crm", "maintenance", "on", "rsc_web_fs"]);
+    assert!(resource_maintenance(&mut f, "node01", "rsc_web_fs"));
+    assert!(!resource_maintenance(&mut f, "node01", "rsc_web_ip"));
+    assert!(!resource_maintenance(&mut f, "node01", "grp_web"));
+    // A member of a cloned group: that member in every instance.
+    f.exec("node01", &["crm", "maintenance", "on", "rsc_lvm"]);
+    let mon = crm_mon(&mut f, "node01");
+    assert_eq!(instances(&mon, "rsc_lvm").len(), 2);
+    for line in instances(&mon, "rsc_lvm") {
+        assert!(line.contains(r#"managed="false""#), "{line}");
+    }
+    for line in instances(&mon, "rsc_dlm") {
+        assert!(line.contains(r#"managed="true""#), "{line}");
+    }
+    // The cloned group: every instance and its members.
+    f.exec("node01", &["crm", "maintenance", "on", "grp_dlm"]);
+    assert!(resource_maintenance(&mut f, "node01", "grp_dlm"));
+    let mon = crm_mon(&mut f, "node01");
+    for line in instances(&mon, "rsc_dlm") {
+        assert!(line.contains(r#"managed="false""#), "{line}");
+    }
+    assert!(line_with(&mon, r#"id="cln_grp_dlm""#).contains(r#"managed="true""#));
+    f.exec("node01", &["crm", "maintenance", "off", "rsc_web_fs"]);
+    assert!(!resource_maintenance(&mut f, "node01", "rsc_web_fs"));
 }
 
 /// clustermaintenancechange@v1, node scope: `crm node attribute` reads the node attribute,

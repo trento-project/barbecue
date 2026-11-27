@@ -12,11 +12,12 @@
 #
 # The resource and node scopes of clustermaintenancechange@v1 (getMaintenanceState and
 # setMaintenanceState) keep their state in crm_mon, which web reads: `maintenance` and
-# `managed` of the top-level resource, clone or group, and `maintenance` of the node. The web
-# UI offers only top-level resources: a child id has no rule. Resource ids and node names go
-# into model paths, so the rules accept only the characters of XML IDs. crmsh would keep the
-# meta and node attributes in the CIB, which the fake leaves alone. While the whole cluster is
-# in maintenance mode, every resource and node also reads as in maintenance.
+# `managed` of the resource, and `maintenance` of the node. The web UI offers top-level
+# resources, clones and groups, and their children too (a primitive in a clone, a member of a
+# group or of a cloned group): every instance with that id changes. Resource ids and node
+# names go into model paths, so the rules accept only the characters of XML IDs. crmsh would
+# keep the meta and node attributes in the CIB, which the fake leaves alone. While the whole
+# cluster is in maintenance mode, every resource and node also reads as in maintenance.
 #
 # crmclusterstop@v1 and crmclusterstart@v1 (crmclusterstop_v1.go, crmclusterstart_v1.go) on
 # one host: PLAN and VERIFY poll `crm_mon -1` (rule crm-mon-once), whose exit code follows the
@@ -95,11 +96,19 @@ commands:
     command: crm
     args: { regex: '^resource meta [A-Za-z0-9_.:-]+ show (maintenance|is-managed)$' }
     template: cluster/crm_resource_meta.j2
+  # `target` is the path below crm_mon `resources` of every element with the id: a top-level
+  # resource, clone or group, a member of a top-level group, every instance of the primitive
+  # of a clone, every instance of a cloned group, or that member of every instance.
   - id: crm-maintenance-resource
     when: >-
-      cluster is not none and (at(cluster.crm_mon, 'resources.resource[id=' ~ args[2] ~ ']') is not none
+      cluster is not none and (
+      at(cluster.crm_mon, 'resources.resource[id=' ~ args[2] ~ ']') is not none
       or at(cluster.crm_mon, 'resources.clone[id=' ~ args[2] ~ ']') is not none
-      or at(cluster.crm_mon, 'resources.group[id=' ~ args[2] ~ ']') is not none)
+      or at(cluster.crm_mon, 'resources.group[id=' ~ args[2] ~ ']') is not none
+      or at(cluster.crm_mon, 'resources.group[*].resource[id=' ~ args[2] ~ ']') | length > 0
+      or at(cluster.crm_mon, 'resources.clone[*].resource[id=' ~ args[2] ~ ']') | length > 0
+      or at(cluster.crm_mon, 'resources.clone[*].group[id=' ~ args[2] ~ ']') | length > 0
+      or at(cluster.crm_mon, 'resources.clone[*].group[*].resource[id=' ~ args[2] ~ ']') | length > 0)
     command: crm
     args: { regex: '^maintenance (on|off) [A-Za-z0-9_.:-]+$' }
     stdout: ""
@@ -107,8 +116,20 @@ commands:
       - use: cluster-resource-maintenance
         with:
           cluster: "{{ cluster.name }}"
-          resource: "{{ args[2] }}"
-          kind: "{{ 'clone' if at(cluster.crm_mon, 'resources.clone[id=' ~ args[2] ~ ']') is not none else ('group' if at(cluster.crm_mon, 'resources.group[id=' ~ args[2] ~ ']') is not none else 'resource') }}"
+          target: >-
+            {%- set x = args[2] -%}{%- set m = cluster.crm_mon -%}
+            {%- if at(m, 'resources.resource[id=' ~ x ~ ']') is not none -%}resource[id={{ x }}]
+            {%- elif at(m, 'resources.clone[id=' ~ x ~ ']') is not none -%}clone[id={{ x }}]
+            {%- elif at(m, 'resources.group[id=' ~ x ~ ']') is not none -%}group[id={{ x }}]
+            {%- else -%}
+            {%- for g in at(m, 'resources.group[*]') if at(g, 'resource[id=' ~ x ~ ']') is not none -%}group[id={{ g.attrs.id }}].resource[id={{ x }}]{%- endfor -%}
+            {%- for c in at(m, 'resources.clone[*]') -%}
+            {%- if at(c, 'resource[id=' ~ x ~ ']') is not none -%}clone[id={{ c.attrs.id }}].resource[*]
+            {%- elif at(c, 'group[id=' ~ x ~ ']') is not none -%}clone[id={{ c.attrs.id }}].group[*]
+            {%- elif at(c, 'group[*].resource[id=' ~ x ~ ']') | length > 0 -%}clone[id={{ c.attrs.id }}].group[*].resource[id={{ x }}]
+            {%- endif -%}
+            {%- endfor -%}
+            {%- endif -%}
           "on": "{{ args[1] == 'on' }}"
   # A node that the cluster does not know fails with "Could not map": crmsh exits 1.
   - id: crm-node-attribute-maintenance
