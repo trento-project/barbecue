@@ -410,31 +410,50 @@ async fn run_collector(
     Ok(())
 }
 
-/// Polls `GET /v1/collected` until every wanted host has sent a host discovery.
+/// Polls `GET /v1/collected` until every wanted host has sent a host discovery. A refusal
+/// (401, 403: a wrong token) or a 404 (a controller without the route) never gets better, so
+/// it ends the wait at once. Other errors may pass; the last one goes into the timeout message.
 async fn wait_collected(
     controller: &crate::stack::ControllerClient,
     wanted: &BTreeSet<String>,
     timeout: Duration,
     every: Duration,
 ) -> Result<BTreeSet<String>> {
+    use reqwest::StatusCode;
     let deadline = Instant::now() + timeout;
+    let mut seen = BTreeSet::new();
     loop {
-        let seen: BTreeSet<String> = controller
-            .collected()
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|c| c.discovery_type == "host_discovery")
-            .filter_map(|c| c.host)
-            .filter(|h| wanted.contains(h))
-            .collect();
-        if seen.len() == wanted.len() {
-            return Ok(seen);
-        }
+        let last_error = match controller.collected().await {
+            Ok(collected) => {
+                seen = collected
+                    .into_iter()
+                    .filter(|c| c.discovery_type == "host_discovery")
+                    .filter_map(|c| c.host)
+                    .filter(|h| wanted.contains(h))
+                    .collect();
+                if seen.len() == wanted.len() {
+                    return Ok(seen);
+                }
+                None
+            }
+            Err(e) => {
+                let fatal = matches!(
+                    crate::stack::http_status(&e),
+                    Some(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND)
+                );
+                if fatal {
+                    return Err(e.context("the controller refused the collected payloads"));
+                }
+                Some(e)
+            }
+        };
         if Instant::now() >= deadline {
             let missing: Vec<&String> = wanted.difference(&seen).collect();
+            let cause = last_error
+                .map(|e| format!(" (last error: {e:#})"))
+                .unwrap_or_default();
             bail!(
-                "hosts {missing:?} sent no host discovery within {}s; see `docker compose logs` of the fake hosts",
+                "hosts {missing:?} sent no host discovery within {}s{cause}; see `docker compose logs` of the fake hosts",
                 timeout.as_secs()
             );
         }
@@ -612,5 +631,80 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("/nonexistent/agent"), "{error}");
+    }
+
+    /// A controller that answers `GET /v1/collected` with `status` for the first `failures`
+    /// calls, then with one host discovery of node01.
+    async fn collected_controller(status: u16, failures: usize) -> String {
+        use axum::Json;
+        use axum::http::StatusCode;
+        use axum::routing::get;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let router = axum::Router::new().route(
+            "/v1/collected",
+            get(move || {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if n < failures {
+                        return Err((
+                            StatusCode::from_u16(status).unwrap(),
+                            Json(serde_json::json!({ "error": format!("answer {status}") })),
+                        ));
+                    }
+                    Ok(Json(serde_json::json!([{
+                        "host": "node01",
+                        "agent_id": "a1",
+                        "discovery_type": "host_discovery",
+                        "count": 1,
+                        "received_at": "2026-11-27T18:00:00Z",
+                        "payload": {}
+                    }])))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        base
+    }
+
+    async fn wait_on(base: &str, timeout: Duration) -> (Result<BTreeSet<String>>, Duration) {
+        let controller = crate::stack::ControllerClient::new(base, None).unwrap();
+        let wanted = BTreeSet::from(["node01".to_string()]);
+        let start = Instant::now();
+        let result = wait_collected(&controller, &wanted, timeout, Duration::from_millis(50)).await;
+        (result, start.elapsed())
+    }
+
+    /// A wrong token or a controller without `/v1/collected` never gets better: say so at
+    /// once, with the answer of the controller.
+    #[tokio::test]
+    async fn wait_collected_fails_at_once_on_401_and_404() {
+        for status in [401, 404] {
+            let base = collected_controller(status, usize::MAX).await;
+            let (result, took) = wait_on(&base, Duration::from_secs(5)).await;
+            let error = format!("{:#}", result.unwrap_err());
+            assert!(error.contains(&status.to_string()), "{error}");
+            assert!(error.contains(&format!("answer {status}")), "{error}");
+            assert!(took < Duration::from_secs(2), "{status} took {took:?}");
+        }
+    }
+
+    /// Other errors may pass (the controller restarts): the wait goes on and names the last
+    /// error at the deadline.
+    #[tokio::test]
+    async fn wait_collected_retries_other_errors_and_names_the_last_one() {
+        let base = collected_controller(502, 2).await;
+        let (result, _) = wait_on(&base, Duration::from_secs(5)).await;
+        assert_eq!(result.unwrap(), BTreeSet::from(["node01".to_string()]));
+
+        let base = collected_controller(502, usize::MAX).await;
+        let (result, _) = wait_on(&base, Duration::from_millis(300)).await;
+        let error = format!("{:#}", result.unwrap_err());
+        assert!(error.contains("node01"), "{error}");
+        assert!(error.contains("502"), "{error}");
     }
 }

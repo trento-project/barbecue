@@ -392,6 +392,27 @@ impl ControllerClient {
     }
 }
 
+/// An HTTP answer with an error status: the request, the status and the server's message.
+#[derive(Debug)]
+pub struct StatusError {
+    pub what: String,
+    pub status: reqwest::StatusCode,
+    pub message: String,
+}
+
+impl std::fmt::Display for StatusError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}: {}", self.what, self.status, self.message)
+    }
+}
+
+impl std::error::Error for StatusError {}
+
+/// The HTTP status of an error from `checked`, if it is one.
+pub fn http_status(error: &anyhow::Error) -> Option<reqwest::StatusCode> {
+    error.downcast_ref::<StatusError>().map(|e| e.status)
+}
+
 /// Turns an error status into an error that carries the status and the server's message.
 pub(crate) async fn checked(response: reqwest::Response, what: &str) -> Result<reqwest::Response> {
     let status = response.status();
@@ -403,5 +424,10 @@ pub(crate) async fn checked(response: reqwest::Response, what: &str) -> Result<r
         .ok()
         .and_then(|v| v.get("error").map(|e| e.to_string()))
         .unwrap_or_else(|| body.chars().take(300).collect());
-    bail!("{what}: {status}: {message}")
+    Err(StatusError {
+        what: what.to_string(),
+        status,
+        message,
+    }
+    .into())
 }

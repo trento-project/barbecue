@@ -10,7 +10,7 @@
 use super::{ProjectArg, print_json, progress};
 use crate::roundtrip::{self, Rules};
 use crate::stack::StackDir;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -49,6 +49,13 @@ fn parse_wait(text: &str) -> Result<Duration> {
 pub async fn run(args: RoundtripArgs) -> Result<i32> {
     let fixtures = roundtrip::load_fixtures(&args.fixture)?;
     let stack = StackDir::open(&args.project.project)?;
+    // Only the controller of a collector stack receives the payloads: elsewhere they go to
+    // web, and the wait could only time out.
+    ensure!(
+        stack.read_info()?.collector,
+        "stack {:?} is not in collector mode, so its controller holds no payloads; start it with `barbecue up --collector`",
+        args.project.project
+    );
     let controller = stack.controller()?;
     let hosts = controller.hosts().await?;
     let mapping = roundtrip::map_to_hosts(&fixtures, &hosts)?;

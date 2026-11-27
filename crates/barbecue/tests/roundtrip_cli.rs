@@ -38,6 +38,11 @@ struct Stack {
 
 impl Stack {
     async fn start() -> Stack {
+        Stack::start_as(true).await
+    }
+
+    /// `collector: false` writes the stack file of a stack with a Trento server.
+    async fn start_as(collector: bool) -> Stack {
         let workdir = tempfile::tempdir().unwrap();
         let scenario = workdir.path().join("scenarios/angi");
         fs::create_dir_all(&scenario).unwrap();
@@ -63,7 +68,8 @@ impl Stack {
         write_private(&stack.path(secrets::CONTROLLER_TOKEN), TOKEN.as_bytes()).unwrap();
         let info = StackInfo {
             controller_url: base.clone(),
-            collector: true,
+            collector,
+            with_server: !collector,
             ..StackInfo::new(
                 &stack,
                 scenario,
@@ -256,4 +262,17 @@ async fn a_missing_fixture_folder_is_exit_2() {
         "{}",
         stderr(&output)
     );
+}
+
+/// Only a collector stack holds payloads. Any other stack fails at once, not at the end of
+/// the wait.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stack_that_is_not_a_collector_is_exit_2_at_once() {
+    let stack = Stack::start_as(false).await;
+    let start = std::time::Instant::now();
+    let output = stack.roundtrip(&["--wait", "30s"]).await;
+    assert_eq!(output.status.code(), Some(2), "{}", stdout(&output));
+    let error = stderr(&output);
+    assert!(error.contains("collector"), "{error}");
+    assert!(start.elapsed() < Duration::from_secs(10), "{error}");
 }
