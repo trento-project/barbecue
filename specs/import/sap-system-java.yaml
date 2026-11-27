@@ -1,15 +1,15 @@
 # SPDX-FileCopyrightText: SUSE LLC
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# The imported sap-system-java scenario: agent 3.2.0 on the fake host sends the host-level
-# payloads of the web 3.2.0 fixtures again. Needs a collector stack:
+# The imported sap-system-java scenario: agent 3.2.0 on the fake host sends the payloads of
+# the web 3.2.0 fixtures again, the SAP system with its two Java instances too. Needs a
+# collector stack:
 #   barbecue up --collector, then barbecue test specs/import
-# The SAP system payload comes with import phase 2b.
-name: Import sap-system-java host-level payloads
+name: Import sap-system-java payloads
 scenario: sap-system-java
 stack: collector
 then:
   - payloads_match:
       fixture: ../../crates/barbecue/tests/fixtures/photofinish/sap-system-java
-      types: [host_discovery, cloud_discovery, subscription_discovery, saptune_discovery]
+      types: [host_discovery, cloud_discovery, subscription_discovery, saptune_discovery, sap_system_discovery]
       within: 120s

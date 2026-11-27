@@ -1,0 +1,5 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#- Slot 1 of the file rules of templates/rules/sap.yaml. -#}
+{% set system = host.sap.systems[1] %}
+{% include "sap/imported_nameserver.j2" %}

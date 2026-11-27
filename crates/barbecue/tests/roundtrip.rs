@@ -507,3 +507,15 @@ fn a_missing_empty_list_item_is_a_difference() {
         .collect();
     assert_eq!(paths, ["$.systemd_units[1]"]);
 }
+
+#[test]
+fn rules_tell_whether_they_ignore_a_report_path() {
+    let rules = Rules::shipped();
+    assert!(rules.ignores("ha_cluster_discovery", "$.Id"));
+    assert!(rules.ignores("sap_system_discovery", "$[1].Id"));
+    // Everything below an ignored value is ignored too.
+    assert!(rules.ignores("host_discovery", "$.agent_version.x"));
+    assert!(!rules.ignores("sap_system_discovery", "$[1].SID"));
+    assert!(!rules.ignores("host_discovery", "$.Id"));
+    assert!(!rules.ignores("host_discovery", "not a path"));
+}

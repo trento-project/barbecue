@@ -28,6 +28,7 @@ pub const HOST_LEVEL: &[&str] = &[
 ];
 
 pub mod cluster;
+pub mod sap;
 
 pub(crate) async fn exec(c: &Controller, host: &str, argv: &[&str]) -> ExecResponse {
     c.exec(
@@ -527,6 +528,10 @@ pub async fn collect(c: &Controller) -> Vec<CollectedPayload> {
             (
                 "ha_cluster_discovery",
                 cluster::cluster_discovery(c, host).await,
+            ),
+            (
+                "sap_system_discovery",
+                Some(sap::sap_system_discovery(c, host).await),
             ),
         ];
         for (discovery_type, payload) in payloads {

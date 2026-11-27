@@ -281,7 +281,7 @@ fn temp_fixtures(files: &[(&str, &str, &str, &str)]) -> tempfile::TempDir {
 const JAVA: &str = "a18a203d-4f2f-4d21-b9a5-e300a9c5eeee";
 
 #[test]
-fn a_folder_becomes_one_host_with_the_four_host_level_sections() {
+fn a_folder_becomes_one_host_with_its_sections_in_a_fixed_order() {
     let imported = import::import_dir(&photofinish("sap-system-java"), None).unwrap();
     let model = model_of(&imported);
     assert_eq!(model["name"], "sap-system-java");
@@ -313,6 +313,7 @@ fn a_folder_becomes_one_host_with_the_four_host_level_sections() {
         [
             "name",
             "ip",
+            "sap_instances",
             "agent",
             "hardware",
             "os",
@@ -321,7 +322,8 @@ fn a_folder_becomes_one_host_with_the_four_host_level_sections() {
             "cloud",
             "subscription",
             "packages",
-            "saptune"
+            "saptune",
+            "sap"
         ]
     );
 }
@@ -333,8 +335,22 @@ fn the_name_option_wins_over_the_folder_name() {
 }
 
 #[test]
-fn the_header_names_the_source_and_a_todo_per_skipped_file() {
-    let imported = import::import_dir(&photofinish("sap-system-java"), None).unwrap();
+fn the_header_names_the_source_and_a_todo_per_file_of_an_unknown_type() {
+    let dir = temp_fixtures(&[(
+        "sap-system-java",
+        "host_discovery",
+        JAVA,
+        "a_host_discovery.json",
+    )]);
+    std::fs::write(
+        dir.path().join(format!("{JAVA}_future_discovery.json")),
+        serde_json::to_string(
+            &json!({"agent_id": JAVA, "discovery_type": "future_discovery", "payload": {}}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let imported = import::import_dir(dir.path(), Some("sap-system-java")).unwrap();
     let header: Vec<&str> = imported
         .scenario
         .lines()
@@ -345,14 +361,15 @@ fn the_header_names_the_source_and_a_todo_per_skipped_file() {
         header.starts_with("# SPDX-FileCopyrightText: SUSE LLC\n"),
         "{header}"
     );
-    assert!(header.contains("sap-system-java"), "{header}");
     assert!(header.contains("TODO"), "{header}");
     assert!(
-        header.contains(&format!(
-            "{JAVA}_sap_system_discovery.json (sap_system_discovery)"
-        )),
+        header.contains(&format!("{JAVA}_future_discovery.json (future_discovery)")),
         "{header}"
     );
+    // Every discovery type of agent 3.2.0 has a mapping.
+    let java = import::import_dir(&photofinish("sap-system-java"), None).unwrap();
+    assert!(!java.scenario.contains("TODO"), "{}", java.scenario);
+    assert!(java.scenario.contains("sap-system-java"));
 }
 
 #[test]
@@ -590,7 +607,7 @@ fn the_shipped_sap_system_java_scenario_is_a_fresh_import() {
 }
 
 #[test]
-fn the_import_spec_compares_the_host_level_payloads_on_a_collector_stack() {
+fn the_import_spec_compares_the_payloads_on_a_collector_stack() {
     let spec =
         barbecue::spec::model::Spec::load(&repo_root().join("specs/import/sap-system-java.yaml"))
             .unwrap();
@@ -602,13 +619,12 @@ fn the_import_spec_compares_the_host_level_payloads_on_a_collector_stack() {
                 fixture.canonicalize().unwrap(),
                 photofinish("sap-system-java").canonicalize().unwrap()
             );
-            assert_eq!(
-                types,
-                &common_agent::HOST_LEVEL
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-            );
+            let mut wanted: Vec<String> = common_agent::HOST_LEVEL
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            wanted.push("sap_system_discovery".into());
+            assert_eq!(types, &wanted);
         }
         other => panic!("{other:?}"),
     }

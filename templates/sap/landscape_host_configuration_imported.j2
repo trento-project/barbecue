@@ -1,0 +1,11 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#- `python /usr/sap/<SID>/<instance>/exe/python_support/landscapeHostConfiguration.py --sapcontrol=1`
+   of an imported instance: `host_configuration` of the instance that the script path names. -#}
+{% import "sap/_tool_output.j2" as tool %}
+{% set parts = args[0] | split("/") | list %}
+{% for s in host.sap.systems if s.sid == parts[3] %}
+{% for i in s.instances if i.name == parts[4] and i.host_configuration is defined %}
+{{ tool.lines(i.host_configuration) }}
+{%- endfor %}
+{% endfor %}

@@ -315,6 +315,27 @@ impl Rules {
         serde_yaml_ng::from_str(text).context("parsing the round-trip rules")
     }
 
+    /// Whether the comparison skips `path` (written like a report path, `$.a[0].b`) of a
+    /// payload of `discovery_type`, because an `ignore` rule matches it or a path above it.
+    pub fn ignores(&self, discovery_type: &str, path: &str) -> bool {
+        let Ok(pattern) = path.parse::<Pattern>() else {
+            return false;
+        };
+        let segments: Option<Vec<Segment>> = pattern
+            .0
+            .into_iter()
+            .map(|s| match s {
+                PatternSegment::Key(k) => Some(Segment::Key(k)),
+                PatternSegment::Index(i) => Some(Segment::Index(i)),
+                PatternSegment::AnyKey | PatternSegment::AnyIndex => None,
+            })
+            .collect();
+        let Some(segments) = segments else {
+            return false;
+        };
+        (0..=segments.len()).any(|n| Rules::matches(&self.ignore, discovery_type, &segments[..n]))
+    }
+
     fn matches(rules: &[PathRule], discovery_type: &str, path: &[Segment]) -> bool {
         rules.iter().any(|r| {
             (r.discovery_type == "*" || r.discovery_type == discovery_type) && r.path.matches(path)

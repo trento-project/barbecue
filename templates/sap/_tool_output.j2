@@ -1,0 +1,16 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#- The `key=value` lines of a HANA tool for one map of an imported instance. A list prints one
+   line per item, in order: pkg/utils FindMatches of agent v3.2.0 turns repeated keys into a
+   list again. -#}
+{% macro lines(map) %}
+{% for key, value in map | items %}
+{% if value is string or value is number %}
+{{ key }}={{ value }}
+{% else %}
+{% for item in value %}
+{{ key }}={{ item }}
+{% endfor %}
+{% endif %}
+{% endfor %}
+{% endmacro %}
