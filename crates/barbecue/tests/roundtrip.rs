@@ -84,24 +84,14 @@ fn fixture_files_map_to_hosts_through_the_hostname_of_their_agent() {
         .map(|(host, f)| (host.clone(), f.agent_id.clone(), f.discovery_type.clone()))
         .collect();
     pairs.sort();
-    assert_eq!(
-        pairs,
-        [
-            ("vmangi01".into(), VMANGI01.into(), "host_discovery".into()),
-            ("vmangi02".into(), VMANGI02.into(), "cloud_discovery".into()),
-            (
-                "vmangi02".into(),
-                VMANGI02.into(),
-                "ha_cluster_discovery".into()
-            ),
-            ("vmangi02".into(), VMANGI02.into(), "host_discovery".into()),
-            (
-                "vmangi02".into(),
-                VMANGI02.into(),
-                "saptune_discovery".into()
-            ),
-        ]
-    );
+    let mut wanted: Vec<(String, String, String)> = Vec::new();
+    for (host, agent) in [("vmangi01", VMANGI01), ("vmangi02", VMANGI02)] {
+        for discovery_type in roundtrip::DISCOVERY_TYPES {
+            wanted.push((host.into(), agent.into(), (*discovery_type).into()));
+        }
+    }
+    wanted.sort();
+    assert_eq!(pairs, wanted);
 }
 
 #[test]
@@ -129,7 +119,7 @@ fn a_fixture_agent_without_host_discovery_is_a_setup_error() {
 fn equal_payloads_give_exit_0() {
     let report = compare(&collected_as_fixtures());
     assert_eq!(report.exit_code(), 0, "{}", report.text());
-    assert_eq!(report.payloads.len(), 5);
+    assert_eq!(report.payloads.len(), 12);
     assert!(report.payloads.iter().all(|p| p.differences.is_empty()));
 }
 
@@ -159,7 +149,7 @@ fn one_changed_value_gives_exit_1_and_names_its_path() {
         "{text}"
     );
     assert!(
-        text.ends_with("1 difference in 1 of 5 payloads\n"),
+        text.ends_with("1 difference in 1 of 12 payloads\n"),
         "{text}"
     );
 }
@@ -406,9 +396,8 @@ fn the_json_report_carries_both_values() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|p| p["host"] == "vmangi01")
+        .find(|p| p["host"] == "vmangi01" && p["discovery_type"] == "host_discovery")
         .unwrap();
-    assert_eq!(payload["discovery_type"], "host_discovery");
     assert_eq!(payload["fixture_agent_id"], VMANGI01);
     assert_eq!(payload["differences"][0]["path"], "$.os_version");
     assert_eq!(payload["differences"][0]["fixture"], "15-SP5");

@@ -302,22 +302,23 @@ async fn types_limit_the_comparison() {
     assert_eq!(report["payloads"].as_array().unwrap().len(), 2);
 
     // The host files still map the agents to hosts when their type is not compared.
-    let cloud: Value = serde_json::from_str(
-        &fs::read_to_string(
-            fixture_dir().join("4b67842f-ccf7-46a4-a344-9e918648b117_cloud_discovery.json"),
+    for (host, agent) in [
+        ("vmangi02", "4b67842f-ccf7-46a4-a344-9e918648b117"),
+        ("vmangi01", "851a4dd3-9693-44c3-a40b-b32d22872e74"),
+    ] {
+        let cloud: Value = serde_json::from_str(
+            &fs::read_to_string(fixture_dir().join(format!("{agent}_cloud_discovery.json")))
+                .unwrap(),
         )
-        .unwrap(),
-    )
-    .unwrap();
-    stack
-        .post("vmangi02", "cloud_discovery", &cloud["payload"])
-        .await;
+        .unwrap();
+        stack.post(host, "cloud_discovery", &cloud["payload"]).await;
+    }
     let only_cloud = stack
         .roundtrip(&["--types", "cloud_discovery", "--wait", "5s", "--json"])
         .await;
     assert_eq!(only_cloud.status.code(), Some(0), "{}", stderr(&only_cloud));
     let report: Value = serde_json::from_slice(&only_cloud.stdout).unwrap();
-    assert_eq!(report["payloads"].as_array().unwrap().len(), 1);
+    assert_eq!(report["payloads"].as_array().unwrap().len(), 2);
 
     let typo = stack.roundtrip(&["--types", "host"]).await;
     assert_eq!(typo.status.code(), Some(2));

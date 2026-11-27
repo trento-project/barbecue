@@ -23,8 +23,13 @@ fn a_broken_wrapper_takes_its_type_and_agent_from_the_file_name() {
     // web 3.2.0 hana-scale-up-cost-opt: the root holds only `payload`, and the agent ID and
     // the type sit inside it.
     let fixtures = roundtrip::load_fixtures(&photofinish("hana-scale-up-cost-opt")).unwrap();
-    assert_eq!(fixtures.len(), 1);
-    let fixture = &fixtures[0];
+    let fixture = fixtures
+        .iter()
+        .find(|f| {
+            f.file
+                .ends_with("fa7a5602-232b-5389-96a6-f5f5de6ff9a2_saptune_discovery.json")
+        })
+        .unwrap();
     assert_eq!(fixture.agent_id, "fa7a5602-232b-5389-96a6-f5f5de6ff9a2");
     assert_eq!(fixture.discovery_type, "saptune_discovery");
     assert_eq!(fixture.payload["package_version"], "3.1.2");
@@ -35,7 +40,20 @@ fn a_broken_wrapper_takes_its_type_and_agent_from_the_file_name() {
 #[test]
 fn the_agent_id_inside_the_file_wins_over_a_truncated_file_name() {
     let fixtures = roundtrip::load_fixtures(&photofinish("hana-scale-out")).unwrap();
-    assert_eq!(fixtures[0].agent_id, "33ec3a15-103b-453b-b6b2-f3f971582dc5");
+    let truncated: Vec<_> = fixtures
+        .iter()
+        .filter(|f| {
+            f.file
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("33ec3a15-103b-453b-b6b2-f3f971582dc_")
+        })
+        .collect();
+    assert_eq!(truncated.len(), 6);
+    for fixture in truncated {
+        assert_eq!(fixture.agent_id, "33ec3a15-103b-453b-b6b2-f3f971582dc5");
+    }
 }
 
 /// The only fixture file of `dir` whose name contains `name`. Variant folders such as
@@ -101,7 +119,10 @@ fn host_discovery_keeps_the_prometheus_target_and_an_unknown_unit_state() {
     // web 3.2.0 hana-scale-up-multi-tier hana3: an agent 3.0.0 payload with int netmasks.
     let (host, _) = mapped(
         import::host_discovery,
-        &payload("hana-scale-up-multi-tier", "42f15836"),
+        &payload(
+            "hana-scale-up-multi-tier",
+            "42f15836-de3e-4bda-936f-1af85f683c08_host",
+        ),
     );
     assert_eq!(
         host["agent"],
@@ -181,7 +202,10 @@ fn unknown_provider_becomes_a_provider_that_no_probe_matches() {
 fn gcp_without_metadata_is_not_reproducible() {
     let (host, notes) = mapped(
         import::cloud_discovery,
-        &payload("gcp-landscape", "cloud_discovery"),
+        &payload(
+            "gcp-landscape",
+            "f7012ac4-6f6b-45e6-b6c1-e154d43d0e42_cloud",
+        ),
     );
     assert_eq!(host["cloud"], json!({"provider": "gcp"}));
     assert_eq!(notes.len(), 1);
@@ -216,13 +240,19 @@ fn saptune_keeps_the_package_version_and_the_raw_status() {
 fn saptune_not_installed_and_too_old() {
     let (host, _) = mapped(
         import::saptune_discovery,
-        &payload("hosts-overview", "uninstalled"),
+        &payload(
+            "hosts-overview",
+            "9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_uninstalled",
+        ),
     );
     assert_eq!(host, json!({"packages": {}}));
     // Agent 3.2.0 asks saptune for its status only from version 3.1.0 on.
     let (host, _) = mapped(
         import::saptune_discovery,
-        &payload("hosts-overview", "unsupported"),
+        &payload(
+            "hosts-overview",
+            "9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_unsupported",
+        ),
     );
     assert_eq!(host, json!({"packages": {"saptune": {"version": "3.0.0"}}}));
 }
@@ -523,7 +553,12 @@ async fn every_saptune_variant_comes_back() {
                 JAVA,
                 "a_host_discovery.json",
             ),
-            ("hosts-overview", variant, JAVA, "a_saptune_discovery.json"),
+            (
+                "hosts-overview",
+                &format!("9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_{variant}"),
+                JAVA,
+                "a_saptune_discovery.json",
+            ),
         ]);
         let report = roundtrip_of(dir.path()).await;
         assert_eq!(report.exit_code(), 0, "{variant}: {}", report.text());
@@ -533,7 +568,7 @@ async fn every_saptune_variant_comes_back() {
 #[tokio::test]
 async fn hosts_with_a_prometheus_target_and_an_unknown_unit_come_back() {
     let report = roundtrip_of(&photofinish("hana-scale-up-multi-tier")).await;
-    assert_eq!(report.payloads.len(), 2);
+    assert_eq!(report.payloads.len(), 12);
     assert_eq!(report.exit_code(), 0, "{}", report.text());
 }
 

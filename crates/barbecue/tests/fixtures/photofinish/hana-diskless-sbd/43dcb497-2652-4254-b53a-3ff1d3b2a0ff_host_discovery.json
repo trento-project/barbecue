@@ -1,0 +1,33 @@
+{
+  "agent_id": "43dcb497-2652-4254-b53a-3ff1d3b2a0ff",
+  "discovery_type": "host_discovery",
+  "payload": {
+    "agent_version": "2.0.0",
+    "cpu_count": 16,
+    "hostname": "vmh3shdb03",
+    "installation_source": "Suse",
+    "ip_addresses": [
+      "127.0.0.1",
+      "::1",
+      "10.110.1.13",
+      "7d:88:16:29:cb:a0"
+    ],
+    "netmasks": [
+      "8",
+      "128",
+      "24",
+      "64"
+    ],
+    "os_version": "15-SP4",
+    "socket_count": 1,
+    "total_memory_mb": 128418,
+    "fully_qualified_domain_name": "vmh3shdb03.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net",
+    "arch": "x86_64",
+    "systemd_units": [
+      {
+        "name": "pacemaker.service",
+        "unit_file_state": "enabled"
+      }
+    ]
+  }
+}
