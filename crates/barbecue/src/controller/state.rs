@@ -7,10 +7,10 @@ use super::soap;
 use crate::stack::compose::Subnet;
 use anyhow::{Context as _, Result};
 use barbecue_core::api::{
-    AgentSettings, CallKind, CallRecord, CollectedPayload, ExecRequest, ExecResponse, HostFiles,
-    HostInfo, HostNetwork, StateView,
+    AgentSettings, CallKind, CallRecord, CollectedPayload, EffectFailure, ExecRequest,
+    ExecResponse, HostFiles, HostInfo, HostNetwork, StateView,
 };
-use barbecue_core::deferred::{self, Applied, Deferred, Pending};
+use barbecue_core::deferred::{self, Applied, Deferred, Failure, Pending};
 use barbecue_core::identity::agent_id;
 use barbecue_core::model::{Effect, MetadataRule, Patch, Scenario};
 use barbecue_core::patch;
@@ -154,6 +154,7 @@ impl CallLog {
                     let name = match r.kind {
                         CallKind::Exec => "exec",
                         CallKind::Soap => "soap",
+                        CallKind::Effect => "effect",
                     };
                     k.eq_ignore_ascii_case(name)
                 })
@@ -180,7 +181,13 @@ struct Live {
     /// The deferred effects that wait. Their time counts from `started`.
     pending: Pending,
     started: Instant,
+    /// The latest deferred effects that did not apply, at most `EFFECT_FAILURES_KEPT`.
+    effect_failures: VecDeque<EffectFailure>,
 }
+
+/// How many failed deferred effects `GET /v1/state` keeps. The call log has them all, until
+/// its own capacity.
+const EFFECT_FAILURES_KEPT: usize = 50;
 
 /// The shared controller. One lock guards the live state, so the effects of one request
 /// apply as a unit before its response is built.
@@ -285,6 +292,7 @@ impl Controller {
             changed: changed.clone(),
             pending: Pending::default(),
             started: Instant::now(),
+            effect_failures: VecDeque::new(),
         };
         Ok(Controller {
             live: RwLock::new(live),
@@ -375,6 +383,7 @@ impl Controller {
         live.salt = salt;
         live.counters.clear();
         live.pending.clear();
+        live.effect_failures.clear();
         // The hosts take new agent IDs, so the payloads of the old ones say nothing.
         live.collected.clear();
         live.identity_generation += 1;
@@ -610,6 +619,7 @@ impl Live {
             generation: self.generation,
             model: self.model.clone(),
             pending: self.pending.view(self.now()),
+            effect_failures: self.effect_failures.iter().cloned().collect(),
         }
     }
 
@@ -632,15 +642,34 @@ impl Live {
         self.take(applied);
     }
 
-    /// Keeps the model of applied effects and reports the deferred effects that failed.
+    /// Keeps the model of applied effects and records the deferred effects that did not
+    /// apply: in the log, in the call log (as unmatched) and in `GET /v1/state`.
     fn take(&mut self, applied: Applied) {
-        for error in &applied.errors {
-            tracing::warn!("{error}");
+        for failure in applied.errors {
+            self.record_failure(failure);
         }
         if let Some(model) = applied.model {
             self.model = model;
             self.bump();
         }
+    }
+
+    fn record_failure(&mut self, failure: Failure) {
+        tracing::warn!("{failure}");
+        let host = failure.host.clone().unwrap_or_default();
+        self.calls
+            .push(&host, CallKind::Effect, failure.to_string(), None, None);
+        if self.effect_failures.len() == EFFECT_FAILURES_KEPT {
+            self.effect_failures.pop_front();
+        }
+        self.effect_failures.push_back(EffectFailure {
+            at: OffsetDateTime::now_utc()
+                .format(&Rfc3339)
+                .unwrap_or_default(),
+            source: failure.source,
+            host: failure.host,
+            error: failure.error,
+        });
     }
 
     /// Applies all patches or none.

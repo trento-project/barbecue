@@ -64,6 +64,9 @@ pub struct HostInfo {
 pub enum CallKind {
     Exec,
     Soap,
+    /// Not a call: a deferred effect that did not apply (see [`EffectFailure`]). It has no
+    /// rule, so it counts as unmatched.
+    Effect,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -86,6 +89,21 @@ pub struct StateView {
     /// The deferred effects that wait, in the order they were deferred.
     #[serde(default)]
     pub pending: Vec<PendingEffect>,
+    /// The latest deferred effects that did not apply, oldest first. A reset clears them.
+    #[serde(default)]
+    pub effect_failures: Vec<EffectFailure>,
+}
+
+/// A deferred effect that did not apply: it failed when it was due.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EffectFailure {
+    /// When, RFC 3339 in UTC.
+    pub at: String,
+    /// What deferred it, as in [`PendingEffect::source`].
+    pub source: String,
+    /// The host of the call that deferred it. `None` for a named action.
+    pub host: Option<String>,
+    pub error: String,
 }
 
 /// A deferred effect that waits (see `barbecue_core::deferred`).

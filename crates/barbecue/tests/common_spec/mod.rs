@@ -430,6 +430,7 @@ async fn reset(State(i): Shared, Json(body): Json<Value>) -> Json<StateView> {
             },
         }),
         pending: Vec::new(),
+        effect_failures: Vec::new(),
     })
 }
 
@@ -460,6 +461,7 @@ async fn act(State(i): Shared, Path(name): Path<String>) -> Json<StateView> {
         generation: 9,
         model: json!({}),
         pending: Vec::new(),
+        effect_failures: Vec::new(),
     })
 }
 
@@ -471,6 +473,7 @@ async fn patches(State(i): Shared, Json(_): Json<Value>) -> Json<StateView> {
         generation: 9,
         model: json!({}),
         pending: Vec::new(),
+        effect_failures: Vec::new(),
     })
 }
 

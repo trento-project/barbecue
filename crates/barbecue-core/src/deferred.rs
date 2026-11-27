@@ -33,6 +33,7 @@ use crate::surface::{Call, World};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::time::Duration;
 
 /// What a deferred effect does when it applies. In JSON: a list of patches,
@@ -163,13 +164,28 @@ impl Pending {
     }
 }
 
+/// A deferred effect that did not apply and was dropped.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Failure {
+    /// What deferred it, as in [`Deferred::source`].
+    pub source: String,
+    pub host: Option<String>,
+    pub error: String,
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "deferred effect of {}: {}", self.source, self.error)
+    }
+}
+
 /// The result of [`after_call`] and [`tick`].
 #[derive(Debug, Default)]
 pub struct Applied {
     /// The new model, `None` when nothing changed it.
     pub model: Option<Value>,
-    /// One message per due effect that failed and was dropped.
-    pub errors: Vec<String>,
+    /// One per deferred effect that did not apply and was dropped.
+    pub errors: Vec<Failure>,
 }
 
 /// What the controller does once `rule` has answered `call` on `host`: apply the effects of
@@ -224,9 +240,11 @@ fn apply_due(
                     pending.schedule(later, now);
                 }
             }
-            Err(e) => applied
-                .errors
-                .push(format!("deferred effect of {}: {e:#}", deferred.source)),
+            Err(e) => applied.errors.push(Failure {
+                source: deferred.source,
+                host: deferred.host,
+                error: format!("{e:#}"),
+            }),
         }
     }
 }

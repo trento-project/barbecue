@@ -5,8 +5,8 @@
 //! clock (paused in these tests, so nothing really sleeps), `GET /v1/state` shows what waits
 //! and a reset forgets it.
 
-use barbecue::controller::{Controller, LONG_POLL};
-use barbecue_core::api::ExecRequest;
+use barbecue::controller::{CallFilter, Controller, LONG_POLL};
+use barbecue_core::api::{CallKind, ExecRequest};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -42,6 +42,12 @@ commands:
     effects:
       - use: bounce
         with: { host: "{{ host.name }}" }
+  - id: arm-broken
+    command: arm
+    stdout: "armed\n"
+    effects:
+      - set: { path: "hosts[name=node09].state", value: lost }
+        after: { calls: 1, rule: poll }
 "#;
 
 const LIBRARY: &str = r#"
@@ -206,4 +212,52 @@ async fn the_state_endpoint_shows_the_pending_effects() {
         json["pending"][0]["effect"][0]["set"]["value"],
         json!("running")
     );
+}
+
+/// A due effect that fails is dropped. The call that made it due answers as usual, and the
+/// failure shows in `GET /v1/state` and in the call log, where it counts as unmatched.
+#[tokio::test]
+async fn a_due_effect_that_fails_shows_in_the_state_and_the_call_log() {
+    let dir = TempDir::new().unwrap();
+    let c = controller(&dir);
+    assert_eq!(exec(&c, "node01", &["arm"]).await, "armed\n");
+    assert_eq!(exec(&c, "node01", &["poll"]).await, "idle");
+    let state = c.state().await;
+    assert!(state.pending.is_empty());
+    assert_eq!(
+        state.effect_failures.len(),
+        1,
+        "{:?}",
+        state.effect_failures
+    );
+    let failure = &state.effect_failures[0];
+    assert_eq!(failure.source, "rule arm-broken");
+    assert_eq!(failure.host.as_deref(), Some("node01"));
+    assert!(failure.error.contains("node09"), "{failure:?}");
+    assert!(!failure.at.is_empty());
+
+    let effects = c
+        .calls(&CallFilter {
+            kind: Some("effect".into()),
+            ..CallFilter::default()
+        })
+        .await;
+    assert_eq!(effects.len(), 1, "{effects:?}");
+    assert_eq!(effects[0].kind, CallKind::Effect);
+    assert_eq!(effects[0].host, "node01");
+    assert_eq!(effects[0].rule, None);
+    assert!(
+        effects[0].summary.contains("rule arm-broken"),
+        "{effects:?}"
+    );
+    let unmatched = c
+        .calls(&CallFilter {
+            unmatched: Some(true),
+            ..CallFilter::default()
+        })
+        .await;
+    assert_eq!(unmatched.len(), 1);
+
+    c.reset(Default::default()).await.unwrap();
+    assert!(c.state().await.effect_failures.is_empty());
 }

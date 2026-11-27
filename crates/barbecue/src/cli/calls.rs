@@ -74,6 +74,7 @@ fn line(call: &CallRecord) -> String {
     let kind = match call.kind {
         CallKind::Exec => "exec",
         CallKind::Soap => "soap",
+        CallKind::Effect => "effect",
     };
     let answer = match (&call.rule, call.exit_code) {
         (Some(rule), Some(code)) => format!("{rule} ({code})"),

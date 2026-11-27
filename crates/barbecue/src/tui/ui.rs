@@ -145,6 +145,7 @@ fn call_line(call: &CallRecord) -> Line<'static> {
     let kind = match call.kind {
         CallKind::Exec => "exec",
         CallKind::Soap => "soap",
+        CallKind::Effect => "effect",
     };
     let time = call.at.get(11..19).unwrap_or(&call.at);
     let answer = match (&call.rule, call.exit_code) {

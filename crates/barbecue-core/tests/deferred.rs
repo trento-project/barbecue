@@ -151,6 +151,45 @@ impl Fixture {
         out
     }
 
+    /// Like `exec`, and gives what `after_call` gave, failures included.
+    fn exec_applied(
+        &mut self,
+        host: &str,
+        argv: &[&str],
+        now: Duration,
+    ) -> anyhow::Result<deferred::Applied> {
+        let argv: Vec<String> = argv.iter().map(ToString::to_string).collect();
+        let world = World {
+            rules: &self.scenario.rules,
+            renderer: &self.renderer,
+            library: &self.scenario.library,
+            model: &self.model,
+            counters: &self.counters,
+        };
+        let rule = world
+            .find_command(host, &argv, None, None)
+            .unwrap()
+            .unwrap_or_else(|| panic!("no rule for {argv:?}"));
+        let call = Call::Exec {
+            argv: &argv,
+            user: None,
+            stdin: None,
+        };
+        let applied = deferred::after_call(
+            &mut self.pending,
+            &world,
+            host,
+            &rule.id,
+            &call,
+            &rule.effects,
+            now,
+        )?;
+        if let Some(model) = &applied.model {
+            self.model = model.clone();
+        }
+        Ok(applied)
+    }
+
     fn tick(&mut self, now: Duration) {
         let world = World {
             rules: &self.scenario.rules,
@@ -346,4 +385,59 @@ fn a_library_expansion_keeps_the_patches_with_after_for_later() {
     assert_eq!(staged.now.len(), 1);
     assert_eq!(staged.later.len(), 2);
     assert_eq!(staged.later[0].0, After::Seconds { seconds: 10 });
+}
+
+/// Rules whose deferred effects break: `arm` defers a patch of a host that does not exist,
+/// and `broken` fails in its own effects after it deferred one.
+const BREAKING: &str = r#"
+commands:
+  - id: arm
+    command: arm
+    stdout: ""
+    effects:
+      - set: { path: "hosts[name=node09].state", value: lost }
+        after: { calls: 1, rule: poll }
+  - id: wait-for-broken
+    command: wait
+    stdout: ""
+    effects:
+      - set: { path: "hosts[name=node01].state", value: waited }
+        after: { calls: 1, rule: broken }
+  - id: broken
+    command: broken
+    stdout: ""
+    effects:
+      - set: { path: "hosts[name=node01].later", value: 1 }
+        after: { seconds: 5 }
+      - set: { path: "hosts[name=node09].state", value: lost }
+  - id: poll
+    command: poll
+    template: state.j2
+"#;
+
+#[test]
+fn a_due_effect_fails_and_is_dropped_without_failing_the_call() {
+    let mut f = Fixture::with(BREAKING, LIBRARY).unwrap();
+    f.exec("node01", &["arm"], secs(0));
+    assert_eq!(f.pending.len(), 1);
+    let applied = f.exec_applied("node01", &["poll"], secs(0)).unwrap();
+    assert_eq!(applied.errors.len(), 1, "{:?}", applied.errors);
+    let failure = &applied.errors[0];
+    assert_eq!(failure.source, "rule arm");
+    assert_eq!(failure.host.as_deref(), Some("node01"));
+    assert!(failure.error.contains("node09"), "{failure:?}");
+    assert!(f.pending.is_empty(), "the failed effect is dropped");
+    assert_eq!(f.host("node01", "state"), "idle");
+}
+
+#[test]
+fn pending_is_unchanged_when_the_rules_own_effects_fail() {
+    let mut f = Fixture::with(BREAKING, LIBRARY).unwrap();
+    f.exec("node01", &["wait"], secs(0));
+    let before = f.pending.view(secs(0));
+    assert_eq!(before.len(), 1);
+    assert!(f.exec_applied("node01", &["broken"], secs(0)).is_err());
+    // The failed call neither counts for the effect that waits for it nor defers its own.
+    assert_eq!(f.pending.view(secs(0)), before);
+    assert!(f.host("node01", "later").is_null());
 }
