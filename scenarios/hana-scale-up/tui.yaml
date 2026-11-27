@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The rows of the key state panel of `barbecue tui`: a label and a dotted path into the model.
+# The unmatched call count is a fixed row of the TUI, it comes from the call log.
+- { label: "Cluster DC", path: "cluster.dc" }
+- { label: "Maintenance", path: "cluster.maintenance" }
+- { label: "HANA primary", path: "hana.primary" }
+- { label: "HANA secondary", path: "hana.secondary" }
+- { label: "SR status", path: "hana.sr_status" }
+- { label: "Corosync token", path: "cluster.corosync.token" }
+- { label: "Saptune solution", path: "saptune.solution" }
