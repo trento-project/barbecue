@@ -1,0 +1,143 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! `fakehost run`: bring the host up, then keep it in sync with the controller.
+
+use crate::ctl::{self, Ctl};
+use crate::supervise::Supervisor;
+use crate::{soap, sync};
+use anyhow::Result;
+use barbecue_core::api::HostInfo;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::signal::unix::{SignalKind, signal};
+
+pub fn run() -> Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(main_loop())
+}
+
+async fn main_loop() -> Result<()> {
+    let ctl = Arc::new(Ctl::from_env(Duration::from_secs(5))?);
+    let root = ctl::root();
+    let agent_bin =
+        std::env::var("BARBECUE_AGENT_BIN").unwrap_or_else(|_| "/usr/bin/trento-agent".into());
+
+    wait_healthy(&ctl).await;
+    let agent_yaml = agent_config(&ctl).await;
+    sync::write_file(
+        &ctl::under(&root, "/etc/trento/agent.yaml"),
+        agent_yaml.as_bytes(),
+        0o600,
+    )?;
+    println!("[fakehost] wrote /etc/trento/agent.yaml");
+
+    let info: HostInfo = retry("host info", || async {
+        let resp = ctl
+            .http
+            .get(ctl.host_url(""))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(resp.json().await?)
+    })
+    .await;
+    for instance in &info.sap_instances {
+        match soap::serve(&root, ctl.clone(), instance) {
+            Ok(()) => println!("[fakehost] SAPControl socket for instance {instance}"),
+            Err(e) => eprintln!("fakehost: {e:#}"),
+        }
+    }
+
+    // `u64::MAX` is never a generation, so the controller answers at once.
+    let first = retry("files", || sync::fetch(&ctl, u64::MAX)).await;
+    sync::write_all(&root, &first.files);
+    let mut generation = first.generation;
+    let mut identity = first.identity_generation;
+    println!(
+        "[fakehost] synced {} files (generation {generation})",
+        first.files.len()
+    );
+
+    let agent = Supervisor::spawn(agent_bin);
+    let mut term = signal(SignalKind::terminate())?;
+    let mut failures = 0u32;
+    loop {
+        tokio::select! {
+            _ = term.recv() => break,
+            _ = tokio::signal::ctrl_c() => break,
+            result = sync::fetch(&ctl, generation) => match result {
+                Ok(files) => {
+                    failures = 0;
+                    // Any returned generation is current, also a lower one after a controller restart.
+                    sync::write_all(&root, &files.files);
+                    generation = files.generation;
+                    if files.identity_generation != identity {
+                        identity = files.identity_generation;
+                        println!("[fakehost] identity changed, restarting the agent");
+                        agent.restart();
+                    }
+                }
+                Err(e) => {
+                    failures += 1;
+                    eprintln!("fakehost: files: {e:#}");
+                    tokio::time::sleep(backoff(failures)).await;
+                }
+            },
+        }
+    }
+    agent.stop().await;
+    Ok(())
+}
+
+fn backoff(failures: u32) -> Duration {
+    Duration::from_millis(500 * u64::from(failures.min(10)))
+}
+
+/// Retries `f` until it works. The controller may be down for a while, so this never gives up.
+async fn retry<T, Fut>(what: &str, mut f: impl FnMut() -> Fut) -> T
+where
+    Fut: Future<Output = Result<T>>,
+{
+    let mut failures = 0u32;
+    loop {
+        match f().await {
+            Ok(v) => return v,
+            Err(e) => {
+                failures += 1;
+                if failures == 1 || failures.is_multiple_of(10) {
+                    eprintln!("fakehost: {what}: {e:#} (retrying)");
+                }
+                tokio::time::sleep(backoff(failures)).await;
+            }
+        }
+    }
+}
+
+async fn wait_healthy(ctl: &Ctl) {
+    retry("controller health", || async {
+        ctl.http
+            .get(format!("{}/healthz", ctl.base))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    })
+    .await;
+}
+
+/// The controller answers 503 until the scenario has agent settings.
+async fn agent_config(ctl: &Ctl) -> String {
+    retry("agent config", || async {
+        let resp = ctl
+            .http
+            .get(ctl.host_url("/agent-config"))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(resp.text().await?)
+    })
+    .await
+}

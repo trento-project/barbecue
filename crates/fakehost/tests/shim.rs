@@ -1,0 +1,213 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+mod common;
+
+use common::Stub;
+use std::io::Write;
+use std::os::unix::process::CommandExt;
+use std::process::{Command, Output, Stdio};
+use std::time::Instant;
+
+fn shim(name: &str, url: &str, args: &[&str], stdin: Option<&str>) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fakehost"));
+    cmd.arg0(name)
+        .args(args)
+        .env("BARBECUE_CONTROLLER", url)
+        .env("BARBECUE_HOST", "node01")
+        .env_remove("BARBECUE_TOKEN")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    if let Some(s) = stdin {
+        pipe.write_all(s.as_bytes()).unwrap();
+    }
+    drop(pipe);
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn shim_forwards_argv_and_exit_code() {
+    let stub = Stub::start();
+    stub.reply("crm_mon", "<crm/>\n", 3);
+    let out = shim("crm_mon", &stub.url, &["-X", "--one"], Some("in"));
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "<crm/>\n");
+    let log = stub.exec_log();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].argv, ["crm_mon", "-X", "--one"]);
+    assert_eq!(log[0].stdin.as_deref(), Some("in"));
+    assert_eq!(log[0].user, None);
+}
+
+#[test]
+fn shim_uses_basename_of_absolute_argv0() {
+    let stub = Stub::start();
+    stub.reply("cibadmin", "x", 0);
+    let out = shim("/usr/sbin/cibadmin", &stub.url, &["-Q"], None);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stub.exec_log()[0].argv, ["cibadmin", "-Q"]);
+}
+
+#[test]
+fn shim_no_rule_exit_127() {
+    let stub = Stub::start();
+    let out = shim("saptune", &stub.url, &["status"], None);
+    assert_eq!(out.status.code(), Some(127));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "barbecue: no rule for saptune status"
+    );
+}
+
+#[test]
+fn shim_controller_down() {
+    let started = Instant::now();
+    let out = shim("crm_mon", "http://127.0.0.1:1", &["-X"], None);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        started.elapsed().as_secs() < 6,
+        "took {:?}",
+        started.elapsed()
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("barbecue: controller unreachable at http://127.0.0.1:1")
+    );
+}
+
+#[test]
+fn shim_sends_bearer_token() {
+    let stub = Stub::start();
+    stub.reply("crm_mon", "", 0);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fakehost"));
+    cmd.arg0("crm_mon")
+        .env("BARBECUE_CONTROLLER", &stub.url)
+        .env("BARBECUE_HOST", "node01")
+        .env("BARBECUE_TOKEN", "s3cret")
+        .stdin(Stdio::null());
+    assert!(cmd.output().unwrap().status.success());
+    assert_eq!(
+        stub.inner.lock().unwrap().auth_log,
+        [Some("Bearer s3cret".to_string())]
+    );
+}
+
+#[test]
+fn su_lc_unwraps() {
+    let stub = Stub::start();
+    stub.reply("sappfpar", "ok\n", 0);
+    let out = shim(
+        "su",
+        &stub.url,
+        &["-lc", "/usr/sap/HDB/exe/sappfpar 'check pf=/x y'", "hdbadm"],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let log = stub.exec_log();
+    assert_eq!(log[0].argv, ["sappfpar", "check pf=/x y"]);
+    assert_eq!(log[0].user.as_deref(), Some("hdbadm"));
+}
+
+#[test]
+fn su_dash_c_unwraps() {
+    let stub = Stub::start();
+    stub.reply("hdbnsutil", "ok\n", 0);
+    shim(
+        "su",
+        &stub.url,
+        &["-", "hdbadm", "-c", "hdbnsutil -sr_state"],
+        None,
+    );
+    shim(
+        "su",
+        &stub.url,
+        &["hdbadm", "-c", "hdbnsutil -sr_state"],
+        None,
+    );
+    shim(
+        "su",
+        &stub.url,
+        &["-l", "hdbadm", "-c", "hdbnsutil -sr_state"],
+        None,
+    );
+    for r in stub.exec_log() {
+        assert_eq!(r.argv, ["hdbnsutil", "-sr_state"]);
+        assert_eq!(r.user.as_deref(), Some("hdbadm"));
+    }
+    assert_eq!(stub.exec_log().len(), 3);
+}
+
+#[test]
+fn su_other_forms_forward_as_su() {
+    let stub = Stub::start();
+    shim("su", &stub.url, &["hdbadm"], None);
+    assert_eq!(stub.exec_log()[0].argv, ["su", "hdbadm"]);
+    assert_eq!(stub.exec_log()[0].user, None);
+}
+
+#[test]
+fn rpm_falls_back_to_real_rpm_without_rule() {
+    let stub = Stub::start();
+    let root = tempfile::tempdir().unwrap();
+    let real = root.path().join("usr/bin/rpm");
+    std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+    std::fs::write(&real, "#!/bin/sh\necho real-rpm \"$@\"\n").unwrap();
+    std::fs::set_permissions(&real, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fakehost"));
+    cmd.arg0("rpm")
+        .args(["-q", "saptune"])
+        .env("BARBECUE_CONTROLLER", &stub.url)
+        .env("BARBECUE_HOST", "node01")
+        .env("BARBECUE_ROOT", root.path())
+        .stdin(Stdio::null());
+    let out = cmd.output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "real-rpm -q saptune\n"
+    );
+
+    // A rule wins over the fallback.
+    stub.reply("rpm", "saptune-3.1\n", 0);
+    let out = cmd.output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "saptune-3.1\n");
+}
+
+#[test]
+fn install_shims_is_idempotent_and_keeps_real_binaries() {
+    let root = tempfile::tempdir().unwrap();
+    let su = root.path().join("usr/bin/su");
+    std::fs::create_dir_all(su.parent().unwrap()).unwrap();
+    std::fs::write(&su, "real su").unwrap();
+    for _ in 0..2 {
+        let st = Command::new(env!("CARGO_BIN_EXE_fakehost"))
+            .args(["install-shims", "--dir"])
+            .arg(root.path())
+            .status()
+            .unwrap();
+        assert!(st.success());
+    }
+    let me = std::path::Path::new(env!("CARGO_BIN_EXE_fakehost"));
+    assert_eq!(
+        std::fs::read_link(&su).unwrap().canonicalize().unwrap(),
+        me.canonicalize().unwrap()
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("usr/libexec/barbecue/su.real")).unwrap(),
+        "real su"
+    );
+    assert_eq!(
+        std::fs::read_link(root.path().join("usr/sbin/crm_mon"))
+            .unwrap()
+            .canonicalize()
+            .unwrap(),
+        me.canonicalize().unwrap()
+    );
+    assert!(
+        root.path()
+            .join("usr/sap/hostctrl/exe/saphostctrl")
+            .is_symlink()
+    );
+}
