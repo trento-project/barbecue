@@ -5,7 +5,7 @@
 
 pub mod compose;
 pub mod secrets;
-pub mod trento;
+pub use crate::trento;
 
 use anyhow::{Context, Result, bail, ensure};
 use barbecue_core::api::{AgentSettings, CallRecord, HostInfo, StateView};
@@ -288,6 +288,29 @@ impl ControllerClient {
             .await?
             .json()
             .await?)
+    }
+
+    /// `POST /v1/reset`: reloads the scenario with a new salt, so the fake hosts take new
+    /// identities.
+    pub async fn reset(&self, scenario: &str, salt: &str) -> Result<StateView> {
+        let response = self
+            .http
+            .post(self.url("/v1/reset"))
+            .json(&serde_json::json!({ "scenario": scenario, "salt": salt }))
+            .send()
+            .await?;
+        Ok(checked(response, "POST /v1/reset").await?.json().await?)
+    }
+
+    /// `POST /v1/patches`
+    pub async fn patches(&self, patches: &[barbecue_core::model::Patch]) -> Result<StateView> {
+        let response = self
+            .http
+            .post(self.url("/v1/patches"))
+            .json(patches)
+            .send()
+            .await?;
+        Ok(checked(response, "POST /v1/patches").await?.json().await?)
     }
 
     pub async fn calls(&self, query: &CallQuery) -> Result<Vec<CallRecord>> {

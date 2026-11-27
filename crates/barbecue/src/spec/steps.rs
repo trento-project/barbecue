@@ -1,0 +1,528 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What each step does. An assertion makes one attempt and answers `Ok` or why it does not
+//! hold yet; the runner repeats the attempt until `within` runs out.
+
+use super::model::{Fields, Matcher, Step, Target};
+use crate::stack::{CallQuery, ControllerClient};
+use crate::trento::{OperationTarget, Trento};
+use barbecue_core::api::{CallRecord, HostInfo};
+use barbecue_core::identity::{authkey, web_cluster_id};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+/// Why a step did not pass.
+#[derive(Debug)]
+pub enum Fail {
+    /// It may hold on the next attempt: Trento is still catching up.
+    Retry(String),
+    /// Trying again cannot help, for example a name that is not in the scenario.
+    Fatal(String),
+}
+
+impl Fail {
+    pub fn message(&self) -> &str {
+        match self {
+            Fail::Retry(m) | Fail::Fatal(m) => m,
+        }
+    }
+}
+
+fn retry(message: impl Into<String>) -> Fail {
+    Fail::Retry(message.into())
+}
+
+fn fatal(message: impl Into<String>) -> Fail {
+    Fail::Fatal(message.into())
+}
+
+/// The names of one spec run, resolved to what Trento knows.
+pub struct Scope {
+    pub salt: String,
+    pub hosts: Vec<HostInfo>,
+    /// The controller's model after the reset.
+    pub model: Value,
+    /// The calls up to this number were made before the reset.
+    pub call_baseline: u64,
+    /// The last operation requested on a target, by `cluster:<name>` or `host:<name>`.
+    operations: Mutex<HashMap<String, String>>,
+}
+
+impl Scope {
+    pub fn new(salt: String, hosts: Vec<HostInfo>, model: Value, call_baseline: u64) -> Scope {
+        Scope {
+            salt,
+            hosts,
+            model,
+            call_baseline,
+            operations: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The agent ID of a model host: the ID Trento uses for the host.
+    pub fn host_id(&self, name: &str) -> Result<&str, Fail> {
+        self.hosts
+            .iter()
+            .find(|h| h.name == name)
+            .map(|h| h.agent_id.as_str())
+            .ok_or_else(|| {
+                fatal(format!(
+                    "host {name} is not in the scenario (hosts: {})",
+                    self.hosts
+                        .iter()
+                        .map(|h| h.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ))
+            })
+    }
+
+    pub fn host_ids(&self) -> Vec<&str> {
+        self.hosts.iter().map(|h| h.agent_id.as_str()).collect()
+    }
+
+    /// The cluster ID web stores. It derives from the authkey the controller put in the model,
+    /// or from the salt and the cluster name when the model has none.
+    pub fn cluster_id(&self, name: &str) -> String {
+        let cluster = self.model.get("cluster");
+        let pinned = cluster
+            .filter(|c| c.get("name").and_then(Value::as_str) == Some(name))
+            .and_then(|c| c.get("authkey_hex"))
+            .and_then(Value::as_str)
+            .and_then(decode_hex);
+        match pinned {
+            Some(key) => web_cluster_id(&key),
+            None => web_cluster_id(&authkey(&self.salt, name)),
+        }
+    }
+
+    fn target_id(&self, target: &Target) -> Result<(OperationTarget, String, String), Fail> {
+        match target {
+            Target::Cluster(name) => Ok((
+                OperationTarget::Cluster,
+                self.cluster_id(name),
+                format!("cluster:{name}"),
+            )),
+            Target::Host(name) => Ok((
+                OperationTarget::Host,
+                self.host_id(name)?.to_string(),
+                format!("host:{name}"),
+            )),
+        }
+    }
+
+    fn operations(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
+        self.operations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+fn decode_hex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || !text.is_ascii() {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+        .collect()
+}
+
+pub struct Env<'a> {
+    pub controller: &'a ControllerClient,
+    pub trento: &'a Trento,
+}
+
+fn io<T>(result: anyhow::Result<T>) -> Result<T, Fail> {
+    result.map_err(|e| retry(format!("{e:#}")))
+}
+
+/// One attempt at a step.
+pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fail> {
+    match step {
+        Step::HostsRegistered { count, heartbeat } => {
+            let found = registered_hosts(env, scope).await?;
+            let matching = found
+                .iter()
+                .filter(|h| {
+                    heartbeat
+                        .as_deref()
+                        .is_none_or(|want| h.get("heartbeat").and_then(Value::as_str) == Some(want))
+                })
+                .count();
+            if matching == *count {
+                Ok(())
+            } else {
+                let with = heartbeat
+                    .as_deref()
+                    .map_or(String::new(), |h| format!(" with heartbeat {h}"));
+                Err(retry(format!(
+                    "expected {count} of this spec's hosts registered{with}, found {matching} \
+                     (registered: {}, in the scenario: {})",
+                    found.len(),
+                    scope.hosts.len()
+                )))
+            }
+        }
+        Step::Host { name, fields } => {
+            let id = scope.host_id(name)?;
+            let hosts = io(env.trento.hosts().await)?;
+            let host = hosts
+                .iter()
+                .find(|h| h.get("id").and_then(Value::as_str) == Some(id))
+                .ok_or_else(|| retry(format!("host {name} ({id}) is not registered in Trento")))?;
+            check_fields(&format!("host {name}"), host, fields).map_err(retry)
+        }
+        Step::Cluster { name, fields } => {
+            let id = scope.cluster_id(name);
+            let clusters = io(env.trento.clusters().await)?;
+            let cluster = clusters
+                .iter()
+                .find(|c| c.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                .ok_or_else(|| retry(format!("cluster {name} ({id}) is not in Trento")))?;
+            check_fields(&format!("cluster {name}"), cluster, fields).map_err(retry)
+        }
+        Step::Database { sid, fields } => {
+            let ours = scope.host_ids();
+            let databases = io(env.trento.databases().await)?;
+            let database = databases
+                .iter()
+                .find(|d| {
+                    d.get("sid").and_then(Value::as_str) == Some(sid.as_str())
+                        && instances(d).any(|i| {
+                            i.get("host_id")
+                                .and_then(Value::as_str)
+                                .is_some_and(|h| ours.contains(&h))
+                        })
+                })
+                .ok_or_else(|| {
+                    retry(format!(
+                        "no database {sid} with an instance on this spec's hosts"
+                    ))
+                })?;
+            check_fields(&format!("database {sid}"), database, fields).map_err(retry)
+        }
+        Step::Act(name) => {
+            io(env.controller.action(name).await)?;
+            Ok(())
+        }
+        Step::Patch(patches) => {
+            io(env.controller.patches(patches).await)?;
+            Ok(())
+        }
+        Step::SelectChecks { cluster, checks } => {
+            io(env
+                .trento
+                .select_checks(&scope.cluster_id(cluster), checks)
+                .await)?;
+            Ok(())
+        }
+        Step::StartChecks { cluster } => {
+            io(env
+                .trento
+                .request_checks_execution(&scope.cluster_id(cluster))
+                .await)?;
+            Ok(())
+        }
+        Step::CheckResult {
+            cluster,
+            check,
+            result,
+        } => {
+            let execution = last_execution(env, scope, cluster).await?;
+            let results = execution
+                .get("check_results")
+                .and_then(Value::as_array)
+                .ok_or_else(|| retry("the last execution is still running"))?;
+            let found = results
+                .iter()
+                .find(|r| r.get("check_id").and_then(Value::as_str) == Some(check.as_str()))
+                .ok_or_else(|| {
+                    retry(format!(
+                        "check {check} is not in the last execution (it has: {})",
+                        results
+                            .iter()
+                            .filter_map(|r| r.get("check_id").and_then(Value::as_str))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ))
+                })?;
+            let actual = found.get("result").and_then(Value::as_str).unwrap_or("");
+            if actual == result {
+                Ok(())
+            } else {
+                Err(retry(format!(
+                    "check {check}: expected result {result:?}, actual {actual:?}"
+                )))
+            }
+        }
+        Step::Execution { cluster, status } => {
+            let execution = last_execution(env, scope, cluster).await?;
+            let actual = execution
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if actual == status {
+                Ok(())
+            } else {
+                Err(retry(format!(
+                    "execution of {cluster}: expected status {status:?}, actual {actual:?}"
+                )))
+            }
+        }
+        Step::RequestOperation {
+            operation,
+            target,
+            params,
+        } => {
+            let (kind, id, key) = scope.target_id(target)?;
+            let operation_id = io(env
+                .trento
+                .request_operation(kind, &id, operation, params)
+                .await)?;
+            scope.operations().insert(key, operation_id);
+            Ok(())
+        }
+        Step::Operation { target, result } => {
+            let (_, _, key) = scope.target_id(target)?;
+            let id = scope
+                .operations()
+                .get(&key)
+                .cloned()
+                .ok_or_else(|| fatal(format!("no operation was requested on {key}")))?;
+            let operation = io(env.trento.operation(&id).await)?
+                .ok_or_else(|| retry(format!("wanda does not know operation {id} yet")))?;
+            let actual = operation.get("result").and_then(Value::as_str);
+            if actual == Some(result.as_str()) {
+                Ok(())
+            } else {
+                Err(retry(format!(
+                    "operation on {key}: expected result {result:?}, actual {} (status {})",
+                    actual.map_or("none yet".to_string(), |a| format!("{a:?}")),
+                    operation.get("status").unwrap_or(&Value::Null)
+                )))
+            }
+        }
+        Step::AgentCalled {
+            host,
+            command,
+            args_contain,
+        } => {
+            scope.host_id(host)?;
+            let calls = io(env
+                .controller
+                .calls(&CallQuery {
+                    after: Some(scope.call_baseline),
+                    host: Some(host.clone()),
+                    unmatched: false,
+                })
+                .await)?;
+            if calls.iter().any(|c| call_matches(c, command, args_contain)) {
+                Ok(())
+            } else {
+                Err(retry(format!(
+                    "no call of {command}{} on {host} since the reset ({} calls on {host})",
+                    if args_contain.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" with {}", args_contain.join(", "))
+                    },
+                    calls.len()
+                )))
+            }
+        }
+        Step::NoUnmatchedCalls(expect) => {
+            if !expect {
+                return Ok(());
+            }
+            let calls = io(env
+                .controller
+                .calls(&CallQuery {
+                    after: Some(scope.call_baseline),
+                    host: None,
+                    unmatched: true,
+                })
+                .await)?;
+            if calls.is_empty() {
+                Ok(())
+            } else {
+                Err(retry(format!(
+                    "{} unmatched calls since the reset: {}",
+                    calls.len(),
+                    calls
+                        .iter()
+                        .take(5)
+                        .map(|c| format!("{}: {}", c.host, c.summary))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                )))
+            }
+        }
+    }
+}
+
+/// Trento's hosts that belong to this spec, by agent ID.
+pub async fn registered_hosts(env: &Env<'_>, scope: &Scope) -> Result<Vec<Value>, Fail> {
+    let ours = scope.host_ids();
+    Ok(io(env.trento.hosts().await)?
+        .into_iter()
+        .filter(|h| {
+            h.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| ours.contains(&id))
+        })
+        .collect())
+}
+
+async fn last_execution(env: &Env<'_>, scope: &Scope, cluster: &str) -> Result<Value, Fail> {
+    let id = scope.cluster_id(cluster);
+    io(env.trento.last_execution(&id).await)?.ok_or_else(|| {
+        retry(format!(
+            "wanda has no execution for cluster {cluster} ({id}) yet"
+        ))
+    })
+}
+
+fn instances(database: &Value) -> impl Iterator<Item = &Value> {
+    database
+        .get("database_instances")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+/// The command is the basename of the first word of the call. A call through `su -lc "<cmd>"`
+/// matches on any word, because the agent runs the HANA tools that way. Every `args_contain`
+/// entry must appear in the rest of the call.
+fn call_matches(call: &CallRecord, command: &str, args_contain: &[String]) -> bool {
+    let words: Vec<&str> = call.summary.split_whitespace().collect();
+    let base = |w: &str| w.rsplit('/').next().unwrap_or(w).to_string();
+    let Some(first) = words.first() else {
+        return false;
+    };
+    let named =
+        base(first) == command || (base(first) == "su" && words.iter().any(|w| base(w) == command));
+    let rest = words[1..].join(" ");
+    named && args_contain.iter().all(|a| rest.contains(a.as_str()))
+}
+
+/// Follows a dotted path through objects, and through arrays by index.
+pub fn lookup<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut current = value;
+    for segment in path.split('.') {
+        current = match current {
+            Value::Object(map) => map.get(segment)?,
+            Value::Array(items) => items.get(segment.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(current)
+}
+
+/// Checks every field. The message names each field with the expected and the actual value.
+pub fn check_fields(what: &str, actual: &Value, fields: &Fields) -> Result<(), String> {
+    let problems: Vec<String> = fields
+        .iter()
+        .filter_map(|(path, matcher)| {
+            let Some(found) = lookup(actual, path) else {
+                return Some(format!("field `{path}` is missing"));
+            };
+            matches(matcher, found)
+                .err()
+                .map(|expected| format!("field `{path}`: expected {expected}, actual {found}"))
+        })
+        .collect();
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{what}: {}", problems.join("; ")))
+    }
+}
+
+/// `Err` holds the words that describe what was expected.
+fn matches(matcher: &Matcher, actual: &Value) -> Result<(), String> {
+    match matcher {
+        Matcher::Eq(expected) => (expected == actual)
+            .then_some(())
+            .ok_or_else(|| expected.to_string()),
+        Matcher::Contains(expected) => contains(actual, expected)
+            .then_some(())
+            .ok_or_else(|| format!("a value that contains {expected}")),
+        Matcher::In(options) => options
+            .contains(actual)
+            .then_some(())
+            .ok_or_else(|| format!("one of {}", Value::Array(options.clone()))),
+    }
+}
+
+/// Text contains text. An array contains an element that matches. An object contains the
+/// pairs of the expected object, recursively.
+fn contains(actual: &Value, expected: &Value) -> bool {
+    match (actual, expected) {
+        (Value::String(a), Value::String(e)) => a.contains(e.as_str()),
+        (Value::Array(items), _) => items.iter().any(|i| contains_or_equal(i, expected)),
+        (Value::Object(_), Value::Object(_)) => subset(actual, expected),
+        _ => false,
+    }
+}
+
+fn contains_or_equal(item: &Value, expected: &Value) -> bool {
+    match (item, expected) {
+        (Value::Object(_), Value::Object(_)) => subset(item, expected),
+        _ => item == expected,
+    }
+}
+
+fn subset(actual: &Value, expected: &Value) -> bool {
+    match (actual, expected) {
+        (Value::Object(a), Value::Object(e)) => e
+            .iter()
+            .all(|(k, v)| a.get(k).is_some_and(|av| subset(av, v))),
+        _ => actual == expected,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn lookup_follows_objects_and_array_indexes() {
+        let v = json!({ "a": { "b": [ { "c": 1 } ] } });
+        assert_eq!(lookup(&v, "a.b.0.c"), Some(&json!(1)));
+        assert_eq!(lookup(&v, "a.x"), None);
+        assert_eq!(lookup(&v, "a.b.9"), None);
+    }
+
+    #[test]
+    fn call_match_uses_the_basename_and_unwraps_su() {
+        let call = |summary: &str| CallRecord {
+            seq: 1,
+            at: String::new(),
+            host: "node01".into(),
+            kind: barbecue_core::api::CallKind::Exec,
+            summary: summary.into(),
+            rule: None,
+            exit_code: None,
+        };
+        assert!(call_matches(
+            &call("/usr/sbin/crm_mon -X"),
+            "crm_mon",
+            &["-X".into()]
+        ));
+        assert!(!call_matches(
+            &call("/usr/sbin/crm_mon -X"),
+            "crm_mon",
+            &["-Z".into()]
+        ));
+        assert!(call_matches(
+            &call("/usr/bin/su -lc sappfpar check prdadm"),
+            "sappfpar",
+            &[]
+        ));
+        assert!(!call_matches(&call("crm_mon_extra"), "crm_mon", &[]));
+    }
+}

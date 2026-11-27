@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: SUSE LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The stack commands: `up`, `down`, `status`, `act` and `calls`.
+//! The stack commands: `up`, `down`, `status`, `act`, `calls` and `test`.
 //!
 //! Progress goes to stderr. The result goes to stdout: short text for people, one JSON
 //! document with `--json`.
@@ -10,6 +10,7 @@ pub mod act;
 pub mod calls;
 pub mod down;
 pub mod status;
+pub mod test;
 pub mod up;
 
 use crate::stack::DEFAULT_PROJECT;

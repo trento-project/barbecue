@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: SUSE LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A small client for the Trento web API. Paths come from web 3.2.0
-//! `lib/trento_web/router.ex`.
+//! The client of the Trento web API and of wanda. Web paths come from web 3.2.0
+//! `lib/trento_web/router.ex`, wanda paths from wanda 2.2.0 `lib/wanda_web/router.ex`.
+//! Wanda accepts the web access token (`AUTH_SERVER_URL` points at web).
 
-use super::checked;
+use crate::stack::checked;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,6 +14,8 @@ use std::time::Duration;
 
 pub struct Trento {
     base: String,
+    /// The wanda URL, set with `with_wanda`.
+    wanda: Option<String>,
     http: reqwest::Client,
     access_token: Mutex<Option<String>>,
     /// Kept in memory to log in again: web access tokens expire after 180 s.
@@ -37,6 +40,7 @@ impl Trento {
             .build()?;
         Ok(Trento {
             base: base.trim_end_matches('/').to_string(),
+            wanda: None,
             http,
             access_token: Mutex::new(None),
             credentials: None,
@@ -45,6 +49,13 @@ impl Trento {
 
     pub fn base(&self) -> &str {
         &self.base
+    }
+
+    /// Sets the wanda URL for the checks and operations calls.
+    #[must_use]
+    pub fn with_wanda(mut self, url: &str) -> Trento {
+        self.wanda = Some(url.trim_end_matches('/').to_string());
+        self
     }
 
     fn url(&self, path: &str) -> String {
@@ -94,30 +105,91 @@ impl Trento {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token);
     }
 
-    async fn send_get(&self, path: &str, token: &str) -> Result<reqwest::Response> {
-        self.http
-            .get(self.url(path))
-            .bearer_auth(token)
-            .send()
-            .await
-            .with_context(|| format!("GET {}{path}", self.base))
+    fn url_for(&self, api: Api, path: &str) -> Result<String> {
+        match api {
+            Api::Web => Ok(self.url(path)),
+            Api::Wanda => {
+                let wanda = self.wanda.as_deref().context("the wanda URL is not set")?;
+                Ok(format!("{wanda}{path}"))
+            }
+        }
     }
 
-    /// A GET with the access token. On 401 it logs in again once and retries.
-    async fn get(&self, path: &str) -> Result<Value> {
+    async fn send(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        body: Option<&Value>,
+        token: &str,
+    ) -> Result<reqwest::Response> {
+        let mut request = self.http.request(method.clone(), url).bearer_auth(token);
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        request
+            .send()
+            .await
+            .with_context(|| format!("{method} {url}"))
+    }
+
+    /// A call with the access token. On 401 it logs in again once and retries.
+    async fn call(
+        &self,
+        method: reqwest::Method,
+        api: Api,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<reqwest::Response> {
+        let url = self.url_for(api, path)?;
         let token = self.token().context("log in to Trento first")?;
-        let mut response = self.send_get(path, &token).await?;
+        let mut response = self.send(method.clone(), &url, body, &token).await?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED
             && let Some((user, password)) = &self.credentials
         {
             let fresh = self.session(user, password).await?;
             self.set_token(fresh.clone());
-            response = self.send_get(path, &fresh).await?;
+            response = self.send(method, &url, body, &fresh).await?;
         }
+        Ok(response)
+    }
+
+    async fn get(&self, path: &str) -> Result<Value> {
+        let response = self
+            .call(reqwest::Method::GET, Api::Web, path, None)
+            .await?;
         Ok(checked(response, &format!("GET {path}"))
             .await?
             .json()
             .await?)
+    }
+
+    /// A GET that answers `None` on 404.
+    async fn get_opt(&self, api: Api, path: &str) -> Result<Option<Value>> {
+        let response = self.call(reqwest::Method::GET, api, path, None).await?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        Ok(Some(
+            checked(response, &format!("GET {path}"))
+                .await?
+                .json()
+                .await?,
+        ))
+    }
+
+    /// A POST that returns the JSON body, or `Null` when the body is empty.
+    async fn post(&self, path: &str, body: &Value) -> Result<Value> {
+        let response = self
+            .call(reqwest::Method::POST, Api::Web, path, Some(body))
+            .await?;
+        let text = checked(response, &format!("POST {path}"))
+            .await?
+            .text()
+            .await?;
+        if text.trim().is_empty() {
+            return Ok(Value::Null);
+        }
+        serde_json::from_str(&text).with_context(|| format!("POST {path}: reading the answer"))
     }
 
     /// The key agents send: `GET /api/v1/settings/api_key`, field `generated_api_key`.
@@ -142,6 +214,92 @@ impl Trento {
     pub async fn databases(&self) -> Result<Vec<Value>> {
         list(self.get("/api/v1/databases").await?)
     }
+}
+
+/// What an operation runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperationTarget {
+    Cluster,
+    Host,
+}
+
+impl Trento {
+    /// Selects the checks of a cluster: `POST /api/v1/clusters/:cluster_id/checks` with
+    /// `{"checks": [...]}` (web 3.2.0 `ClusterController.select_checks`, answers 202).
+    pub async fn select_checks(&self, cluster_id: &str, checks: &[String]) -> Result<()> {
+        self.post(
+            &format!("/api/v1/clusters/{cluster_id}/checks"),
+            &json!({ "checks": checks }),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Starts the selected checks: `POST /api/v1/clusters/:cluster_id/checks/request_execution`
+    /// (web 3.2.0 `ClusterController.request_checks_execution`, answers 202).
+    pub async fn request_checks_execution(&self, cluster_id: &str) -> Result<()> {
+        self.post(
+            &format!("/api/v1/clusters/{cluster_id}/checks/request_execution"),
+            &json!({}),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// The last execution of a group, from wanda:
+    /// `GET /api/v2/checks/groups/:id/executions/last` (wanda 2.2.0 `V2.ExecutionController.last`).
+    /// `None` when the group never ran (404).
+    pub async fn last_execution(&self, group_id: &str) -> Result<Option<Value>> {
+        self.get_opt(
+            Api::Wanda,
+            &format!("/api/v2/checks/groups/{group_id}/executions/last"),
+        )
+        .await
+    }
+
+    /// Requests an operation and returns its `operation_id`:
+    /// `POST /api/v1/clusters/:id/operations/<operation>` or
+    /// `POST /api/v1/hosts/:id/operations/<operation>` (web 3.2.0 router, one route per value
+    /// of the `*Operations` enums; the body holds the parameters, the answer is 202).
+    pub async fn request_operation(
+        &self,
+        target: OperationTarget,
+        id: &str,
+        operation: &str,
+        params: &Value,
+    ) -> Result<String> {
+        let kind = match target {
+            OperationTarget::Cluster => "clusters",
+            OperationTarget::Host => "hosts",
+        };
+        let answer = self
+            .post(
+                &format!("/api/v1/{kind}/{id}/operations/{operation}"),
+                params,
+            )
+            .await?;
+        answer
+            .get("operation_id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .with_context(|| format!("the answer to {operation} has no operation_id: {answer}"))
+    }
+
+    /// An operation execution from wanda: `GET /api/v1/operations/executions/:id`
+    /// (wanda 2.2.0 `V1.OperationController.show`). `None` on 404.
+    pub async fn operation(&self, operation_id: &str) -> Result<Option<Value>> {
+        self.get_opt(
+            Api::Wanda,
+            &format!("/api/v1/operations/executions/{operation_id}"),
+        )
+        .await
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Api {
+    Web,
+    Wanda,
 }
 
 fn list(value: Value) -> Result<Vec<Value>> {

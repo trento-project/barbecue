@@ -1,0 +1,406 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! A mock controller and a mock Trento (web and wanda) on one axum server, and a helper
+//! that runs spec texts against it.
+
+#![allow(dead_code)]
+
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use barbecue::spec::model::Spec;
+use barbecue::spec::report::Report;
+use barbecue::spec::run::{Options, Runner};
+use barbecue::stack::ControllerClient;
+use barbecue::trento::Trento;
+use barbecue_core::api::{CallKind, CallRecord, HostInfo, StateView};
+use barbecue_core::identity::{agent_id, authkey, machine_id, web_cluster_id};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const TOKEN: &str = "mock-access-token";
+
+#[derive(Default)]
+struct Inner {
+    resets: Vec<Value>,
+    /// (salt, cluster health) of every spec the server knows, stale ones included.
+    known: Vec<(String, String)>,
+    register: bool,
+    acts: Vec<String>,
+    cluster_polls: u32,
+    /// The first N cluster reads answer with this health.
+    health_before: Option<(u32, String)>,
+    last_execution: Option<Value>,
+    operation_result: String,
+    web_posts: Vec<(String, Value)>,
+    calls: Vec<CallRecord>,
+    /// Calls an agent "makes" once the runner first asks for the hosts after a reset.
+    pending_calls: Vec<CallRecord>,
+    operations: HashMap<String, String>,
+}
+
+#[derive(Clone)]
+pub struct Mock {
+    pub url: String,
+    inner: Arc<Mutex<Inner>>,
+}
+
+type Shared = State<Arc<Mutex<Inner>>>;
+
+fn hosts_of(salt: &str) -> Vec<HostInfo> {
+    ["node01", "node02"]
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let id = machine_id(salt, name);
+            HostInfo {
+                name: (*name).to_string(),
+                ip: format!("10.0.0.{}", i + 1),
+                agent_id: agent_id(&id),
+                machine_id: id,
+                sap_instances: vec!["00".into()],
+            }
+        })
+        .collect()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl Mock {
+    pub async fn start() -> Mock {
+        let inner = Arc::new(Mutex::new(Inner {
+            register: true,
+            operation_result: "updated".into(),
+            ..Inner::default()
+        }));
+        let app = Router::new()
+            .route("/api/session", post(session))
+            .route("/api/v1/hosts", get(web_hosts))
+            .route("/api/v2/clusters", get(web_clusters))
+            .route("/api/v1/databases", get(web_databases))
+            .route("/api/v1/clusters/{id}/checks", post(web_post))
+            .route(
+                "/api/v1/clusters/{id}/checks/request_execution",
+                post(web_post),
+            )
+            .route("/api/v1/clusters/{id}/operations/{op}", post(web_operation))
+            .route("/api/v1/hosts/{id}/operations/{op}", post(web_operation))
+            .route(
+                "/api/v2/checks/groups/{id}/executions/last",
+                get(last_execution),
+            )
+            .route("/api/v1/operations/executions/{id}", get(operation))
+            .route("/v1/reset", post(reset))
+            .route("/v1/hosts", get(controller_hosts))
+            .route("/v1/actions/{name}", post(act))
+            .route("/v1/calls", get(calls))
+            .with_state(inner.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Mock { url, inner }
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut Inner) -> T) -> T {
+        f(&mut self.inner.lock().unwrap())
+    }
+
+    pub fn set_register(&self, on: bool) {
+        self.with(|i| i.register = on);
+    }
+    pub fn add_stale(&self, salt: &str, health: &str) {
+        self.with(|i| i.known.push((salt.into(), health.into())));
+    }
+    pub fn cluster_health_after(&self, reads: u32, before: &str) {
+        self.with(|i| i.health_before = Some((reads, before.into())));
+    }
+    pub fn cluster_polls(&self) -> u32 {
+        self.with(|i| i.cluster_polls)
+    }
+    pub fn acts(&self) -> Vec<String> {
+        self.with(|i| i.acts.clone())
+    }
+    pub fn resets(&self) -> Vec<Value> {
+        self.with(|i| i.resets.clone())
+    }
+    pub fn set_last_execution(&self, value: Value) {
+        self.with(|i| i.last_execution = Some(value));
+    }
+    pub fn set_operation_result(&self, result: &str) {
+        self.with(|i| i.operation_result = result.into());
+    }
+    pub fn web_posts(&self) -> Vec<(String, Value)> {
+        self.with(|i| i.web_posts.clone())
+    }
+    pub fn add_call(&self, host: &str, summary: &str, rule: Option<&str>) {
+        self.with(|i| {
+            i.pending_calls.push(CallRecord {
+                seq: 0,
+                at: String::new(),
+                host: host.into(),
+                kind: CallKind::Exec,
+                summary: summary.into(),
+                rule: rule.map(str::to_string),
+                exit_code: None,
+            });
+        });
+    }
+}
+
+pub async fn run_specs(mock: &Mock, texts: &[&str]) -> Report {
+    run_specs_with(mock, texts, false, None).await
+}
+
+pub async fn run_specs_with(
+    mock: &Mock,
+    texts: &[&str],
+    fail_fast: bool,
+    filter: Option<&str>,
+) -> Report {
+    let controller = ControllerClient::new(&mock.url, Some("controller-token".into())).unwrap();
+    let mut trento = Trento::new(&mock.url).unwrap().with_wanda(&mock.url);
+    trento.login("admin", "secret").await.unwrap();
+    let specs: Vec<(String, Spec)> = texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (format!("spec{i}.yaml"), Spec::parse(t).unwrap()))
+        .collect();
+    let options = Options {
+        setup_timeout: Duration::from_secs(1),
+        setup_every: Duration::from_millis(20),
+        fail_fast,
+        filter: filter.map(str::to_string),
+        progress: false,
+    };
+    Runner::new(&controller, &trento, options).run(specs).await
+}
+
+fn authorized(headers: &HeaderMap) -> bool {
+    headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v == format!("Bearer {TOKEN}"))
+}
+
+fn unauthorized() -> Response {
+    StatusCode::UNAUTHORIZED.into_response()
+}
+
+async fn session(Json(body): Json<Value>) -> Response {
+    if body["username"] == "admin" && body["password"] == "secret" {
+        Json(json!({ "access_token": TOKEN })).into_response()
+    } else {
+        StatusCode::UNAUTHORIZED.into_response()
+    }
+}
+
+/// Every salt the server knows: the stale ones and the ones registered by a reset.
+fn known(i: &Inner) -> Vec<(String, String)> {
+    i.known.clone()
+}
+
+async fn web_hosts(State(i): Shared, headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    let mut i = i.lock().unwrap();
+    for mut call in std::mem::take(&mut i.pending_calls) {
+        call.seq = i.calls.len() as u64 + 1;
+        i.calls.push(call);
+    }
+    let hosts: Vec<Value> = known(&i)
+        .iter()
+        .flat_map(|(salt, health)| {
+            hosts_of(salt).into_iter().map(move |h| {
+                json!({
+                    "id": h.agent_id,
+                    "hostname": h.name,
+                    "heartbeat": if health == "critical" && salt.starts_with("earlier") { "critical" } else { "passing" },
+                    "health": "passing",
+                    "agent_version": "3.2.0",
+                })
+            })
+        })
+        .collect();
+    Json(hosts).into_response()
+}
+
+async fn web_clusters(State(i): Shared, headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    let mut i = i.lock().unwrap();
+    i.cluster_polls += 1;
+    let polls = i.cluster_polls;
+    let early = i
+        .health_before
+        .clone()
+        .filter(|(reads, _)| polls <= *reads)
+        .map(|(_, health)| health);
+    let clusters: Vec<Value> = known(&i)
+        .iter()
+        .map(|(salt, health)| {
+            json!({
+                "id": web_cluster_id(&authkey(salt, "hana_cluster")),
+                "name": "hana_cluster",
+                "health": early.clone().unwrap_or_else(|| health.clone()),
+                "details": {
+                    "sr_health_state": "4",
+                    "nodes": [{ "name": "node01" }, { "name": "node02" }],
+                },
+            })
+        })
+        .collect();
+    Json(clusters).into_response()
+}
+
+async fn web_databases(State(i): Shared, headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    let i = i.lock().unwrap();
+    let dbs: Vec<Value> = known(&i)
+        .iter()
+        .map(|(salt, health)| {
+            json!({
+                "id": format!("db-{salt}"),
+                "sid": "PRD",
+                "health": if health == "critical" { "critical" } else { "passing" },
+                "database_instances": hosts_of(salt)
+                    .iter()
+                    .map(|h| json!({ "host_id": h.agent_id, "instance_number": "00" }))
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Json(dbs).into_response()
+}
+
+async fn web_post(
+    State(i): Shared,
+    headers: HeaderMap,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
+    body: Option<Json<Value>>,
+) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    i.lock()
+        .unwrap()
+        .web_posts
+        .push((uri.path().to_string(), body.map_or(json!({}), |b| b.0)));
+    (StatusCode::ACCEPTED, Json(json!({}))).into_response()
+}
+
+async fn web_operation(
+    State(i): Shared,
+    headers: HeaderMap,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
+    body: Option<Json<Value>>,
+) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    let mut i = i.lock().unwrap();
+    i.web_posts
+        .push((uri.path().to_string(), body.map_or(json!({}), |b| b.0)));
+    let id = format!("operation-{}", i.web_posts.len());
+    let result = i.operation_result.clone();
+    i.operations.insert(id.clone(), result);
+    (StatusCode::ACCEPTED, Json(json!({ "operation_id": id }))).into_response()
+}
+
+async fn last_execution(State(i): Shared, headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    match i.lock().unwrap().last_execution.clone() {
+        Some(execution) => Json(execution).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn operation(State(i): Shared, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    let i = i.lock().unwrap();
+    // The result is read when the test asks, so a test can change it after the request.
+    match i.operations.get(&id) {
+        Some(_) => Json(json!({
+            "operation_id": id,
+            "status": "completed",
+            "result": i.operation_result,
+        }))
+        .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn reset(State(i): Shared, Json(body): Json<Value>) -> Json<StateView> {
+    let salt = body["salt"].as_str().unwrap().to_string();
+    let mut i = i.lock().unwrap();
+    i.resets.push(body.clone());
+    if i.register && !i.known.iter().any(|(s, _)| *s == salt) {
+        i.known.push((salt.clone(), "passing".into()));
+    }
+    Json(StateView {
+        scenario: "hana-scale-up".into(),
+        salt: salt.clone(),
+        generation: i.resets.len() as u64,
+        model: json!({
+            "hosts": [{ "name": "node01" }, { "name": "node02" }],
+            "cluster": {
+                "name": "hana_cluster",
+                "authkey_hex": hex(&authkey(&salt, "hana_cluster")),
+            },
+        }),
+    })
+}
+
+async fn controller_hosts(State(i): Shared) -> Json<Vec<HostInfo>> {
+    let i = i.lock().unwrap();
+    let salt = i.resets.last().map_or("none".to_string(), |r| {
+        r["salt"].as_str().unwrap().to_string()
+    });
+    Json(hosts_of(&salt))
+}
+
+async fn act(State(i): Shared, Path(name): Path<String>) -> Json<StateView> {
+    let mut i = i.lock().unwrap();
+    i.acts.push(name);
+    Json(StateView {
+        scenario: "hana-scale-up".into(),
+        salt: String::new(),
+        generation: 9,
+        model: json!({}),
+    })
+}
+
+async fn calls(
+    State(i): Shared,
+    Query(query): Query<HashMap<String, String>>,
+) -> Json<Vec<CallRecord>> {
+    let i = i.lock().unwrap();
+    let after: u64 = query.get("after").and_then(|a| a.parse().ok()).unwrap_or(0);
+    Json(
+        i.calls
+            .iter()
+            .filter(|c| c.seq > after)
+            .filter(|c| query.get("host").is_none_or(|h| &c.host == h))
+            .filter(|c| {
+                query
+                    .get("unmatched")
+                    .is_none_or(|u| u != "true" || c.rule.is_none())
+            })
+            .cloned()
+            .collect(),
+    )
+}

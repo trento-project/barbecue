@@ -1,0 +1,496 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The spec file format. One YAML file holds one spec: a name, a scenario and the lists
+//! `given`, `when` and `then`. Unknown keys fail at load, with the section and the step
+//! number in the message.
+
+use anyhow::{Context, Result, bail};
+use barbecue_core::model::Patch;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Duration;
+
+/// How long an assertion polls and how often, unless the step says otherwise.
+pub const DEFAULT_WITHIN: Duration = Duration::from_secs(60);
+pub const DEFAULT_EVERY: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone)]
+pub struct Spec {
+    pub name: String,
+    /// A folder name under `scenarios/`, or a path whose last part is that folder name.
+    pub scenario: String,
+    salt: Option<String>,
+    pub given: Vec<PlannedStep>,
+    pub when: Vec<PlannedStep>,
+    pub then: Vec<PlannedStep>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSpec {
+    name: String,
+    scenario: String,
+    salt: Option<String>,
+    #[serde(default)]
+    given: Vec<Value>,
+    #[serde(default)]
+    when: Vec<Value>,
+    #[serde(default)]
+    then: Vec<Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Given,
+    When,
+    Then,
+}
+
+impl Phase {
+    pub fn name(self) -> &'static str {
+        match self {
+            Phase::Given => "given",
+            Phase::When => "when",
+            Phase::Then => "then",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PlannedStep {
+    pub phase: Phase,
+    /// The step as written, for reports: `host: {"heartbeat":"passing","name":"node01"}`.
+    pub label: String,
+    pub step: Step,
+    pub within: Duration,
+    pub every: Duration,
+}
+
+/// How a field of a Trento object is compared.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Matcher {
+    Eq(Value),
+    Contains(Value),
+    In(Vec<Value>),
+}
+
+pub type Fields = BTreeMap<String, Matcher>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    Cluster(String),
+    Host(String),
+}
+
+#[derive(Debug, Clone)]
+pub enum Step {
+    HostsRegistered {
+        count: usize,
+        heartbeat: Option<String>,
+    },
+    Host {
+        name: String,
+        fields: Fields,
+    },
+    Cluster {
+        name: String,
+        fields: Fields,
+    },
+    Database {
+        sid: String,
+        fields: Fields,
+    },
+    Act(String),
+    Patch(Vec<Patch>),
+    SelectChecks {
+        cluster: String,
+        checks: Vec<String>,
+    },
+    StartChecks {
+        cluster: String,
+    },
+    CheckResult {
+        cluster: String,
+        check: String,
+        result: String,
+    },
+    Execution {
+        cluster: String,
+        status: String,
+    },
+    RequestOperation {
+        operation: String,
+        target: Target,
+        params: Value,
+    },
+    Operation {
+        target: Target,
+        result: String,
+    },
+    AgentCalled {
+        host: String,
+        command: String,
+        args_contain: Vec<String>,
+    },
+    NoUnmatchedCalls(bool),
+}
+
+impl Step {
+    /// Assertions poll until they hold. Actions run once, and so does `no_unmatched_calls`: a
+    /// check that nothing went wrong cannot wait for something to appear.
+    pub fn is_assertion(&self) -> bool {
+        !matches!(
+            self,
+            Step::Act(_)
+                | Step::Patch(_)
+                | Step::SelectChecks { .. }
+                | Step::StartChecks { .. }
+                | Step::RequestOperation { .. }
+                | Step::NoUnmatchedCalls(_)
+        )
+    }
+}
+
+impl Spec {
+    pub fn load(path: &Path) -> Result<Spec> {
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        Spec::parse(&text).with_context(|| format!("in {}", path.display()))
+    }
+
+    pub fn parse(text: &str) -> Result<Spec> {
+        let raw: RawSpec = serde_yaml_ng::from_str(text).context("reading the spec")?;
+        if raw.name.trim().is_empty() {
+            bail!("the spec name is empty");
+        }
+        let steps = |phase: Phase, values: &[Value]| -> Result<Vec<PlannedStep>> {
+            values
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    parse_step(phase, v).with_context(|| {
+                        format!("{} step {} (counting from 1)", phase.name(), i + 1)
+                    })
+                })
+                .collect()
+        };
+        Ok(Spec {
+            given: steps(Phase::Given, &raw.given)?,
+            when: steps(Phase::When, &raw.when)?,
+            then: steps(Phase::Then, &raw.then)?,
+            name: raw.name,
+            scenario: raw.scenario,
+            salt: raw.salt,
+        })
+    }
+
+    /// The salt of the run: the `salt` key, else the slug of the name.
+    pub fn salt(&self) -> String {
+        self.salt.clone().unwrap_or_else(|| slug(&self.name))
+    }
+
+    /// The scenario folder name the controller resolves below its scenarios folder.
+    pub fn scenario_name(&self) -> String {
+        Path::new(&self.scenario).file_name().map_or_else(
+            || self.scenario.clone(),
+            |n| n.to_string_lossy().into_owned(),
+        )
+    }
+}
+
+/// Lowercase letters and digits, runs of anything else become one `-`.
+pub fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
+
+/// `500ms`, `30s`, `2m` or `1h`.
+pub fn parse_duration(text: &str) -> Result<Duration> {
+    let text = text.trim();
+    let (digits, unit) = text.split_at(
+        text.find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(text.len()),
+    );
+    let n: u64 = digits
+        .parse()
+        .with_context(|| format!("{text:?} is not a duration like 30s, 2m or 500ms"))?;
+    match unit {
+        "ms" => Ok(Duration::from_millis(n)),
+        "s" => Ok(Duration::from_secs(n)),
+        "m" => Ok(Duration::from_secs(n * 60)),
+        "h" => Ok(Duration::from_secs(n * 3600)),
+        _ => bail!("{text:?} is not a duration like 30s, 2m or 500ms"),
+    }
+}
+
+fn parse_step(phase: Phase, value: &Value) -> Result<PlannedStep> {
+    let Value::Object(map) = value else {
+        bail!("a step is a map with one key, for example `act: failover`");
+    };
+    if map.len() != 1 {
+        bail!(
+            "a step has exactly one key, found {}: {}",
+            map.len(),
+            map.keys().cloned().collect::<Vec<_>>().join(", ")
+        );
+    }
+    let (key, body) = map.iter().next().expect("one key");
+    let mut body = body.clone();
+    let (mut within, mut every) = (DEFAULT_WITHIN, DEFAULT_EVERY);
+    let is_assertion = matches!(
+        key.as_str(),
+        "hosts_registered"
+            | "host"
+            | "cluster"
+            | "database"
+            | "check_result"
+            | "execution"
+            | "operation"
+            | "agent_called"
+    );
+    if is_assertion
+        && phase != Phase::When
+        && let Value::Object(fields) = &mut body
+    {
+        if let Some(v) = fields.remove("within") {
+            within = duration_field("within", &v)?;
+        }
+        if let Some(v) = fields.remove("every") {
+            every = duration_field("every", &v)?;
+        }
+    }
+    let label = format!("{key}: {}", compact(&body));
+    let step = parse_body(key, body).with_context(|| format!("`{key}`"))?;
+    Ok(PlannedStep {
+        phase,
+        label,
+        step,
+        within,
+        every,
+    })
+}
+
+fn compact(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn duration_field(name: &str, value: &Value) -> Result<Duration> {
+    let text = value
+        .as_str()
+        .with_context(|| format!("{name} is a text like 30s, got {value}"))?;
+    parse_duration(text).with_context(|| format!("in {name}"))
+}
+
+fn body<T: for<'de> Deserialize<'de>>(value: Value) -> Result<T> {
+    serde_json::from_value(value).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HostsRegisteredBody {
+    count: usize,
+    heartbeat: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectChecksBody {
+    cluster: String,
+    checks: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartChecksBody {
+    cluster: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckResultBody {
+    cluster: String,
+    check: String,
+    result: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExecutionBody {
+    cluster: String,
+    status: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TargetBody {
+    cluster: Option<String>,
+    host: Option<String>,
+}
+
+impl TryFrom<TargetBody> for Target {
+    type Error = String;
+
+    fn try_from(t: TargetBody) -> Result<Target, String> {
+        match (t.cluster, t.host) {
+            (Some(c), None) => Ok(Target::Cluster(c)),
+            (None, Some(h)) => Ok(Target::Host(h)),
+            _ => Err("target needs exactly one of `cluster` or `host`".into()),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequestOperationBody {
+    operation: String,
+    target: TargetBody,
+    #[serde(default)]
+    params: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OperationBody {
+    target: TargetBody,
+    result: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentCalledBody {
+    host: String,
+    command: String,
+    #[serde(default)]
+    args_contain: Vec<String>,
+}
+
+fn parse_body(key: &str, value: Value) -> Result<Step> {
+    Ok(match key {
+        "hosts_registered" => {
+            let b: HostsRegisteredBody = body(value)?;
+            Step::HostsRegistered {
+                count: b.count,
+                heartbeat: b.heartbeat,
+            }
+        }
+        "host" => {
+            let (name, fields) = named_fields(value, "name")?;
+            Step::Host { name, fields }
+        }
+        "cluster" => {
+            let (name, fields) = named_fields(value, "name")?;
+            Step::Cluster { name, fields }
+        }
+        "database" => {
+            let (sid, fields) = named_fields(value, "sid")?;
+            Step::Database { sid, fields }
+        }
+        "act" => Step::Act(body(value)?),
+        "patch" => Step::Patch(body(value)?),
+        "select_checks" => {
+            let b: SelectChecksBody = body(value)?;
+            Step::SelectChecks {
+                cluster: b.cluster,
+                checks: b.checks,
+            }
+        }
+        "start_checks" => {
+            let b: StartChecksBody = body(value)?;
+            Step::StartChecks { cluster: b.cluster }
+        }
+        "check_result" => {
+            let b: CheckResultBody = body(value)?;
+            Step::CheckResult {
+                cluster: b.cluster,
+                check: b.check,
+                result: b.result,
+            }
+        }
+        "execution" => {
+            let b: ExecutionBody = body(value)?;
+            Step::Execution {
+                cluster: b.cluster,
+                status: b.status,
+            }
+        }
+        "request_operation" => {
+            let b: RequestOperationBody = body(value)?;
+            Step::RequestOperation {
+                operation: b.operation,
+                target: b
+                    .target
+                    .try_into()
+                    .map_err(|e: String| anyhow::anyhow!(e))?,
+                params: b.params.unwrap_or_else(|| Value::Object(Map::new())),
+            }
+        }
+        "operation" => {
+            let b: OperationBody = body(value)?;
+            Step::Operation {
+                target: b
+                    .target
+                    .try_into()
+                    .map_err(|e: String| anyhow::anyhow!(e))?,
+                result: b.result,
+            }
+        }
+        "agent_called" => {
+            let b: AgentCalledBody = body(value)?;
+            Step::AgentCalled {
+                host: b.host,
+                command: b.command,
+                args_contain: b.args_contain,
+            }
+        }
+        "no_unmatched_calls" => Step::NoUnmatchedCalls(body(value)?),
+        other => bail!(
+            "unknown step `{other}`; known steps: hosts_registered, host, cluster, database, act, patch, \
+             select_checks, start_checks, check_result, execution, request_operation, operation, \
+             agent_called, no_unmatched_calls"
+        ),
+    })
+}
+
+/// `{ <key>: <name>, <field>: <matcher>... }` for `host`, `cluster` and `database`.
+fn named_fields(value: Value, key: &str) -> Result<(String, Fields)> {
+    let Value::Object(mut map) = value else {
+        bail!("expected a map with `{key}` and the fields to check");
+    };
+    let name = match map.remove(key) {
+        Some(Value::String(s)) => s,
+        Some(other) => bail!("`{key}` must be text, got {other}"),
+        None => bail!("`{key}` is missing"),
+    };
+    let fields = map
+        .into_iter()
+        .map(|(field, v)| (field, matcher(v)))
+        .collect();
+    Ok((name, fields))
+}
+
+fn matcher(value: Value) -> Matcher {
+    if let Value::Object(map) = &value
+        && map.len() == 1
+    {
+        if let Some(v) = map.get("contains") {
+            return Matcher::Contains(v.clone());
+        }
+        if let Some(Value::Array(items)) = map.get("in") {
+            return Matcher::In(items.clone());
+        }
+    }
+    Matcher::Eq(value)
+}

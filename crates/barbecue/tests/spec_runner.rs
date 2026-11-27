@@ -1,0 +1,420 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The Given/When/Then runner against a mock controller and a mock Trento (web and wanda).
+
+mod common_spec;
+
+use barbecue::spec::model::Spec;
+use barbecue::spec::report::Status;
+use barbecue_core::identity::{agent_id, authkey, machine_id, web_cluster_id};
+use common_spec::{Mock, run_specs};
+use serde_json::{Value, json};
+
+const TWO_HOSTS_UP: &str = "  - hosts_registered: { count: 2, within: 2s, every: 20ms }\n";
+
+fn spec(name: &str, given: &str, when: &str, then: &str) -> String {
+    format!(
+        "name: {name}\nscenario: hana-scale-up\ngiven:\n{given}when:\n{when}then:\n{then}",
+        when = if when.is_empty() { "  []\n" } else { when },
+        then = if then.is_empty() { "  []\n" } else { then },
+    )
+}
+
+#[tokio::test]
+async fn given_failure_is_broken_exit_2() {
+    let mock = Mock::start().await;
+    let text = spec(
+        "Broken given",
+        "  - hosts_registered: { count: 3, within: 300ms, every: 20ms }\n",
+        "  - act: failover\n",
+        "  - cluster: { name: hana_cluster, health: passing, within: 300ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 2);
+    let result = &report.specs[0];
+    assert_eq!(result.status, Status::Broken);
+    assert!(
+        mock.acts().is_empty(),
+        "the when step must not run after a broken given"
+    );
+    let statuses: Vec<_> = result.steps.iter().map(|s| s.status_name()).collect();
+    assert_eq!(statuses, ["passed", "broken", "skipped", "skipped"]);
+}
+
+#[tokio::test]
+async fn setup_that_never_registers_is_broken() {
+    let mock = Mock::start().await;
+    mock.set_register(false);
+    let text = spec("Never registers", TWO_HOSTS_UP, "", "");
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 2);
+    let setup = &report.specs[0].steps[0];
+    assert_eq!(setup.status_name(), "broken");
+    assert!(
+        setup.message.as_deref().unwrap().contains("registered"),
+        "{:?}",
+        setup.message
+    );
+}
+
+#[tokio::test]
+async fn then_failure_exit_1() {
+    let mock = Mock::start().await;
+    let text = spec(
+        "Failing then",
+        TWO_HOSTS_UP,
+        "  - act: failover\n",
+        "  - cluster: { name: hana_cluster, health: critical, within: 200ms, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 1);
+    assert_eq!(report.specs[0].status, Status::Failed);
+    let message = report.specs[0]
+        .steps
+        .iter()
+        .find_map(|s| s.message.clone())
+        .unwrap();
+    assert!(
+        message.contains("health")
+            && message.contains("\"critical\"")
+            && message.contains("\"passing\""),
+        "expected and actual are both in the message: {message}"
+    );
+    assert_eq!(mock.acts(), ["failover"]);
+}
+
+#[tokio::test]
+async fn eventually_retries_until_pass() {
+    let mock = Mock::start().await;
+    mock.cluster_health_after(4, "warning");
+    let text = spec(
+        "Retries",
+        TWO_HOSTS_UP,
+        "",
+        "  - cluster: { name: hana_cluster, health: passing, within: 5s, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    assert!(
+        mock.cluster_polls() >= 5,
+        "polled {} times",
+        mock.cluster_polls()
+    );
+}
+
+#[tokio::test]
+async fn names_resolve_to_derived_ids() {
+    let mock = Mock::start().await;
+    let salt = "names-resolve";
+    let agent = agent_id(&machine_id(salt, "node02"));
+    let cluster = web_cluster_id(&authkey(salt, "hana_cluster"));
+    let text = spec(
+        "Names resolve",
+        TWO_HOSTS_UP,
+        "",
+        &format!(
+            "  - host: {{ name: node02, id: \"{agent}\", hostname: node02, within: 1s }}\n  - cluster: {{ name: hana_cluster, id: \"{cluster}\", within: 1s }}\n  - database: {{ sid: PRD, health: passing, within: 1s }}\n"
+        ),
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+}
+
+#[tokio::test]
+async fn two_specs_on_one_server_never_collide() {
+    let mock = Mock::start().await;
+    // The server already holds the hosts of a spec that ran before. Its cluster is critical.
+    mock.add_stale("earlier-spec", "critical");
+    let first = spec(
+        "Spec one",
+        TWO_HOSTS_UP,
+        "",
+        "  - cluster: { name: hana_cluster, health: passing, within: 1s }\n  - hosts_registered: { count: 2, within: 1s }\n",
+    );
+    let second = format!(
+        "{}salt: custom-salt\n",
+        spec("Spec two", TWO_HOSTS_UP, "", "")
+    );
+    let report = run_specs(&mock, &[&first, &second]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    let salts: Vec<_> = mock
+        .resets()
+        .iter()
+        .map(|r| r["salt"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(salts, ["spec-one", "custom-salt"]);
+    let scenarios: Vec<_> = mock
+        .resets()
+        .iter()
+        .map(|r| r["scenario"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(scenarios, ["hana-scale-up", "hana-scale-up"]);
+}
+
+#[tokio::test]
+async fn matchers_equal_contains_and_in() {
+    let mock = Mock::start().await;
+    let text = spec(
+        "Matchers",
+        TWO_HOSTS_UP,
+        "",
+        "  - cluster: { name: hana_cluster, details.sr_health_state: \"4\", name_: x, within: 100ms }\n",
+    );
+    // `name_` does not exist on the cluster: the failure names the field.
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 1);
+    let message = report.specs[0]
+        .steps
+        .last()
+        .unwrap()
+        .message
+        .clone()
+        .unwrap();
+    assert!(
+        message.contains("name_") && message.contains("missing"),
+        "{message}"
+    );
+
+    let ok = spec(
+        "Matchers ok",
+        TWO_HOSTS_UP,
+        "",
+        "  - cluster: { name: hana_cluster, details.sr_health_state: { in: [\"3\", \"4\"] }, details.nodes: { contains: { name: node01 } }, health: { contains: pass }, within: 1s }\n",
+    );
+    let report = run_specs(&mock, &[&ok]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+}
+
+#[tokio::test]
+async fn checks_and_executions_use_the_web_and_wanda_routes() {
+    let mock = Mock::start().await;
+    mock.set_last_execution(json!({
+        "status": "completed",
+        "result": "critical",
+        "check_results": [
+            { "check_id": "156F64", "result": "critical" },
+            { "check_id": "AAAAAA", "result": "passing" }
+        ]
+    }));
+    let cluster = web_cluster_id(&authkey("checks-spec", "hana_cluster"));
+    let text = spec(
+        "Checks spec",
+        TWO_HOSTS_UP,
+        "  - select_checks: { cluster: hana_cluster, checks: [156F64, AAAAAA] }\n  - start_checks: { cluster: hana_cluster }\n",
+        "  - execution: { cluster: hana_cluster, status: completed, within: 1s, every: 20ms }\n  - check_result: { cluster: hana_cluster, check: 156F64, result: critical, within: 1s }\n  - check_result: { cluster: hana_cluster, check: AAAAAA, result: passing, within: 1s }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    assert_eq!(
+        mock.web_posts(),
+        [
+            (
+                format!("/api/v1/clusters/{cluster}/checks"),
+                json!({"checks": ["156F64", "AAAAAA"]})
+            ),
+            (
+                format!("/api/v1/clusters/{cluster}/checks/request_execution"),
+                json!({})
+            ),
+        ]
+    );
+
+    let wrong = spec(
+        "Checks spec",
+        TWO_HOSTS_UP,
+        "",
+        "  - check_result: { cluster: hana_cluster, check: 156F64, result: passing, within: 100ms }\n",
+    );
+    let report = run_specs(&mock, &[&wrong]).await;
+    assert_eq!(report.exit_code(), 1);
+}
+
+#[tokio::test]
+async fn operations_are_requested_on_the_target_and_read_from_wanda() {
+    let mock = Mock::start().await;
+    mock.set_operation_result("updated");
+    let agent = agent_id(&machine_id("ops-spec", "node01"));
+    let cluster = web_cluster_id(&authkey("ops-spec", "hana_cluster"));
+    let text = spec(
+        "Ops spec",
+        TWO_HOSTS_UP,
+        "  - request_operation: { operation: cluster_maintenance_change, target: { cluster: hana_cluster }, params: { maintenance: true } }\n  - request_operation: { operation: saptune_solution_apply, target: { host: node01 }, params: { solution: HANA } }\n",
+        "  - operation: { target: { cluster: hana_cluster }, result: updated, within: 1s, every: 20ms }\n  - operation: { target: { host: node01 }, result: updated, within: 1s }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    let posts = mock.web_posts();
+    assert_eq!(
+        posts[0],
+        (
+            format!("/api/v1/clusters/{cluster}/operations/cluster_maintenance_change"),
+            json!({"maintenance": true})
+        )
+    );
+    assert_eq!(
+        posts[1],
+        (
+            format!("/api/v1/hosts/{agent}/operations/saptune_solution_apply"),
+            json!({"solution": "HANA"})
+        )
+    );
+
+    mock.set_operation_result("failed");
+    let wrong = spec(
+        "Ops spec",
+        TWO_HOSTS_UP,
+        "  - request_operation: { operation: reboot, target: { host: node01 } }\n",
+        "  - operation: { target: { host: node01 }, result: updated, within: 100ms }\n",
+    );
+    let report = run_specs(&mock, &[&wrong]).await;
+    assert_eq!(report.exit_code(), 1);
+}
+
+#[tokio::test]
+async fn agent_calls_and_unmatched_calls_come_from_the_controller() {
+    let mock = Mock::start().await;
+    mock.add_call("node01", "/usr/sbin/crm_mon -X --inactive", Some("crm-mon"));
+    let text = spec(
+        "Calls",
+        TWO_HOSTS_UP,
+        "",
+        "  - agent_called: { host: node01, command: crm_mon, args_contain: [\"-X\"], within: 1s }\n  - no_unmatched_calls: true\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+
+    mock.add_call("node02", "frobnicate --now", None);
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 1);
+    let message = report.specs[0]
+        .steps
+        .last()
+        .unwrap()
+        .message
+        .clone()
+        .unwrap();
+    assert!(message.contains("frobnicate"), "{message}");
+}
+
+#[tokio::test]
+async fn junit_one_testcase_per_spec() {
+    let mock = Mock::start().await;
+    let pass = spec("Passes", TWO_HOSTS_UP, "", "");
+    let fail = spec(
+        "Fails & <more>",
+        TWO_HOSTS_UP,
+        "",
+        "  - cluster: { name: hana_cluster, health: critical, within: 100ms }\n",
+    );
+    let broken = spec(
+        "Breaks",
+        "  - hosts_registered: { count: 9, within: 100ms }\n",
+        "",
+        "",
+    );
+    let report = run_specs(&mock, &[&pass, &fail, &broken]).await;
+    let xml = report.junit();
+    assert_eq!(xml.matches("<testcase ").count(), 3, "{xml}");
+    assert!(
+        xml.contains("tests=\"3\"")
+            && xml.contains("failures=\"1\"")
+            && xml.contains("errors=\"1\""),
+        "{xml}"
+    );
+    assert_eq!(xml.matches("<failure ").count(), 1);
+    assert_eq!(xml.matches("<error ").count(), 1);
+    assert!(
+        xml.contains("Fails &amp; &lt;more&gt;"),
+        "names are escaped: {xml}"
+    );
+    assert!(xml.starts_with("<?xml"));
+}
+
+#[tokio::test]
+async fn json_report_shape() {
+    let mock = Mock::start().await;
+    let text = spec(
+        "Shape",
+        TWO_HOSTS_UP,
+        "  - act: failover\n",
+        "  - cluster: { name: hana_cluster, health: critical, within: 100ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    let value: Value = serde_json::to_value(&report).unwrap();
+    assert_eq!(value["summary"]["total"], 1);
+    assert_eq!(value["summary"]["failed"], 1);
+    assert_eq!(value["summary"]["passed"], 0);
+    assert_eq!(value["summary"]["broken"], 0);
+    let spec = &value["specs"][0];
+    assert_eq!(spec["name"], "Shape");
+    assert_eq!(spec["salt"], "shape");
+    assert_eq!(spec["status"], "failed");
+    assert!(spec["duration_ms"].is_u64());
+    let steps = spec["steps"].as_array().unwrap();
+    assert_eq!(steps[0]["phase"], "given");
+    assert_eq!(steps[0]["status"], "passed");
+    let last = steps.last().unwrap();
+    assert_eq!(last["phase"], "then");
+    assert_eq!(last["status"], "failed");
+    assert!(last["step"].as_str().unwrap().starts_with("cluster:"));
+    assert!(last["message"].as_str().unwrap().contains("critical"));
+    assert!(last["duration_ms"].is_u64());
+}
+
+#[tokio::test]
+async fn fail_fast_stops_after_the_first_bad_spec() {
+    let mock = Mock::start().await;
+    let fail = spec(
+        "First",
+        TWO_HOSTS_UP,
+        "",
+        "  - cluster: { name: hana_cluster, health: critical, within: 100ms }\n",
+    );
+    let next = spec("Second", TWO_HOSTS_UP, "", "");
+    let report = common_spec::run_specs_with(&mock, &[&fail, &next], true, None).await;
+    assert_eq!(report.specs.len(), 1);
+    let report = common_spec::run_specs_with(&mock, &[&fail, &next], false, Some("second")).await;
+    assert_eq!(report.specs.len(), 1);
+    assert_eq!(report.specs[0].name, "Second");
+}
+
+#[test]
+fn unknown_keys_fail_at_load_with_the_place() {
+    let err = Spec::parse("name: x\nscenario: s\ngiven:\n  - host_registered: { count: 1 }\n")
+        .unwrap_err();
+    let text = format!("{err:#}");
+    assert!(
+        text.contains("given step 1") && text.contains("host_registered"),
+        "{text}"
+    );
+
+    let err = Spec::parse(
+        "name: x\nscenario: s\nthen:\n  - act: a\n  - cluster: { name: c, within: 5x }\n",
+    )
+    .unwrap_err();
+    let text = format!("{err:#}");
+    assert!(
+        text.contains("then step 2") && text.contains("within"),
+        "{text}"
+    );
+
+    let err = Spec::parse("name: x\nscenario: s\nextra: 1\n").unwrap_err();
+    assert!(format!("{err:#}").contains("extra"), "{err:#}");
+
+    let err = Spec::parse(
+        "name: x\nscenario: s\nwhen:\n  - select_checks: { cluster: c, checks: [A], more: 1 }\n",
+    )
+    .unwrap_err();
+    assert!(format!("{err:#}").contains("more"), "{err:#}");
+}
+
+#[test]
+fn the_salt_defaults_to_the_slug_of_the_name() {
+    let spec = Spec::parse(
+        "name: \"Corosync token drift -> critical!\"\nscenario: scenarios/hana-scale-up\n",
+    )
+    .unwrap();
+    assert_eq!(spec.salt(), "corosync-token-drift-critical");
+    assert_eq!(spec.scenario_name(), "hana-scale-up");
+}

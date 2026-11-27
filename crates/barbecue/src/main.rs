@@ -36,6 +36,8 @@ enum Command {
     Act(cli::act::ActArgs),
     /// List the calls the agents made.
     Calls(cli::calls::CallsArgs),
+    /// Run Given/When/Then specs against the stack and a Trento Server.
+    Test(cli::test::TestArgs),
 }
 
 #[derive(Args)]
@@ -124,6 +126,14 @@ async fn main() -> Result<()> {
         Command::Status(args) => cli::status::run(args).await,
         Command::Act(args) => cli::act::run(args).await,
         Command::Calls(args) => cli::calls::run(args).await,
+        Command::Test(args) => match cli::test::run(args).await {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                // Exit code 2: the run could not start or the infrastructure failed.
+                eprintln!("barbecue: {e:#}");
+                std::process::exit(2);
+            }
+        },
         Command::Controller(args) => {
             controller::run(Config {
                 scenario: args.scenario,
