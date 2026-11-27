@@ -151,8 +151,8 @@ The cause is a race between the runner and web, not a container problem. Web 3.2
 consistency, and `request_checks_execution/1` reads `selected_checks` from the cluster read
 model. The runner sends `start_checks` right after the `select_checks` answer. When the
 projector is slower than that, web answers 422. It happened in 1 of 9 drift runs. The
-baseline spec has the same `select_checks` then `start_checks` order. This goes to the owner
-of the spec runner (see "Findings for the lanes").
+baseline spec has the same `select_checks` then `start_checks` order. Commit `29ed20c`
+fixes this in the runner (section 8).
 
 ## 3. Checks lane phase 1 in a container
 
@@ -526,15 +526,16 @@ $ docker rmi barbecue/controller:local-collect barbecue/fakehost:rpm-3.2.0-colle
 | Commit | What | Test |
 |---|---|---|
 | `eeb7194` | `barbecue coverage --checks-image` reads `/virtualroot/usr/share/trento/checks` | `the_catalog_of_a_checks_image_comes_from_its_virtual_root`: RED with `left: "c0ffee:/usr/share/trento/checks/."`, GREEN after the fix |
+| `29ed20c` | The runner waits for web to store the check selection, and `start_checks` retries web's "no checks selected" 422 | Section 8 |
 
-No other failure came from container behaviour.
+No other failure came from container behaviour. `29ed20c` is a runner fix that the
+coordinator asked for after the first report.
 
 ## 6. Findings for the lanes
 
 1. **Spec runner: `select_checks` then `start_checks` races web.** See section 2. Web
    projects the selection after it answers, so `request_execution` can see an empty
-   selection and answer 422. A fix: after `select_checks`, wait until the cluster shows the
-   selection, or retry the 422 "No checks were selected" for a few seconds.
+   selection and answer 422. Fixed in `29ed20c` (section 8).
 2. **Round trip: `""` against a missing key.** Azure `compute.tags` is `""` in the fixture.
    Agent 3.2.0 leaves the key out, so the one cloud difference is noise. The ignore rules
    treat null as missing, but not `""`.
@@ -552,24 +553,64 @@ The specs reset the controller with their own salts. A one-step spec with
 
 ```text
 $ barbecue test /tmp/l1/specs/reset.yaml
-PASS Reset to the baseline (/tmp/l1/specs/reset.yaml, 2.1s)
+PASS Reset to the baseline (/tmp/l1/specs/reset.yaml, 2.2s)
   ok      given setup: reset to hana-scale-up with salt hana-scale-up, wait for the hosts (2.1s)
   ok      given hosts_registered: {"count":2,"heartbeat":"passing"} (0.0s)
   ok      then  cluster: {"health":"passing","name":"hana_cluster"} (0.0s)
   ok      then  no_unmatched_calls: true (0.0s)
-1 specs: 1 passed, 0 failed, 0 broken (2.1s)
+1 specs: 1 passed, 0 failed, 0 broken (2.2s)
 
 $ barbecue status
-Scenario hana-scale-up (salt hana-scale-up), generation 78, unmatched calls 22
+Scenario hana-scale-up (salt hana-scale-up), generation 94, unmatched calls 20
 HOST       IP              AGENT ID                              TRENTO       HEARTBEAT
 node01     172.31.0.11     a4514521-1676-55fc-85d0-27aaf69c3b91  registered   passing
 node02     172.31.0.12     48551a7b-a68b-5e96-a07d-ad3ef3255351  registered   passing
 ```
 
-- The 22 unmatched calls come from the coverage run and the "no rule" checks above. The
-  controller keeps its call log until it restarts.
+- The unmatched calls come from the coverage run and the "no rule" checks above. The call
+  log keeps the last 10 000 calls, so this count drops while the agents keep calling.
 - Web also keeps the hosts and clusters of each spec salt: 18 hosts and 9 clusters, of which
   only the baseline pair sends heartbeats.
 - Run `barbecue status`, `barbecue tui` and the other commands from
   `/Volumes/workspace/barbecue-wt/live`, because the stack state is in its `.barbecue/default/`.
   The admin password for web is in `.barbecue/default/admin-password` there.
+
+## 8. Fix: wait for web to store the check selection
+
+Commit `29ed20c` changes the runner, `crates/barbecue/src/spec/steps.rs`:
+
+- `select_checks` reads `GET /api/v2/clusters` until web reports the requested checks as the
+  `selected_checks` of the cluster. Order and repeats do not count.
+- `start_checks` retries a 422 whose message says "No checks were selected". Any other error,
+  another 422 included, fails at once as before.
+- Both stop after `checks_timeout` (10 s), and they look every `checks_every` (250 ms). Then
+  the spec is broken with the real message: web's 422, or the selection that web reports.
+
+The mock web of the runner tests now stores the selection per cluster, can show it late, and
+can answer 422 like web. The new tests in `crates/barbecue/tests/spec_runner.rs`, with the
+reason for each RED before the fix:
+
+| Test | RED before the fix |
+|---|---|
+| `select_checks_waits_until_web_reports_the_selection` (the selection shows on the second read, a start before that gets 422) | broken by the 422, exit 2 instead of 0 |
+| `a_selection_that_web_never_reports_breaks_the_spec` | passed, exit 0 instead of 2 |
+| `start_checks_retries_while_web_says_no_checks_are_selected` (422, then 202) | broken by the first 422, exit 2 instead of 0 |
+| `start_checks_gives_up_with_the_real_message_at_the_bound` | one start only, no retry |
+| `start_checks_does_not_retry_another_422` | passes before the fix. It is a guard: with the message check removed from the 422 test, it fails (`left: 0, right: 2`) |
+
+After the fix: `spec_runner` 35/35, `cargo test --workspace` 381 passed, clippy and fmt clean.
+
+Live, on `barbecue-default`:
+
+```text
+$ for i in 1 2 3 4 5; do barbecue test specs/increment-b; done
+run 1 exit=0 PASS Increment B baseline checks 4.8s; PASS Increment B corosync token drift 7.5s; 2 specs: 2 passed, 0 failed, 0 broken (12.3s)
+run 2 exit=0 PASS Increment B baseline checks 5.6s; PASS Increment B corosync token drift 8.4s; 2 specs: 2 passed, 0 failed, 0 broken (14.0s)
+run 3 exit=0 PASS Increment B baseline checks 6.7s; PASS Increment B corosync token drift 6.1s; 2 specs: 2 passed, 0 failed, 0 broken (12.8s)
+run 4 exit=0 PASS Increment B baseline checks 5.3s; PASS Increment B corosync token drift 4.8s; 2 specs: 2 passed, 0 failed, 0 broken (10.1s)
+run 5 exit=0 PASS Increment B baseline checks 2.6s; PASS Increment B corosync token drift 4.8s; 2 specs: 2 passed, 0 failed, 0 broken (7.4s)
+```
+
+The `select_checks` steps now take 0.3 s to 0.9 s, where they took 0.0 s before. So web
+showed the selection only after one or more reads, every time. Then the reset spec put the
+stack back on the baseline (section 7).
