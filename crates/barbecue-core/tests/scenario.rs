@@ -513,3 +513,30 @@ fn a_rule_effect_that_uses_the_library_is_checked_at_load() {
     );
     Scenario::load(&scenario_dir, &templates, None).unwrap();
 }
+
+#[test]
+fn metadata_rules_load_from_rules_yaml_and_the_rules_directory() {
+    let (_root, scenario_dir, templates) = folders("name: meta\nhosts: []\n");
+    let metadata =
+        |id: &str| format!("metadata:\n  - id: {id}\n    path: '^/{id}$'\n    body: x\n");
+    write(&templates.join("rules.yaml"), &metadata("single"));
+    write(&templates.join("rules/cloud.yaml"), &metadata("cloud"));
+    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+    let ids: Vec<&str> = scenario
+        .rules
+        .metadata
+        .iter()
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(ids, ["single", "cloud"]);
+    // A metadata rule id is unique across the files too.
+    write(&templates.join("rules/other.yaml"), &metadata("cloud"));
+    let message = format!(
+        "{:#}",
+        Scenario::load(&scenario_dir, &templates, None).unwrap_err()
+    );
+    assert!(
+        message.contains("\"cloud\"") && message.contains("other.yaml"),
+        "{message}"
+    );
+}

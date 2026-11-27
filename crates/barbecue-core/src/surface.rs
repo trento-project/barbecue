@@ -315,4 +315,34 @@ impl<'a> World<'a> {
         }
         Ok(Some(model))
     }
+
+    /// The exit code of a command rule: its `exit_code_expr` evaluated with the template
+    /// context, or else its fixed `exit_code`. A result that is not an integer is an error
+    /// named `<rule id>:exit_code_expr`.
+    pub fn exit_code(
+        &self,
+        rule: &CommandRule,
+        host: &str,
+        argv: &[String],
+        user: Option<&str>,
+        stdin: Option<&str>,
+    ) -> Result<i32, RenderError> {
+        let Some(expr) = &rule.exit_code_expr else {
+            return Ok(rule.exit_code);
+        };
+        let name = format!("{}:exit_code_expr", rule.id);
+        let host_value = self.host_or_fail(host)?;
+        let call = Call::Exec { argv, user, stdin };
+        let ctx = self.context(&host_value, call.args(), call.extra());
+        let text = self
+            .renderer
+            .render_str(&format!("{{{{ {expr} }}}}"), &ctx)
+            .map_err(|e| fail(&name, e))?;
+        text.trim().parse().map_err(|_| {
+            fail(
+                &name,
+                anyhow::anyhow!("rule {}: {expr:?} gave {text:?}, not an integer", rule.id),
+            )
+        })
+    }
 }

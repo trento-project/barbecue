@@ -39,11 +39,14 @@ Nelson chose A.
 - `barbecue import <fixture-dir> --out scenarios/<name>` converts the discovery payloads of one fixture directory into a scenario. `barbecue import --photofinish <web>/.photofinish.toml` converts every scenario that the file lists.
 - Collector mode: the controller answers the agent's web endpoints (`/api/v1/collect`, heartbeat) and keeps the payloads. A round-trip needs no web and no wanda. RabbitMQ stays, because the agent does not start without it.
 - `barbecue roundtrip <scenario> --fixture <dir>` starts the hosts, waits for one payload of each discovery type per host, normalizes both sides, and prints the differences. Exit 0 means equal.
+- Imported scenarios keep the fixture agent IDs. fakehost starts the agent with its `--force-agent-id` flag, so web shows the same IDs and URLs as photofinish.
+- fakehost fakes the hardware values through `HOST_PROC`, which gopsutil reads: `cpu_count`, `socket_count`, `total_memory_mb`, `last_boot_timestamp`. The FQDN comes from `/etc/hosts`, and `os_version` from `VERSION` in `/etc/os-release`.
 - The round-trip ignores these fields. The docs give the reason for each one.
-  - Agent IDs. They are a hash of `/etc/machine-id`, and a hash is not reversible.
+  - `arch`. The agent reads it with the uname syscall.
+  - The container's own eth0 address and the loopback entries.
+  - IDs that the agent derives with md5 from data that a fixture does not carry.
   - Timestamps and `agent_version`.
-  - Hardware values that a container cannot fake: `cpu_count`, `socket_count`, `total_memory_mb`.
-  - Fields that agent 3.2.0 sends and an older fixture agent did not send.
+  - Fields that agent 3.2.0 sends and an older fixture agent did not send, and the reverse.
 - Host names and FQDNs come from compose. IP addresses, cluster virtual IPs included, come from fakehost, which adds them inside the container network namespace (capability `NET_ADMIN`, container scope only).
 - Cloud metadata: fakehost binds `169.254.169.254` inside the container and forwards the requests to the controller.
 

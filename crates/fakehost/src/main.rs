@@ -8,8 +8,11 @@
 //! sockets and supervises the agent. `fakehost install-shims` creates the symlinks.
 
 mod ctl;
+mod dbus;
 mod install;
 mod mask;
+mod metadata;
+mod net;
 mod run;
 mod shim;
 mod soap;

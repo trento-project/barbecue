@@ -40,6 +40,12 @@ enum Command {
     Tui(barbecue::tui::TuiArgs),
     /// Run Given/When/Then specs against the stack and a Trento Server.
     Test(cli::test::TestArgs),
+    /// Gather the facts of every check on every host and print the coverage matrix.
+    Coverage(cli::coverage::CoverageArgs),
+    /// Compare the payloads the agents sent (collector mode) with a fixture folder.
+    Roundtrip(cli::roundtrip::RoundtripArgs),
+    /// Query the Trento web API of the stack with its admin credentials.
+    Trento(cli::trento::TrentoArgs),
 }
 
 #[derive(Args)]
@@ -96,6 +102,9 @@ struct ControllerArgs {
     /// Require this bearer token on every route except `/healthz`.
     #[arg(long, env = "BARBECUE_TOKEN", hide_env_values = true)]
     token: Option<String>,
+    /// The network of the stack: the host IPs of the model move into it.
+    #[arg(long, env = "BARBECUE_SUBNET")]
+    subnet: Option<barbecue::stack::compose::Subnet>,
 }
 
 #[tokio::main]
@@ -129,10 +138,20 @@ async fn main() -> Result<()> {
         Command::Act(args) => cli::act::run(args).await,
         Command::Calls(args) => cli::calls::run(args).await,
         Command::Tui(args) => barbecue::tui::run(args).await,
+        Command::Trento(args) => cli::trento::run(args).await,
         Command::Test(args) => match cli::test::run(args).await {
             Ok(code) => std::process::exit(code),
             Err(e) => {
                 // Exit code 2: the run could not start or the infrastructure failed.
+                eprintln!("barbecue: {e:#}");
+                std::process::exit(2);
+            }
+        },
+        Command::Coverage(args) => std::process::exit(cli::coverage::run(args).await),
+        Command::Roundtrip(args) => match cli::roundtrip::run(args).await {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                // Exit code 2: a setup or infrastructure error, not a difference.
                 eprintln!("barbecue: {e:#}");
                 std::process::exit(2);
             }
@@ -146,6 +165,7 @@ async fn main() -> Result<()> {
                 long_poll: controller::LONG_POLL,
                 scenarios_root: args.scenarios_root,
                 token: args.token.filter(|t| !t.is_empty()),
+                subnet: args.subnet,
             })
             .await
         }

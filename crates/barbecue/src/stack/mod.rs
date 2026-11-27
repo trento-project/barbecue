@@ -8,7 +8,7 @@ pub mod secrets;
 pub use crate::trento;
 
 use anyhow::{Context, Result, bail, ensure};
-use barbecue_core::api::{AgentSettings, CallRecord, HostInfo, StateView};
+use barbecue_core::api::{AgentSettings, CallRecord, CollectedPayload, HostInfo, StateView};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -120,9 +120,54 @@ pub struct StackInfo {
     pub admin_user: String,
     pub admin_password_file: Option<PathBuf>,
     pub with_server: bool,
+    /// Every published port is `port_base + offset`, see `compose::Ports`. A stack file
+    /// without it is from a stack on the default ports.
+    #[serde(default = "default_port_base")]
+    pub port_base: u16,
+    /// The network of the stack. The host IPs come from it.
+    #[serde(default = "default_subnet")]
+    pub subnet: String,
+    /// Collector mode: the controller takes the agent payloads, there is no Trento server.
+    #[serde(default)]
+    pub collector: bool,
+}
+
+fn default_port_base() -> u16 {
+    compose::DEFAULT_PORT_BASE
+}
+
+fn default_subnet() -> String {
+    compose::DEFAULT_SUBNET.to_string()
 }
 
 impl StackInfo {
+    /// A stack without a Trento server yet: the controller URL follows the port base.
+    pub fn new(
+        stack: &StackDir,
+        scenario: PathBuf,
+        ports: compose::Ports,
+        subnet: compose::Subnet,
+    ) -> StackInfo {
+        StackInfo {
+            project: stack.project().to_string(),
+            compose_project: compose::project_name(stack.project()),
+            scenario,
+            controller_url: format!("http://127.0.0.1:{}", ports.controller()),
+            server_url: None,
+            admin_user: "admin".to_string(),
+            admin_password_file: None,
+            with_server: false,
+            port_base: ports.base(),
+            subnet: subnet.to_string(),
+            collector: false,
+        }
+    }
+
+    /// The published ports of the stack.
+    pub fn ports(&self) -> Result<compose::Ports> {
+        compose::Ports::new(self.port_base)
+    }
+
     /// Logs in to the attached Trento server.
     pub async fn trento(&self) -> Result<trento::Trento> {
         let (Some(url), Some(file)) = (&self.server_url, &self.admin_password_file) else {
@@ -281,6 +326,11 @@ impl ControllerClient {
         self.get_json("/v1/state").await
     }
 
+    /// `GET /v1/collected`: the last payload per host and discovery type (collector mode).
+    pub async fn collected(&self) -> Result<Vec<CollectedPayload>> {
+        self.get_json("/v1/collected").await
+    }
+
     pub async fn action(&self, name: &str) -> Result<StateView> {
         let path = format!("/v1/actions/{name}");
         let response = self.http.post(self.url(&path)).send().await?;
@@ -342,6 +392,27 @@ impl ControllerClient {
     }
 }
 
+/// An HTTP answer with an error status: the request, the status and the server's message.
+#[derive(Debug)]
+pub struct StatusError {
+    pub what: String,
+    pub status: reqwest::StatusCode,
+    pub message: String,
+}
+
+impl std::fmt::Display for StatusError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}: {}", self.what, self.status, self.message)
+    }
+}
+
+impl std::error::Error for StatusError {}
+
+/// The HTTP status of an error from `checked`, if it is one.
+pub fn http_status(error: &anyhow::Error) -> Option<reqwest::StatusCode> {
+    error.downcast_ref::<StatusError>().map(|e| e.status)
+}
+
 /// Turns an error status into an error that carries the status and the server's message.
 pub(crate) async fn checked(response: reqwest::Response, what: &str) -> Result<reqwest::Response> {
     let status = response.status();
@@ -353,5 +424,10 @@ pub(crate) async fn checked(response: reqwest::Response, what: &str) -> Result<r
         .ok()
         .and_then(|v| v.get("error").map(|e| e.to_string()))
         .unwrap_or_else(|| body.chars().take(300).collect());
-    bail!("{what}: {status}: {message}")
+    Err(StatusError {
+        what: what.to_string(),
+        status,
+        message,
+    }
+    .into())
 }

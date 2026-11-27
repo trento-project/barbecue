@@ -1,0 +1,18 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{# `rpm -q --qf "VERSION=%{VERSION}\nINSTALLTIME=%{INSTALLTIME}\n---\n" <name>` of the
+   package_version gatherer. `host.packages.<name>` is one {version, installtime} map, or a
+   list of them when several versions are installed. A missing package answers like the
+   real rpm. The exit code 1 comes from the rule. #}
+{% set packages = host.packages | default({}) %}
+{% set name = args[3] %}
+{% if name in packages %}
+{% set entry = packages[name] %}
+{% for p in (entry if entry is sequence else [entry]) %}
+VERSION={{ p.version }}
+INSTALLTIME={{ p.installtime | default(0) }}
+---
+{% endfor %}
+{% else %}
+package {{ name }} is not installed
+{% endif %}

@@ -82,3 +82,29 @@ pub struct AgentSettings {
     pub facts_service_url: String,
     pub log_level: String,
 }
+
+/// A discovery payload that an agent posted to the controller (`POST /api/v1/collect`, the
+/// endpoint of web that agent v3.2.0 calls). The controller keeps the last one per host and
+/// discovery type.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CollectedPayload {
+    /// The model host with this agent ID. `None` when no host of the model has it.
+    pub host: Option<String>,
+    pub agent_id: String,
+    pub discovery_type: String,
+    /// How many payloads of this host and type arrived.
+    pub count: u64,
+    /// When the last one arrived, RFC 3339 in UTC.
+    pub received_at: String,
+    pub payload: Value,
+}
+
+/// The extra addresses of a host (`network.addresses` in the model), which fakehost adds
+/// inside the container. `GET /v1/hosts/{host}/network`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostNetwork {
+    /// The model generation the addresses belong to.
+    pub generation: u64,
+    /// Addresses with a prefix length, for example `10.90.1.27/24`.
+    pub addresses: Vec<String>,
+}

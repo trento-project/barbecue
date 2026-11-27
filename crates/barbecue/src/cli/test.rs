@@ -18,9 +18,6 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The wanda port of a stack, see `stack::compose::WANDA_PORT`.
-const WANDA_PORT: u16 = 24001;
-
 #[derive(Args, Debug)]
 pub struct TestArgs {
     #[command(flatten)]
@@ -31,7 +28,8 @@ pub struct TestArgs {
     /// The Trento web URL. Defaults to the one of the stack.
     #[arg(long)]
     pub server_url: Option<String>,
-    /// The wanda URL. Defaults to the host of the web URL on port 24001.
+    /// The wanda URL. Defaults to the host of the web URL on the wanda port of the stack
+    /// (port base + 1, 24001 by default).
     #[arg(long)]
     pub wanda_url: Option<String>,
     /// Print the report as one JSON document and nothing else on stdout.
@@ -68,7 +66,7 @@ pub async fn run(args: TestArgs) -> Result<i32> {
         .context("the stack has no Trento server: pass --server-url")?;
     let wanda_url = match &args.wanda_url {
         Some(url) => url.clone(),
-        None => derive_wanda_url(&server_url)?,
+        None => derive_wanda_url(&server_url, info.ports()?.wanda())?,
     };
     let password = info
         .admin_password_file
@@ -132,10 +130,10 @@ fn is_yaml(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "yaml")
 }
 
-fn derive_wanda_url(server_url: &str) -> Result<String> {
+fn derive_wanda_url(server_url: &str, wanda_port: u16) -> Result<String> {
     let mut url =
         reqwest::Url::parse(server_url).with_context(|| format!("{server_url:?} is not a URL"))?;
-    url.set_port(Some(WANDA_PORT))
+    url.set_port(Some(wanda_port))
         .map_err(|()| anyhow::anyhow!("cannot set the wanda port on {server_url}"))?;
     Ok(url.as_str().trim_end_matches('/').to_string())
 }
@@ -147,12 +145,17 @@ mod tests {
     #[test]
     fn wanda_url_keeps_the_host_and_changes_the_port() {
         assert_eq!(
-            derive_wanda_url("http://localhost:24000").unwrap(),
+            derive_wanda_url("http://localhost:24000", 24001).unwrap(),
             "http://localhost:24001"
         );
         assert_eq!(
-            derive_wanda_url("https://trento.example.com").unwrap(),
+            derive_wanda_url("https://trento.example.com", 24001).unwrap(),
             "https://trento.example.com:24001"
+        );
+        // A second stack on port base 25000 has wanda on 25001.
+        assert_eq!(
+            derive_wanda_url("http://127.0.0.1:25000", 25001).unwrap(),
+            "http://127.0.0.1:25001"
         );
     }
 }

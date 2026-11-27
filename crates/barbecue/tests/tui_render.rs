@@ -83,6 +83,7 @@ async fn fixture() -> Fixture {
         long_poll: Duration::from_secs(1),
         scenarios_root: None,
         token: None,
+        subnet: None,
     };
     tokio::spawn(controller::serve(config, listener));
     let base = format!("http://{addr}");

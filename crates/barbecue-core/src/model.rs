@@ -64,6 +64,8 @@ pub struct Rules {
     pub files: Vec<FileRule>,
     #[serde(default)]
     pub soap: Vec<SoapRule>,
+    #[serde(default)]
+    pub metadata: Vec<MetadataRule>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +82,9 @@ pub struct CommandRule {
     pub stderr: Option<String>,
     #[serde(default)]
     pub exit_code: i32,
+    /// A minijinja expression with the template context that gives the exit code, for
+    /// example `"0 if args[3] in host.packages else 1"`. It wins over `exit_code`.
+    pub exit_code_expr: Option<String>,
     pub hosts: Option<Vec<String>>,
     /// A minijinja expression with the context of the rule's template. A false `when` means
     /// that the rule does not match: the call falls through to the next rule.
@@ -142,6 +147,38 @@ pub struct SoapRule {
     pub when: Option<String>,
     #[serde(default)]
     pub effects: Vec<Effect>,
+}
+
+/// Answers a cloud metadata request (169.254.169.254) that fakehost forwards. The first rule
+/// whose method, path and headers match answers. When its `when` is false, or no rule
+/// matches, the answer is 404.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetadataRule {
+    pub id: String,
+    #[serde(default = "default_method")]
+    pub method: String,
+    /// A regular expression on the request path, for example `^/metadata/instance$`.
+    pub path: String,
+    /// Headers the request must carry. Names and values compare without case.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    /// A minijinja expression. The answer is 404 when it is false.
+    pub when: Option<String>,
+    /// The template of the body.
+    pub template: Option<String>,
+    /// An inline minijinja template of the body, for a rule without a template file.
+    pub body: Option<String>,
+    #[serde(default = "default_content_type")]
+    pub content_type: String,
+}
+
+fn default_method() -> String {
+    "GET".to_string()
+}
+
+fn default_content_type() -> String {
+    "text/plain".to_string()
 }
 
 /// YAML has no native externally tagged enums, so the map forms are read through these types.

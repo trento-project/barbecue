@@ -132,7 +132,8 @@ pub(crate) fn yaml_files(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// `templates_dir/rules.yaml` if it exists, then `templates_dir/rules/*.yaml` in file name
-/// order. A rule id is unique across all of them, whatever the kind of rule.
+/// order. A rule id is unique across all of them, whatever the kind of rule (commands,
+/// files, SOAP and metadata).
 fn library_rules(templates_dir: &Path) -> Result<Rules> {
     let mut files = Vec::new();
     let single = templates_dir.join("rules.yaml");
@@ -150,7 +151,8 @@ fn library_rules(templates_dir: &Path) -> Result<Rules> {
             .iter()
             .map(|r| &r.id)
             .chain(rules.files.iter().map(|r| &r.id))
-            .chain(rules.soap.iter().map(|r| &r.id));
+            .chain(rules.soap.iter().map(|r| &r.id))
+            .chain(rules.metadata.iter().map(|r| &r.id));
         for id in ids {
             if let Some(first) = seen.insert(id.clone(), file.clone()) {
                 if first == file {
@@ -166,6 +168,7 @@ fn library_rules(templates_dir: &Path) -> Result<Rules> {
         merged.commands.extend(rules.commands);
         merged.files.extend(rules.files);
         merged.soap.extend(rules.soap);
+        merged.metadata.extend(rules.metadata);
     }
     Ok(merged)
 }
@@ -197,6 +200,7 @@ fn merge_rules(library: Rules, own: Rules) -> Rules {
         commands: merge_list(library.commands, own.commands, |r| &r.id),
         files: merge_list(library.files, own.files, |r| &r.id),
         soap: merge_list(library.soap, own.soap, |r| &r.id),
+        metadata: merge_list(library.metadata, own.metadata, |r| &r.id),
     }
 }
 

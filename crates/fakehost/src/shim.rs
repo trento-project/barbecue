@@ -3,22 +3,16 @@
 
 //! Shim mode: forward one command to the controller and act on the answer.
 
-use crate::ctl::{self, Ctl};
+use crate::ctl::Ctl;
 use crate::su;
 use barbecue_core::api::{ExecRequest, ExecResponse};
 use std::io::{IsTerminal, Read, Write};
-use std::os::unix::process::CommandExt;
-use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
 
 /// The total time one shim call may take, retries included.
 const BUDGET: Duration = Duration::from_secs(5);
 const STDIN_WAIT: Duration = Duration::from_millis(50);
-/// Where the real `rpm` stays. The agent runs `rpm` by name (agent v3.2.0,
-/// internal/core/saptune/saptune.go:74), so the shim sits in `/usr/local/bin`, ahead of
-/// `/usr/bin` in `PATH`, and the real binary needs no move.
-const REAL_RPM: &str = "/usr/bin/rpm";
 
 enum Failure {
     Unreachable(String),
@@ -27,8 +21,6 @@ enum Failure {
 
 /// Runs the shim called `name` and returns the exit code.
 pub fn run(name: &str, args: Vec<String>) -> i32 {
-    // Only `rpm` falls back to a real binary, and a rpm query never reads stdin.
-    let fallback = name == "rpm";
     let (argv, user) = if name == "su" {
         su::unwrap(&args).map_or_else(
             || (prepend(name, &args), None),
@@ -37,7 +29,7 @@ pub fn run(name: &str, args: Vec<String>) -> i32 {
     } else {
         (prepend(name, &args), None)
     };
-    let stdin = if fallback { None } else { read_stdin() };
+    let stdin = read_stdin();
     let request = ExecRequest { argv, user, stdin };
 
     let result = tokio::runtime::Builder::new_current_thread()
@@ -46,7 +38,6 @@ pub fn run(name: &str, args: Vec<String>) -> i32 {
         .map_err(|e| Failure::Other(e.to_string()))
         .and_then(|rt| rt.block_on(exec(&request)));
     match result {
-        Ok(resp) if fallback && resp.rule.is_none() => real_rpm(&args),
         Ok(resp) => {
             let mut out = std::io::stdout().lock();
             let _ = out.write_all(resp.stdout.as_bytes());
@@ -56,7 +47,6 @@ pub fn run(name: &str, args: Vec<String>) -> i32 {
             let _ = err.flush();
             resp.exit_code
         }
-        Err(_) if fallback => real_rpm(&args),
         Err(Failure::Unreachable(msg) | Failure::Other(msg)) => {
             eprintln!("{msg}");
             1
@@ -84,6 +74,18 @@ fn read_stdin() -> Option<String> {
     });
     let buf = rx.recv_timeout(STDIN_WAIT).ok()?;
     (!buf.is_empty()).then(|| String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Forwards one argv like a shim does, for the D-Bus service. The error is the message.
+pub(crate) async fn forward(argv: Vec<String>) -> Result<ExecResponse, String> {
+    let request = ExecRequest {
+        argv,
+        user: None,
+        stdin: None,
+    };
+    exec(&request)
+        .await
+        .map_err(|(Failure::Unreachable(msg) | Failure::Other(msg))| msg)
 }
 
 /// One request, with connect retries, inside a single 5 s budget.
@@ -126,12 +128,4 @@ async fn attempt(ctl: &Ctl, request: &ExecRequest) -> Result<ExecResponse, Failu
         .json()
         .await
         .map_err(|e| Failure::Other(format!("barbecue: bad controller answer: {e}")))
-}
-
-/// Replaces this process with the real `rpm`. Returns only when that fails.
-fn real_rpm(args: &[String]) -> i32 {
-    let real = ctl::under(&ctl::root(), REAL_RPM);
-    let err = Command::new(&real).args(args).exec();
-    eprintln!("barbecue: cannot run {}: {err}", real.display());
-    127
 }
