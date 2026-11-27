@@ -4,6 +4,44 @@
 # Pacemaker, corosync and SBD of the host's cluster (`cluster` in templates). The CIB and
 # crm_mon are XML trees in the model.
 commands:
+  # An imported cluster (`barbecue import`) can give one node its own answers in
+  # `per_node.<host>`: `online: false` (crm_mon -1 fails, so agent v3.2.0 sends the offline
+  # payload), its own `cib` or `crm_mon` tree, or its own `state`. Its SBD is the raw
+  # /etc/sysconfig/sbd (`sbd.config`) and one `sbd dump`/`list` answer per device
+  # (`sbd.devices`). These rules come first, so they win over the rules below.
+  - id: crm-mon-once-offline
+    when: cluster is not none and cluster.per_node is defined and host.name in cluster.per_node and cluster.per_node[host.name].online is defined and not cluster.per_node[host.name].online
+    command: crm_mon
+    args: { prefix: ["-1"] }
+    stdout: "crm_mon: Error: cluster is not available on this node\n"
+    exit_code: 102
+  - id: crm-mon-xml-per-node
+    when: cluster is not none and cluster.per_node is defined and host.name in cluster.per_node and cluster.per_node[host.name].crm_mon is defined
+    command: crm_mon
+    args: { exact: ["-X", "--inactive"] }
+    template: cluster/crm_mon_per_node.xml.j2
+  - id: cibadmin-query-per-node
+    when: cluster is not none and cluster.per_node is defined and host.name in cluster.per_node and cluster.per_node[host.name].cib is defined
+    command: cibadmin
+    args: { exact: ["--query", "--local"] }
+    template: cluster/cib_per_node.xml.j2
+  - id: crmadmin-state-imported
+    when: cluster is not none and cluster.state is defined
+    command: crmadmin
+    args: { prefix: ["-qS"] }
+    template: cluster/crmadmin_state_imported.j2
+  - id: sbd-dump-imported
+    when: &imported_sbd cluster is not none and cluster.sbd is defined and cluster.sbd.config is defined
+    command: sbd
+    args: { regex: '^-d \S+ dump$' }
+    template: cluster/sbd_dump_imported.j2
+    # internal/core/cluster/sbd.go: a device is healthy when `dump` exits 0.
+    exit_code_expr: '0 if (cluster.sbd.devices or []) | selectattr("device", "equalto", args[1]) | selectattr("status", "equalto", "healthy") | list | length > 0 else 1'
+  - id: sbd-list-imported
+    when: *imported_sbd
+    command: sbd
+    args: { regex: '^-d \S+ list$' }
+    template: cluster/sbd_list_imported.j2
   - id: crm-mon-xml
     when: cluster is not none
     command: crm_mon
@@ -60,4 +98,9 @@ files:
   - id: sysconfig-sbd
     path: /etc/sysconfig/sbd
     template: files/sysconfig_sbd.j2
-    when: cluster is not none
+    when: cluster is not none and (cluster.sbd is not defined or cluster.sbd.config is not defined)
+  # An imported cluster keeps the keys of the fixture. `config: null` is no file.
+  - id: sysconfig-sbd-imported
+    path: /etc/sysconfig/sbd
+    template: files/sysconfig_sbd_imported.j2
+    when: cluster is not none and cluster.sbd is defined and cluster.sbd.config is defined and cluster.sbd.config is mapping

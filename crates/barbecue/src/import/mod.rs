@@ -9,10 +9,12 @@
 //! that gives the same output. A value that no input can give is a [`Note`].
 
 mod cloud;
+mod cluster;
 mod host;
 mod packages;
 
 pub use cloud::{NO_PROVIDER, cloud_discovery};
+pub use cluster::{cib_tree, crm_mon_tree};
 pub use host::host_discovery;
 pub use packages::{saptune_discovery, subscription_discovery};
 
@@ -68,6 +70,15 @@ pub struct Imported {
     pub actions: String,
     pub tui: String,
 }
+
+/// Values that agent 3.2.0 derives with MD5 from inputs that no payload carries. The
+/// round-trip ignores them (`ignore.yaml`), and the header lists those of the folder.
+const NOT_INVERTIBLE: &[(&str, &str)] = &[(
+    "ha_cluster_discovery",
+    "$.Id: the MD5 of /etc/corosync/authkey (internal/core/cluster/cluster.go). The nodes of \
+     one fixture cluster share one model cluster, so they share one authkey and one Id, which \
+     the loader derives from the cluster name and the salt.",
+)];
 
 /// A fixture that this import does not map yet.
 struct Skipped {
@@ -143,6 +154,7 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
         host_of_agent.insert(&fixture.agent_id, (index, hostname));
     }
 
+    let mut cluster_payloads: Vec<(usize, &Value)> = Vec::new();
     for fixture in fixtures
         .iter()
         .filter(|f| f.discovery_type != "host_discovery")
@@ -160,6 +172,10 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
                 fixture.file.display()
             );
         };
+        if fixture.discovery_type == "ha_cluster_discovery" {
+            cluster_payloads.push((*index, &fixture.payload));
+            continue;
+        }
         let Some(mapping) = mapping else {
             skipped.push(Skipped {
                 file: file_name(fixture),
@@ -173,6 +189,36 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
         hosts[*index].extend(mapped.host);
     }
 
+    cluster_payloads.sort_by_key(|(index, _)| *index);
+    let nodes: Vec<cluster::NodePayload> = cluster_payloads
+        .iter()
+        .map(|(index, payload)| cluster::NodePayload {
+            host: hosts[*index]["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            provider: hosts[*index]
+                .get("cloud")
+                .and_then(|c| c.get("provider"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            payload,
+        })
+        .collect();
+    let clusters = cluster::import_clusters(&nodes);
+    for (host, provider) in &clusters.providers {
+        if let Some(model) = hosts.iter_mut().find(|h| h["name"] == host.as_str()) {
+            model.insert("cloud".into(), json!({ "provider": provider }));
+        }
+    }
+    for (host, note) in &clusters.notes {
+        notes.extend(note_lines(
+            host,
+            "ha_cluster_discovery",
+            std::slice::from_ref(note),
+        ));
+    }
+
     let mut model = Mapping::new();
     model.insert("name".into(), name.into());
     let ordered_hosts = hosts
@@ -184,9 +230,16 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
         "hosts".into(),
         serde_yaml_ng::Value::Sequence(ordered_hosts),
     );
+    if !clusters.clusters.is_empty() {
+        model.insert(
+            "clusters".into(),
+            serde_yaml_ng::to_value(&clusters.clusters)?,
+        );
+    }
+    let types: Vec<&str> = fixtures.iter().map(|f| f.discovery_type.as_str()).collect();
     let scenario = format!(
         "{}{}",
-        header(source, &skipped, &notes),
+        header(source, &types, &skipped, &notes),
         serde_yaml_ng::to_string(&model)?
     );
     Ok(Imported {
@@ -241,7 +294,7 @@ fn comment(text: &str, first: &str, rest: &str) -> String {
     out
 }
 
-fn header(source: &str, skipped: &[Skipped], notes: &[String]) -> String {
+fn header(source: &str, types: &[&str], skipped: &[Skipped], notes: &[String]) -> String {
     let mut out = format!("{SPDX}\n");
     out.push_str(&comment(
         &format!(
@@ -263,6 +316,17 @@ fn header(source: &str, skipped: &[Skipped], notes: &[String]) -> String {
         out.push_str("#\n# TODO (import phase 2b): payloads that this import does not map yet:\n");
         for s in skipped {
             out.push_str(&format!("# - {} ({})\n", s.file, s.discovery_type));
+        }
+    }
+    let derived: Vec<String> = NOT_INVERTIBLE
+        .iter()
+        .filter(|(t, _)| types.contains(t))
+        .map(|(t, text)| format!("{t} {text}"))
+        .collect();
+    if !derived.is_empty() {
+        out.push_str("#\n# Not invertible, so the round-trip ignores them (ignore.yaml):\n");
+        for line in &derived {
+            out.push_str(&comment(line, "# -", "#  "));
         }
     }
     if !notes.is_empty() {

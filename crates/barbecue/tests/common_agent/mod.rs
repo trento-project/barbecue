@@ -27,7 +27,9 @@ pub const HOST_LEVEL: &[&str] = &[
     "saptune_discovery",
 ];
 
-async fn exec(c: &Controller, host: &str, argv: &[&str]) -> ExecResponse {
+pub mod cluster;
+
+pub(crate) async fn exec(c: &Controller, host: &str, argv: &[&str]) -> ExecResponse {
     c.exec(
         host,
         ExecRequest {
@@ -51,7 +53,7 @@ async fn model_host(c: &Controller, host: &str) -> Value {
         .clone()
 }
 
-async fn files(c: &Controller, host: &str) -> BTreeMap<String, String> {
+pub(crate) async fn raw_files(c: &Controller, host: &str) -> BTreeMap<String, Vec<u8>> {
     c.files(host, u64::MAX)
         .await
         .unwrap()
@@ -61,8 +63,16 @@ async fn files(c: &Controller, host: &str) -> BTreeMap<String, String> {
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(&f.content_b64)
                 .unwrap();
-            (f.path, String::from_utf8_lossy(&bytes).into_owned())
+            (f.path, bytes)
         })
+        .collect()
+}
+
+async fn files(c: &Controller, host: &str) -> BTreeMap<String, String> {
+    raw_files(c, host)
+        .await
+        .into_iter()
+        .map(|(path, bytes)| (path, String::from_utf8_lossy(&bytes).into_owned()))
         .collect()
 }
 
@@ -315,6 +325,14 @@ fn aws_dto(tree: &Value) -> Value {
 /// internal/core/cloud/metadata.go IdentifyCloudProvider and NewCloudInstance. `None` when
 /// the agent publishes no cloud payload.
 pub async fn cloud_discovery(c: &Controller, host: &str) -> Option<Value> {
+    let provider = provider(c, host).await?;
+    let provider = provider.as_str();
+    cloud_instance(c, host, provider).await
+}
+
+/// IdentifyCloudProvider (internal/core/cloud/metadata.go): `None` when no probe matches and
+/// a probe failed, which is an error for the agent.
+pub async fn provider(c: &Controller, host: &str) -> Option<String> {
     let mut errors = false;
     let mut probe = async |argv: &[&str]| {
         let r = exec(c, host, argv).await;
@@ -374,6 +392,11 @@ pub async fn cloud_discovery(c: &Controller, host: &str) -> Option<Value> {
     if provider.is_empty() && errors {
         return None;
     }
+    Some(provider.to_string())
+}
+
+/// NewCloudInstance (internal/core/cloud/metadata.go) for a provider.
+async fn cloud_instance(c: &Controller, host: &str, provider: &str) -> Option<Value> {
     let metadata = match provider {
         "azure" => {
             let body = metadata(
@@ -501,6 +524,10 @@ pub async fn collect(c: &Controller) -> Vec<CollectedPayload> {
                 subscription_discovery(c, host).await,
             ),
             ("saptune_discovery", Some(saptune_discovery(c, host).await)),
+            (
+                "ha_cluster_discovery",
+                cluster::cluster_discovery(c, host).await,
+            ),
         ];
         for (discovery_type, payload) in payloads {
             if let Some(payload) = payload {
