@@ -1,0 +1,127 @@
+<!--
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+# Check coverage of the hana-scale-up cluster
+
+This document lists the checks of `trento-checks` 1.4.0 that barbecue can run on the cluster
+of the `hana-scale-up` scenario. For each check, it names the facts the agent gathers, where
+barbecue gets the answer, and the result that the scenario model gives.
+
+The specs in `specs/increment-b/` prove these results on a live stack. The library tests in
+`crates/barbecue-core/tests/library.rs` evaluate the same expectations offline, without a
+stack.
+
+## How a check gets its result
+
+Wanda (the Trento checks engine) asks each agent for facts. The agent runs a gatherer for each
+fact. A gatherer reads a file or runs a command. On a fake host, barbecue renders that file or
+that command output from the scenario model. Wanda then compares the facts with the expected
+values of the check. Many expected values depend on the cloud provider. Web tells wanda that
+the provider of this cluster is `kvm`.
+
+As a result, the model sets the result. Change a value in the model, and the next execution
+reads the new value.
+
+## The baseline model
+
+The model follows the SUSE best practice for on-premises and `kvm` clusters, so every check
+in the list passes at baseline:
+
+- Corosync `token` is 5000 and `consensus` is 6000 (Azure and AWS use 30000 and 36000).
+- SBD `watchdog_timeout` is 15 and `msgwait_timeout` is 30.
+- saptune applies the `HANA` solution with the same notes on both nodes.
+
+## The checks
+
+All ten checks have `target_type: cluster` and apply to `hana_scale_up` clusters. None of
+them has a `when` condition.
+
+| Check | Name | Gatherer and argument | barbecue answer | Model value | Expected on kvm | Baseline |
+|---|---|---|---|---|---|---|
+| `156F64` | Corosync token timeout | `corosync.conf` `totem.token` | file `/etc/corosync/corosync.conf` (`files/corosync.conf.j2`) | `cluster.corosync.token` 5000 | 5000 | passing |
+| `A1244C` | Corosync consensus timeout | `corosync.conf` `totem.consensus` | the same file | `cluster.corosync.consensus` 6000 | 6000 | passing |
+| `6E9B82` | Corosync two_node value | `corosync.conf` `quorum.two_node` and `nodelist.node`, `cibadmin` `cib.configuration.nodes.node` | the same file, and `cibadmin --query --local` (`cluster/cib.xml.j2`) | 2 nodes in `cluster.nodes`, `two_node: 1` | 2 nodes in both, `two_node` 1 | passing |
+| `822E47` | Corosync join timeout during runtime | `corosync-cmapctl` `runtime.config.totem.join` | `corosync-cmapctl -b` (`cluster/corosync_cmapctl.j2`) | `cluster.corosync.join` 60 | 60 | passing |
+| `0B6DB2` | SBD_PACEMAKER | `sbd_config` `SBD_PACEMAKER` | file `/etc/sysconfig/sbd` (`files/sysconfig_sbd.j2`) | fixed `yes` in the template | `yes` | passing |
+| `68626E` | SBD msgwait timeout | `sbd_dump` | `sbd -d /dev/vdb dump` (`cluster/sbd_dump.j2`) | `cluster.sbd.msgwait_timeout` 30, `watchdog_timeout` 15 | msgwait at least 2 × watchdog | passing |
+| `B089BE` | SBD watchdog timeout | `sbd_dump` | the same command | `cluster.sbd.watchdog_timeout` 15 | 15 | passing |
+| `205AF7` | Fencing enabled | `cibadmin` `cib.configuration.crm_config.cluster_property_set` | `cibadmin --query --local` | fixed `stonith-enabled=true` in the template | `true` | passing |
+| `3A59DC` | The recommended Solution is enabled | `saptune` `status` | `saptune --format json status --non-compliance-check` (`host/saptune_status.json.j2`) | `saptune.solution` `HANA` | `HANA` (or a combined HANA solution) | passing |
+| `3AD734` | All nodes have the same Solution and Notes enabled | `saptune` `status` | the same command | `saptune.solution` and `saptune.notes` | the same on both nodes | passing |
+
+### Why the baseline results are what they are
+
+- `156F64` and `A1244C` pass because the model has the `kvm` values. With the old model values
+  (30000 and 36000), both checks were critical in the first live run.
+- `6E9B82` passes because corosync.conf and the CIB both list the two nodes of
+  `cluster.nodes`, and corosync.conf sets `two_node: 1`.
+- `822E47` passes because the runtime `join` that `corosync-cmapctl` prints comes from the
+  same model value as the file.
+- `0B6DB2` and `205AF7` pass because the templates write the values that a Pacemaker cluster
+  with SBD fencing has. The model has no key for them yet.
+- `68626E` and `B089BE` pass because `sbd dump` prints the SBD timeouts of the model. With the
+  old watchdog timeout of 5, `B089BE` was critical in the first live run.
+- `3A59DC` and `3AD734` pass because both nodes render the same saptune status from one model
+  section.
+
+## The drift
+
+The action `corosync-token-drift` in `scenarios/hana-scale-up/actions.yaml` sets
+`cluster.corosync.token` to 30000. This is the value for Azure and AWS clusters, copied by
+mistake to a `kvm` cluster.
+
+After the action, both nodes render `token: 30000` in corosync.conf. The next execution reads
+it:
+
+- `156F64` turns critical with the message "Corosync 'token' timeout value was expected to be
+  '5000' but configured value is '30000'".
+- The nine other checks stay passing, because none of them reads the token.
+
+The spec `specs/increment-b/drift.yaml` proves this on the live stack. `corosync-cmapctl`
+also prints the new runtime token, but no check in the list reads it (`53D035` does, see the
+next section).
+
+## Facts that barbecue renders for the checks
+
+| Gatherer | What the agent does (agent 3.2.0) | Source in barbecue |
+|---|---|---|
+| `corosync.conf` | Reads `/etc/corosync/corosync.conf` | File rule `corosync-conf` |
+| `corosync-cmapctl` | Runs `corosync-cmapctl -b` by name and splits each line at ` (` and `= ` | Command rule `corosync-cmapctl` |
+| `sbd_config` | Reads `/etc/sysconfig/sbd` | File rule `sysconfig-sbd` |
+| `sbd_dump` | Reads `SBD_DEVICE` from `/etc/sysconfig/sbd`, then runs `/usr/sbin/sbd -d <device> dump` | Command rule `sbd-dump` |
+| `cibadmin` | Runs `/usr/sbin/cibadmin --query --local` | Command rule `cibadmin-query` |
+| `saptune` | Runs `rpm -q --qf %{VERSION} saptune`, then `saptune --format json status --non-compliance-check` | Command rules `rpm-saptune-version` and `saptune-status` |
+
+## Checks and gatherers left out
+
+- `package_version`: the gatherer runs `/usr/bin/rpm` by its full path. The `rpm` shim sits at
+  `/usr/local/bin/rpm`, so the agent reads the real RPM database of the image. Pacemaker,
+  corosync and sbd are not installed there, so each fact fails. A shim at `/usr/bin/rpm`, with
+  the real binary moved aside, can add these checks later.
+- `sysctl` and `os-release`: no check in the 1.4.0 catalog uses these gatherers.
+- saptune checks with `target_type: host` (for example `3A361F`, `3AF270`): a cluster execution
+  does not run them.
+- `3A9890`, `3ADBCB`, `3ADE17`: they need `saptune note-verify`, which has no template yet.
+- `53D035`, `FB0E0D` and the other runtime corosync checks: they work with the same template.
+  They are left out to keep the drift to one check. `53D035` reads the runtime token and turns
+  critical with the drift too.
+- `systemd@v2`, `passwd`, `groups`, `hosts` and `dir_scan`: these come later (design
+  section 11).
+
+## Run the checks
+
+Start the stack, then run the specs:
+
+```text
+barbecue up --with-server
+barbecue test specs/increment-b
+```
+
+To see one answer without a stack, render it:
+
+```text
+barbecue render --scenario scenarios/hana-scale-up --host node01 --command "corosync-cmapctl -b"
+barbecue render --scenario scenarios/hana-scale-up --host node01 --files --action corosync-token-drift
+```

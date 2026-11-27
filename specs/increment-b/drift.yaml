@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Corosync token drift: the token becomes 30000, the value for Azure and AWS. Check 156F64
+# expects 5000 on kvm and turns critical. The nine other checks do not read the token and stay
+# passing. `given` pins the baseline of every check that `then` asserts. It does not assert the
+# cluster health: web folds the last check results into it, so a re-run of this spec (same salt,
+# same cluster) starts from the critical health that the previous run left.
+name: Increment B corosync token drift
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  - cluster: { name: hana_cluster, provider: kvm, within: 120s }
+  - select_checks:
+      cluster: hana_cluster
+      checks: ["156F64", "A1244C", "6E9B82", "822E47", "0B6DB2", "68626E", "B089BE", "205AF7", "3A59DC", "3AD734"]
+  - start_checks: { cluster: hana_cluster }
+  - check_result: { cluster: hana_cluster, check: "156F64", result: passing, within: 120s }
+  - check_result: { cluster: hana_cluster, check: "A1244C", result: passing }
+  - check_result: { cluster: hana_cluster, check: "6E9B82", result: passing }
+  - check_result: { cluster: hana_cluster, check: "822E47", result: passing }
+  - check_result: { cluster: hana_cluster, check: "0B6DB2", result: passing }
+  - check_result: { cluster: hana_cluster, check: "68626E", result: passing }
+  - check_result: { cluster: hana_cluster, check: "B089BE", result: passing }
+  - check_result: { cluster: hana_cluster, check: "205AF7", result: passing }
+  - check_result: { cluster: hana_cluster, check: "3A59DC", result: passing }
+  - check_result: { cluster: hana_cluster, check: "3AD734", result: passing }
+when:
+  - act: corosync-token-drift
+  - start_checks: { cluster: hana_cluster }
+then:
+  - check_result: { cluster: hana_cluster, check: "156F64", result: critical, within: 120s }
+  - check_result: { cluster: hana_cluster, check: "A1244C", result: passing }
+  - check_result: { cluster: hana_cluster, check: "6E9B82", result: passing }
+  - check_result: { cluster: hana_cluster, check: "822E47", result: passing }
+  - check_result: { cluster: hana_cluster, check: "0B6DB2", result: passing }
+  - check_result: { cluster: hana_cluster, check: "68626E", result: passing }
+  - check_result: { cluster: hana_cluster, check: "B089BE", result: passing }
+  - check_result: { cluster: hana_cluster, check: "205AF7", result: passing }
+  - check_result: { cluster: hana_cluster, check: "3A59DC", result: passing }
+  - check_result: { cluster: hana_cluster, check: "3AD734", result: passing }
+  - no_unmatched_calls: true
