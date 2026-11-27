@@ -12,7 +12,7 @@
 #   AGENT_REF     a branch, tag or commit, for AGENT_SOURCE=git
 #   AGENT_VERSION the exact agent RPM version, for AGENT_SOURCE=rpm (pinned: 3.2.0). The
 #                 build fails when OBS does not have it.
-#   GO_VERSION    the Go image for AGENT_SOURCE=git (pinned: 1.26.0, the go line of the
+#   GO_VERSION    the BCI Go image for AGENT_SOURCE=git (pinned: 1.26.0, the go line of the
 #                 go.mod of agent v3.2.0)
 # `barbecue up --agent-source rpm|git:<ref>|file:<path>` sets them. The image is for
 # linux/amd64: compose sets the platform; by hand, use `docker build --platform linux/amd64`.
@@ -21,7 +21,9 @@ ARG AGENT_SOURCE=rpm
 ARG AGENT_VERSION=3.2.0
 ARG GO_VERSION=1.26.0
 
-FROM docker.io/library/rust:1.97-slim-bookworm AS fakehost-build
+FROM registry.suse.com/bci/rust:1.97 AS fakehost-build
+# BCI rust sets no CARGO_HOME. Set it, so that the registry cache mount below works.
+ENV CARGO_HOME=/usr/local/cargo
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
@@ -39,7 +41,7 @@ RUN zypper -n --gpg-auto-import-keys ar -f \
     && zypper clean -a
 
 # Go cross-compiles, so this stage runs natively and only the result is for the target.
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:${GO_VERSION} AS agent-git-build
+FROM --platform=$BUILDPLATFORM registry.suse.com/bci/golang:${GO_VERSION} AS agent-git-build
 ARG AGENT_REF=main
 ARG TARGETARCH
 RUN git clone --filter=blob:none https://github.com/trento-project/agent /agent \

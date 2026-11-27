@@ -6,7 +6,9 @@
 # scenarios at /scenarios and the template library at /templates, read-only. Compose builds
 # it for linux/amd64, like the fake hosts.
 
-FROM docker.io/library/rust:1.97-slim-bookworm AS build
+FROM registry.suse.com/bci/rust:1.97 AS build
+# BCI rust sets no CARGO_HOME. Set it, so that the registry cache mount below works.
+ENV CARGO_HOME=/usr/local/cargo
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
