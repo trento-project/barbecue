@@ -56,6 +56,8 @@ pub struct Scope {
     executions: Mutex<HashMap<String, Option<String>>>,
     /// The last operation requested on a target, by `cluster:<name>` or `host:<name>`.
     operations: Mutex<HashMap<String, String>>,
+    /// The clusters on which a `select_checks` step succeeded, in order, without repeats.
+    selected: Mutex<Vec<String>>,
 }
 
 impl Scope {
@@ -67,6 +69,7 @@ impl Scope {
             call_baseline: Mutex::new(call_baseline),
             executions: Mutex::new(HashMap::new()),
             operations: Mutex::new(HashMap::new()),
+            selected: Mutex::new(Vec::new()),
         }
     }
 
@@ -140,6 +143,23 @@ impl Scope {
         self.executions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn remember_selected(&self, cluster: &str) {
+        let mut selected = self
+            .selected
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !selected.iter().any(|c| c == cluster) {
+            selected.push(cluster.to_string());
+        }
+    }
+
+    fn selected(&self) -> Vec<String> {
+        self.selected
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     fn operations(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
@@ -262,6 +282,7 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
                 .trento
                 .select_checks(&scope.cluster_id(cluster), checks)
                 .await)?;
+            scope.remember_selected(cluster);
             Ok(())
         }
         Step::StartChecks { cluster } => {
@@ -414,6 +435,24 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
             }
         }
     }
+}
+
+/// Selects an empty check list on every cluster the spec selected checks on, so web stops
+/// running them in the background. Returns one message per cluster that failed.
+pub async fn deselect_checks(env: &Env<'_>, scope: &Scope) -> Vec<String> {
+    let mut errors = Vec::new();
+    for cluster in scope.selected() {
+        if let Err(e) = env
+            .trento
+            .select_checks(&scope.cluster_id(&cluster), &[])
+            .await
+        {
+            errors.push(format!(
+                "deselecting the checks of cluster {cluster}: {e:#}"
+            ));
+        }
+    }
+    errors
 }
 
 /// Waits until every host of the scenario has applied the files of `generation`. The hosts

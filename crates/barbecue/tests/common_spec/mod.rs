@@ -49,6 +49,8 @@ struct Inner {
     operations: HashMap<String, String>,
     /// Replaces the synced generation of a host. The default is far ahead of any generation.
     synced: HashMap<String, Option<u64>>,
+    /// Answers 500 to a select of an empty check list.
+    fail_deselect: bool,
 }
 
 #[derive(Clone)]
@@ -160,6 +162,9 @@ impl Mock {
                 exit_code: None,
             });
         });
+    }
+    pub fn fail_deselect(&self, on: bool) {
+        self.with(|i| i.fail_deselect = on);
     }
     pub fn set_synced(&self, host: &str, generation: Option<u64>) {
         self.with(|i| i.synced.insert(host.into(), generation));
@@ -344,8 +349,11 @@ async fn web_post(
         return unauthorized();
     }
     let mut i = i.lock().unwrap();
-    i.web_posts
-        .push((uri.path().to_string(), body.map_or(json!({}), |b| b.0)));
+    let body = body.map_or(json!({}), |b| b.0);
+    i.web_posts.push((uri.path().to_string(), body.clone()));
+    if i.fail_deselect && body["checks"].as_array().is_some_and(Vec::is_empty) {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     if uri.path().ends_with("/request_execution")
         && let Some(next) = i.execution_after_start.take()
     {

@@ -54,6 +54,8 @@ pub struct SpecResult {
     pub status: Status,
     pub duration_ms: u64,
     pub steps: Vec<StepResult>,
+    /// What went wrong while the spec cleaned up after itself. It never changes the status.
+    pub cleanup: Vec<String>,
 }
 
 impl SpecResult {
@@ -156,6 +158,9 @@ impl Report {
                     }
                 }
             }
+            for warning in &spec.cleanup {
+                let _ = writeln!(out, "  {} cleanup: {warning}", paint("33", "warning:"));
+            }
         }
         if let Some(error) = &self.error {
             let _ = writeln!(out, "{}", paint("33", error));
@@ -207,11 +212,16 @@ impl Report {
                 Status::Failed => Some("failure"),
                 Status::Broken => Some("error"),
             };
-            let Some(tag) = tag else {
+            if tag.is_none() && spec.cleanup.is_empty() {
                 out.push_str("/>\n");
                 continue;
-            };
+            }
             out.push_str(">\n");
+            let Some(tag) = tag else {
+                write_system_err(&mut out, &spec.cleanup);
+                out.push_str("    </testcase>\n");
+                continue;
+            };
             let problem = spec.problem();
             let phase = problem.map_or("", |p| p.phase);
             let message = problem
@@ -236,11 +246,24 @@ impl Report {
                 );
             }
             out.push_str("</system-out>\n");
+            write_system_err(&mut out, &spec.cleanup);
             out.push_str("    </testcase>\n");
         }
         out.push_str("  </testsuite>\n</testsuites>\n");
         out
     }
+}
+
+/// The cleanup warnings of a spec as `<system-err>`, nothing when there are none.
+fn write_system_err(out: &mut String, cleanup: &[String]) {
+    if cleanup.is_empty() {
+        return;
+    }
+    out.push_str("      <system-err>");
+    for warning in cleanup {
+        let _ = writeln!(out, "cleanup: {}", xml(warning));
+    }
+    out.push_str("</system-err>\n");
 }
 
 fn first_line(text: &str) -> &str {

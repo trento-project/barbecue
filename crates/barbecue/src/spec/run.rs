@@ -226,6 +226,14 @@ impl<'a> Runner<'a> {
             ));
             self.progress_step(steps.last());
         }
+        let duration_ms = millis(start.elapsed());
+        let cleanup = match &scope {
+            Some(scope) => steps::deselect_checks(&env, scope).await,
+            None => Vec::new(),
+        };
+        for error in &cleanup {
+            self.progress(format!("  cleanup warning: {error}"));
+        }
         self.progress(format!("spec {:?}: {:?}", spec.name, status));
         SpecResult {
             file: file.to_string(),
@@ -233,8 +241,9 @@ impl<'a> Runner<'a> {
             scenario: spec.scenario_name(),
             salt,
             status,
-            duration_ms: millis(start.elapsed()),
+            duration_ms,
             steps,
+            cleanup,
         }
     }
 

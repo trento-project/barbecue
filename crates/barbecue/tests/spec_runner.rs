@@ -219,6 +219,10 @@ async fn checks_and_executions_use_the_web_and_wanda_routes() {
                 format!("/api/v1/clusters/{cluster}/checks/request_execution"),
                 json!({})
             ),
+            (
+                format!("/api/v1/clusters/{cluster}/checks"),
+                json!({"checks": []})
+            ),
         ]
     );
 
@@ -618,4 +622,100 @@ async fn a_host_that_never_polled_shows_none_in_the_message() {
         message,
         "host node01 did not sync generation 9 within 1s (synced: none)"
     );
+}
+
+fn selecting_spec(name: &str, then: &str) -> String {
+    spec(
+        name,
+        TWO_HOSTS_UP,
+        "  - select_checks: { cluster: hana_cluster, checks: [156F64] }\n",
+        then,
+    )
+}
+
+fn selects_of(mock: &Mock, cluster: &str) -> Vec<Value> {
+    mock.web_posts()
+        .into_iter()
+        .filter(|(path, _)| path == &format!("/api/v1/clusters/{cluster}/checks"))
+        .map(|(_, body)| body["checks"].clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_passing_spec_deselects_its_checks_once_at_the_end() {
+    let mock = Mock::start().await;
+    let text = selecting_spec("Deselect pass", "");
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    let cluster = web_cluster_id(&authkey("deselect-pass", "hana_cluster"));
+    assert_eq!(selects_of(&mock, &cluster), [json!(["156F64"]), json!([])]);
+    assert!(report.specs[0].cleanup.is_empty());
+}
+
+#[tokio::test]
+async fn a_failing_spec_deselects_its_checks_too() {
+    let mock = Mock::start().await;
+    let text = selecting_spec(
+        "Deselect fail",
+        "  - cluster: { name: hana_cluster, health: critical, within: 100ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 1, "{report:#?}");
+    let cluster = web_cluster_id(&authkey("deselect-fail", "hana_cluster"));
+    assert_eq!(selects_of(&mock, &cluster), [json!(["156F64"]), json!([])]);
+}
+
+#[tokio::test]
+async fn a_spec_without_select_checks_deselects_nothing() {
+    let mock = Mock::start().await;
+    let text = spec("No select", TWO_HOSTS_UP, "  - act: failover\n", "");
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    assert!(mock.web_posts().is_empty());
+}
+
+#[tokio::test]
+async fn a_failing_deselect_is_reported_and_keeps_the_status() {
+    let mock = Mock::start().await;
+    mock.fail_deselect(true);
+    let text = selecting_spec("Deselect broken", "");
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    let result = &report.specs[0];
+    assert_eq!(result.status, Status::Passed);
+    assert_eq!(result.cleanup.len(), 1, "{:?}", result.cleanup);
+    assert!(
+        result.cleanup[0].contains("hana_cluster") && result.cleanup[0].contains("500"),
+        "{:?}",
+        result.cleanup
+    );
+
+    let text = report.text(false);
+    assert!(
+        text.contains(&format!("warning: cleanup: {}", result.cleanup[0])),
+        "{text}"
+    );
+    let json: Value = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["specs"][0]["cleanup"], json!([result.cleanup[0]]));
+    let xml = report.junit();
+    assert_eq!(xml.matches("<system-err>").count(), 1, "{xml}");
+    assert!(xml.contains("hana_cluster"), "{xml}");
+    assert_eq!(xml.matches("<testcase ").count(), 1);
+}
+
+#[tokio::test]
+async fn a_broken_spec_still_deselects_what_it_selected() {
+    let mock = Mock::start().await;
+    mock.fail_deselect(true);
+    let text = spec(
+        "Deselect broken spec",
+        TWO_HOSTS_UP,
+        "  - select_checks: { cluster: hana_cluster, checks: [156F64] }\n  - act: failover\n",
+        "",
+    );
+    mock.set_synced("node01", None);
+    let report = run_specs_sync_timeout(&mock, &[&text], Duration::from_millis(50)).await;
+    assert_eq!(report.exit_code(), 2, "{report:#?}");
+    assert_eq!(report.specs[0].status, Status::Broken);
+    assert_eq!(report.specs[0].cleanup.len(), 1);
 }
