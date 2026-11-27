@@ -1,7 +1,11 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% if at(cluster.crm_mon, 'nodes.node[name=' ~ host.name ~ '].@online') == 'false' %}
+crm_mon: Error: cluster is not available on this node
+{% else %}
 Cluster Summary:
   * Stack: corosync (Pacemaker is running)
   * Current DC: {{ at(cluster.crm_mon, 'summary.current_dc.@name') }} - partition with quorum
   * {{ cluster.nodes | length }} nodes configured
   * {{ at(cluster.crm_mon, 'summary.resources_configured.@number') }} resource instances configured
+{% endif %}

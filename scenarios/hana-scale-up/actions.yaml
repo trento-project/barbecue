@@ -20,3 +20,9 @@ corosync-token-drift:
 hana-stop-node01:
   use: hana-instance-stop
   with: { cluster: hana_cluster, host: node01, sid: PRD, instance: "00" }
+
+# The cluster stack of node02 is stopped, as web requires before a cluster start of node02 or
+# a reboot of node02. node01 stays the DC.
+cluster-stop-node02:
+  use: cluster-host-stop
+  with: { cluster: hana_cluster, host: node02, dc: node01 }

@@ -10,6 +10,13 @@
 # turns maintenance off. IsHostOnline (crm_mon -1) and IsIdle (crmadmin -qD, then -qS <dc>)
 # use the cluster rules.
 #
+# crmclusterstop@v1 and crmclusterstart@v1 (crmclusterstop_v1.go, crmclusterstart_v1.go) on
+# one host: PLAN and VERIFY poll `crm_mon -1` (rule crm-mon-once), whose exit code follows the
+# node's `online` in crm_mon. Each one rolls back with the other command. A stop applies at
+# once. A start applies after the next `crm_mon -1` on the host, so the first VERIFY poll
+# still finds the stack down, as on a real node that takes a moment to join. The `dc`
+# parameter is the DC after the change, read from crm_mon before it.
+#
 # saptuneapplysolution@v1 and saptunechangesolution@v1 (internal/core/saptune/saptune.go)
 # read the applied solution before and after the change (VERIFY). The solution is the last
 # argument, so any solution works. The revert and the change back are the rollbacks of the
@@ -68,3 +75,26 @@ commands:
     effects:
       - use: saptune-solution
         with: { host: "{{ host.name }}", solution: "{{ args | last }}" }
+  - id: crm-cluster-stop
+    when: cluster is not none
+    command: crm
+    args: { exact: ["cluster", "stop"] }
+    template: cluster/crm_cluster_stop.j2
+    effects:
+      - use: cluster-host-stop
+        with:
+          cluster: "{{ cluster.name }}"
+          host: "{{ host.name }}"
+          dc: "{% set dc = at(cluster.crm_mon, 'summary.current_dc.@name') %}{% if dc != host.name %}{{ dc }}{% else %}{% for n in at(cluster.crm_mon, 'nodes.node[*]') if n.attrs.name != host.name and (n.attrs.online | default('true')) != 'false' %}{% if loop.first %}{{ n.attrs.name }}{% endif %}{% else %}{{ host.name }}{% endfor %}{% endif %}"
+  - id: crm-cluster-start
+    when: cluster is not none
+    command: crm
+    args: { exact: ["cluster", "start"] }
+    template: cluster/crm_cluster_start.j2
+    effects:
+      - use: cluster-host-start
+        with:
+          cluster: "{{ cluster.name }}"
+          host: "{{ host.name }}"
+          dc: "{% set dc = at(cluster.crm_mon, 'summary.current_dc.@name') %}{{ dc if at(cluster.crm_mon, 'nodes.node[name=' ~ dc ~ '].@online') != 'false' else host.name }}"
+        after: { calls: 1, rule: crm-mon-once }

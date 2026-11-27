@@ -11,6 +11,7 @@
 
 use barbecue_core::deferred::{self, Pending};
 use barbecue_core::model::Scenario;
+use barbecue_core::patch::apply;
 use barbecue_core::render::Renderer;
 use barbecue_core::surface::{Call, World};
 use serde_json::Value;
@@ -52,6 +53,19 @@ impl Ops {
             pending: Pending::default(),
             now: Duration::ZERO,
         }
+    }
+
+    /// Applies a named action of the scenario.
+    fn act(mut self, action: &str) -> Ops {
+        let patches = self
+            .scenario
+            .action_patches(action, &self.model)
+            .unwrap()
+            .unwrap_or_else(|| panic!("no action {action:?}"));
+        for p in &patches {
+            apply(&mut self.model, p).unwrap();
+        }
+        self
     }
 
     /// Answers a command like the controller: the stdout and the exit code, then the effects
@@ -107,6 +121,50 @@ fn idle(f: &mut Ops, host: &str) -> bool {
     state.trim() == "S_IDLE"
 }
 
+fn crm_mon(f: &mut Ops, host: &str) -> String {
+    f.exec(host, &["/usr/sbin/crm_mon", "-X", "--inactive"]).out
+}
+
+fn cib(f: &mut Ops, host: &str) -> String {
+    f.exec(host, &["/usr/sbin/cibadmin", "--query", "--local"])
+        .out
+}
+
+/// The line of the crm_mon or CIB XML that holds `needle`.
+fn line_with<'a>(xml: &'a str, needle: &str) -> &'a str {
+    line_with_all(xml, &[needle])
+}
+
+/// The line of the crm_mon or CIB XML that holds every needle.
+fn line_with_all<'a>(xml: &'a str, needles: &[&str]) -> &'a str {
+    xml.lines()
+        .find(|l| needles.iter().all(|n| l.contains(n)))
+        .unwrap_or_else(|| panic!("no line with {needles:?} in\n{xml}"))
+}
+
+/// The pacemaker view of a stopped (`false`) or running node in the CIB status section.
+fn assert_node_state(cib: &str, node: &str, running: bool) {
+    let line = line_with_all(cib, &["<node_state", &format!(r#"uname="{node}""#)]);
+    let expected = if running {
+        [
+            r#"crmd="online""#,
+            r#"in_ccm="true""#,
+            r#"join="member""#,
+            r#"expected="member""#,
+        ]
+    } else {
+        [
+            r#"crmd="offline""#,
+            r#"in_ccm="false""#,
+            r#"join="down""#,
+            r#"expected="down""#,
+        ]
+    };
+    for attr in expected {
+        assert!(line.contains(attr), "{attr} in {line}");
+    }
+}
+
 const REFRESH_DONE: &str = "got reply (done)";
 
 /// clusterresourcerefresh@v1: PLAN (online, idle), then `crm resource refresh` with the
@@ -133,4 +191,94 @@ fn cluster_resource_refresh_answers_every_form() {
         assert!(answer.out.contains(REFRESH_DONE), "{argv:?}: {answer:?}");
     }
     assert_eq!(f.model, before, "a refresh changes nothing");
+}
+
+/// crmclusterstop@v1 on the DC: PLAN (online, idle), COMMIT, VERIFY polls until crm_mon -1
+/// fails. The other node sees it offline and takes over as DC.
+#[test]
+fn crm_cluster_stop_takes_the_host_offline_and_moves_the_dc() {
+    let mut f = Ops::new();
+    assert!(online(&mut f, "node01"));
+    assert!(idle(&mut f, "node01"));
+    assert_eq!(
+        f.exec("node01", &["/usr/sbin/crm", "cluster", "stop"]).code,
+        0
+    );
+    let verify = f.exec("node01", &["/usr/sbin/crm_mon", "-1"]);
+    assert_ne!(verify.code, 0);
+    assert!(verify.out.contains("not available"), "{verify:?}");
+    // node02 still runs the cluster, sees node01 offline and is the DC now.
+    assert!(online(&mut f, "node02"));
+    assert_eq!(
+        f.exec("node02", &["/usr/sbin/crmadmin", "-qD"]).out.trim(),
+        "node02"
+    );
+    let mon = crm_mon(&mut f, "node02");
+    let node01 = line_with(&mon, r#"name="node01" online="#);
+    assert!(node01.contains(r#"online="false""#), "{node01}");
+    assert!(node01.contains(r#"is_dc="false""#), "{node01}");
+    let node02 = line_with(&mon, r#"name="node02" online="#);
+    assert!(node02.contains(r#"online="true""#), "{node02}");
+    assert!(node02.contains(r#"is_dc="true""#), "{node02}");
+    assert!(line_with(&mon, "<current_dc").contains(r#"name="node02""#));
+    let cib = cib(&mut f, "node02");
+    assert!(line_with(&cib, "<cib ").contains(r#"dc-uuid="2""#));
+    assert_node_state(&cib, "node01", false);
+    assert_node_state(&cib, "node02", true);
+}
+
+/// Stopping a node that is not the DC leaves the DC where it is.
+#[test]
+fn crm_cluster_stop_of_another_node_keeps_the_dc() {
+    let mut f = Ops::new();
+    f.exec("node02", &["/usr/sbin/crm", "cluster", "stop"]);
+    assert!(!online(&mut f, "node02"));
+    assert!(online(&mut f, "node01"));
+    assert_eq!(
+        f.exec("node01", &["/usr/sbin/crmadmin", "-qD"]).out.trim(),
+        "node01"
+    );
+    let mon = crm_mon(&mut f, "node01");
+    assert!(line_with(&mon, r#"name="node01" online="#).contains(r#"is_dc="true""#));
+    assert!(line_with(&mon, r#"name="node02" online="#).contains(r#"online="false""#));
+}
+
+/// crmclusterstart@v1: PLAN finds the host offline, COMMIT, VERIFY polls crm_mon -1. The
+/// start takes one poll, so the first VERIFY answer is still offline.
+#[test]
+fn crm_cluster_start_comes_online_after_one_poll() {
+    let mut f = Ops::new().act("cluster-stop-node02");
+    assert!(!online(&mut f, "node02"));
+    assert_eq!(
+        f.exec("node02", &["/usr/sbin/crm", "cluster", "start"])
+            .code,
+        0
+    );
+    assert!(!online(&mut f, "node02"), "the first poll is still offline");
+    assert!(online(&mut f, "node02"));
+    assert!(f.pending.is_empty());
+    let mon = crm_mon(&mut f, "node01");
+    let node02 = line_with(&mon, r#"name="node02" online="#);
+    assert!(node02.contains(r#"online="true""#), "{node02}");
+    assert!(node02.contains(r#"is_dc="false""#), "{node02}");
+    assert!(line_with(&mon, "<current_dc").contains(r#"name="node01""#));
+    let cib = cib(&mut f, "node01");
+    assert_node_state(&cib, "node02", true);
+    assert!(line_with(&cib, "<cib ").contains(r#"dc-uuid="1""#));
+}
+
+/// The last node of the cluster that starts again becomes the DC.
+#[test]
+fn the_first_node_to_start_in_a_stopped_cluster_is_the_dc() {
+    let mut f = Ops::new();
+    f.exec("node02", &["/usr/sbin/crm", "cluster", "stop"]);
+    f.exec("node01", &["/usr/sbin/crm", "cluster", "stop"]);
+    assert!(!online(&mut f, "node01"));
+    f.exec("node02", &["/usr/sbin/crm", "cluster", "start"]);
+    online(&mut f, "node02");
+    assert!(online(&mut f, "node02"));
+    let mon = crm_mon(&mut f, "node02");
+    assert!(line_with(&mon, "<current_dc").contains(r#"name="node02""#));
+    assert!(line_with(&mon, r#"name="node02" online="#).contains(r#"is_dc="true""#));
+    assert!(line_with(&mon, r#"name="node01" online="#).contains(r#"is_dc="false""#));
 }
