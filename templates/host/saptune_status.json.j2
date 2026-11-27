@@ -1,0 +1,29 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% set s = model.saptune %}
+{{ {
+  "$schema": "file:///usr/share/saptune/schemas/1.0/saptune_status.schema.json",
+  "publish time": "2026-11-27 09:12:41.000",
+  "argv": "saptune --format json status",
+  "pid": 6593,
+  "command": "status",
+  "exit code": 0 if s.compliant else 1,
+  "result": {
+    "services": {"saptune": ["enabled", "active"], "sapconf": [], "tuned": []},
+    "systemd system state": "running",
+    "tuning state": "compliant" if s.compliant else "not compliant",
+    "virtualization": "kvm",
+    "configured version": "3",
+    "package version": s.version,
+    "Solution enabled": [s.solution],
+    "Notes enabled by Solution": [{"Solution ID": s.solution, "Note list": s.notes}],
+    "Solution applied": [{"Solution ID": s.solution, "applied partially": false}],
+    "Notes applied by Solution": [{"Solution ID": s.solution, "Note list": s.notes}],
+    "Notes enabled additionally": [],
+    "Notes enabled": s.notes,
+    "Notes applied": s.notes,
+    "staging": {"staging enabled": false, "Notes staged": [], "Solutions staged": []},
+    "remember message": ""
+  },
+  "messages": []
+} | tojson(true) }}

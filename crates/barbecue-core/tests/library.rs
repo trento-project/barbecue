@@ -1,0 +1,325 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Golden tests for the shared template library and the `hana-scale-up` scenario.
+//! Set `UPDATE_GOLDEN=1` to rewrite the files in `tests/golden/` after a reviewed change.
+
+use barbecue_core::identity::{authkey, cluster_id};
+use barbecue_core::model::{Patch, Scenario};
+use barbecue_core::patch::apply;
+use barbecue_core::render::Renderer;
+use barbecue_core::surface::World;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+struct Fixture {
+    scenario: Scenario,
+    renderer: Renderer,
+    model: serde_json::Value,
+    counters: BTreeMap<String, u64>,
+}
+
+impl Fixture {
+    fn new() -> Fixture {
+        let dir = root().join("scenarios/hana-scale-up");
+        let templates = root().join("templates");
+        let scenario = Scenario::load(&dir, &templates, None).unwrap();
+        let renderer = Renderer::new(&templates, &dir).unwrap();
+        let model = scenario.model.clone();
+        Fixture {
+            scenario,
+            renderer,
+            model,
+            counters: BTreeMap::new(),
+        }
+    }
+
+    fn act(mut self, action: &str) -> Fixture {
+        let patches: Vec<Patch> = self.scenario.actions[action].clone();
+        for p in &patches {
+            apply(&mut self.model, p).unwrap();
+        }
+        self
+    }
+
+    fn world(&self) -> World<'_> {
+        World {
+            rules: &self.scenario.rules,
+            renderer: &self.renderer,
+            model: &self.model,
+            counters: &self.counters,
+        }
+    }
+
+    /// Runs a command through the rules, like the controller does. `user` is the `su` user.
+    fn run(&self, host: &str, argv: &[&str], user: Option<&str>) -> String {
+        let argv: Vec<String> = argv.iter().map(ToString::to_string).collect();
+        let world = self.world();
+        let rule = world
+            .rules
+            .match_command(host, &argv, user)
+            .unwrap_or_else(|| panic!("no rule for {argv:?} as {user:?}"));
+        world.command(rule, host, &argv, user, None).unwrap()
+    }
+
+    fn soap(&self, host: &str, operation: &str) -> String {
+        let world = self.world();
+        let rule = world
+            .rules
+            .soap
+            .iter()
+            .find(|r| r.operation == operation)
+            .unwrap();
+        world.soap(rule, host, "00", operation).unwrap()
+    }
+}
+
+fn golden(name: &str, actual: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden")
+        .join(name);
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        fs::write(&path, actual).unwrap();
+        return;
+    }
+    let expected = fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{}: {e} (run with UPDATE_GOLDEN=1)", path.display()));
+    assert_eq!(actual, expected, "golden {name} differs");
+}
+
+#[test]
+fn golden_node01_crm_mon() {
+    let f = Fixture::new();
+    golden(
+        "node01_crm_mon.xml",
+        &f.run("node01", &["/usr/sbin/crm_mon", "-X", "--inactive"], None),
+    );
+}
+
+#[test]
+fn golden_node02_crm_mon_after_failover() {
+    let f = Fixture::new().act("failover");
+    golden(
+        "node02_crm_mon_after_failover.xml",
+        &f.run("node02", &["/usr/sbin/crm_mon", "-X", "--inactive"], None),
+    );
+}
+
+#[test]
+fn golden_cib() {
+    let f = Fixture::new();
+    golden(
+        "node01_cib.xml",
+        &f.run(
+            "node01",
+            &["/usr/sbin/cibadmin", "--query", "--local"],
+            None,
+        ),
+    );
+}
+
+#[test]
+fn golden_soap_process_list() {
+    let f = Fixture::new();
+    golden(
+        "node01_soap_get_process_list.xml",
+        &f.soap("node01", "GetProcessList"),
+    );
+}
+
+#[test]
+fn golden_files_node01() {
+    let f = Fixture::new();
+    let files = f.world().files("node01").unwrap();
+    let mut lines = String::new();
+    for file in &files {
+        let content = STANDARD.decode(&file.content_b64).unwrap();
+        lines.push_str(&format!(
+            "{} {:04o} {} {}\n",
+            file.path,
+            file.mode,
+            content.len(),
+            hex::encode(Sha256::digest(&content))
+        ));
+    }
+    golden("node01_files.txt", &lines);
+}
+
+#[test]
+fn the_authkey_is_the_raw_key_of_the_cluster() {
+    let f = Fixture::new();
+    let files = f.world().files("node02").unwrap();
+    let key = files
+        .iter()
+        .find(|file| file.path == "/etc/corosync/authkey")
+        .expect("authkey is rendered");
+    let bytes = STANDARD.decode(&key.content_b64).unwrap();
+    assert_eq!(bytes, authkey("hana-scale-up", "hana_cluster"));
+    assert_eq!(bytes.len(), 32);
+    assert_eq!(key.mode, 0o400);
+    // The agent derives the cluster ID from the MD5 of this file.
+    assert_eq!(cluster_id(&bytes).len(), 32);
+}
+
+#[test]
+fn failover_swaps_the_sr_roles_and_the_dc() {
+    let f = Fixture::new().act("failover");
+    let state = f.run(
+        "node02",
+        &[
+            "/usr/sap/PRD/HDB00/exe/hdbnsutil",
+            "-sr_state",
+            "-sapcontrol=1",
+        ],
+        Some("prdadm"),
+    );
+    assert!(state.contains("\nmode=primary\n"), "{state}");
+    let dc = f.run("node01", &["crmadmin", "-qD"], None);
+    assert_eq!(dc.trim(), "node02");
+}
+
+#[test]
+fn sr_broken_shows_an_error_on_the_primary() {
+    let f = Fixture::new().act("sr-broken");
+    let status = f.run(
+        "node01",
+        &[
+            "python",
+            "/usr/sap/PRD/HDB00/exe/python_support/systemReplicationStatus.py",
+            "--sapcontrol=1",
+        ],
+        Some("prdadm"),
+    );
+    assert!(
+        status.contains("overall_replication_status=ERROR"),
+        "{status}"
+    );
+    let crm = f.run("node02", &["crm_mon", "-X", "--inactive"], None);
+    assert!(
+        crm.contains(r#"name="hana_prd_sync_state" value="SFAIL""#),
+        "{crm}"
+    );
+}
+
+#[test]
+fn every_command_of_increment_a_has_a_rule() {
+    let f = Fixture::new();
+    let su = Some("prdadm");
+    let calls: Vec<(&[&str], Option<&str>)> = vec![
+        (&["crm_mon", "-1"], None),
+        (&["crmadmin", "-qD"], None),
+        (&["crmadmin", "-qS", "node01"], None),
+        (&["sbd", "-d", "/dev/vdb", "dump"], None),
+        (&["sbd", "-d", "/dev/vdb", "list"], None),
+        (&["dmidecode"], None),
+        (&["dmidecode", "-s", "chassis-asset-tag"], None),
+        (&["dmidecode", "-s", "system-version"], None),
+        (&["dmidecode", "-s", "system-manufacturer"], None),
+        (&["dmidecode", "-s", "bios-vendor"], None),
+        (&["systemd-detect-virt"], None),
+        (&["SUSEConnect", "-s"], None),
+        (&["rpm", "-q", "--qf", "%{VERSION}", "saptune"], None),
+        (&["saptune", "--format", "json", "status"], None),
+        (
+            &[
+                "sappfpar",
+                "SAPSYSTEMNAME",
+                "SAPGLOBALHOST",
+                "SAPFQDN",
+                "SAPDBHOST",
+                "dbs/hdb/dbname",
+                "dbs/hdb/schema",
+                "rdisp/msp/msserv",
+                "rdisp/msserv_internal",
+                "name=PRD",
+            ],
+            su,
+        ),
+        (
+            &[
+                "python",
+                "/usr/sap/PRD/HDB00/exe/python_support/landscapeHostConfiguration.py",
+                "--sapcontrol=1",
+            ],
+            su,
+        ),
+    ];
+    for (argv, user) in calls {
+        let out = f.run("node01", argv, user);
+        assert!(!out.trim().is_empty(), "{argv:?} printed nothing");
+    }
+}
+
+#[test]
+fn xml_answers_are_well_formed() {
+    use quick_xml::Reader;
+    use quick_xml::events::Event;
+    let f = Fixture::new();
+    let docs = [
+        f.run("node01", &["crm_mon", "-X", "--inactive"], None),
+        f.run("node01", &["cibadmin", "--query", "--local"], None),
+        f.soap("node01", "GetInstanceProperties"),
+        f.soap("node01", "GetProcessList"),
+        f.soap("node01", "GetSystemInstanceList"),
+    ];
+    for doc in docs {
+        assert!(
+            doc.trim_start().starts_with('<'),
+            "starts with: {}",
+            &doc[..20.min(doc.len())]
+        );
+        let mut reader = Reader::from_str(&doc);
+        loop {
+            match reader.read_event() {
+                Ok(Event::Eof) => break,
+                Ok(_) => {}
+                Err(e) => panic!("not well formed: {e}\n{doc}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn the_json_answers_parse() {
+    let f = Fixture::new();
+    for argv in [
+        &["SUSEConnect", "-s"][..],
+        &["saptune", "--format", "json", "status"][..],
+    ] {
+        let out = f.run("node01", argv, None);
+        serde_json::from_str::<serde_json::Value>(&out).unwrap_or_else(|e| panic!("{e}\n{out}"));
+    }
+}
+
+#[test]
+fn a_hex_file_that_is_not_hex_names_its_template() {
+    use barbecue_core::model::FileRule;
+    let fixture = Fixture::new();
+    let mut rules = fixture.scenario.rules.clone();
+    rules.files = vec![FileRule {
+        id: "bad".into(),
+        path: "/etc/bad".into(),
+        template: "files/hostname.j2".into(),
+        mode: 0o644,
+        hosts: None,
+        when: None,
+        encoding: barbecue_core::model::FileEncoding::Hex,
+    }];
+    let world = World {
+        rules: &rules,
+        renderer: &fixture.renderer,
+        model: &fixture.model,
+        counters: &fixture.counters,
+    };
+    let error = world.files("node01").unwrap_err();
+    assert_eq!(error.template, "files/hostname.j2");
+    assert!(error.to_string().contains("not hex"), "{error}");
+}

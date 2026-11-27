@@ -1,0 +1,134 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The shared rules of the template library. The first matching rule wins.
+# `fakehost` sends `su -lc "<cmd>" <user>` as argv = the split command with `user` set.
+commands:
+  # --- Pacemaker and corosync -------------------------------------------------
+  - id: crm-mon-xml
+    command: crm_mon
+    args: { exact: ["-X", "--inactive"] }
+    template: cluster/crm_mon.xml.j2
+  - id: crm-mon-once
+    command: crm_mon
+    args: { prefix: ["-1"] }
+    template: cluster/crm_mon_text.j2
+  - id: cibadmin-query
+    command: cibadmin
+    args: { exact: ["--query", "--local"] }
+    template: cluster/cib.xml.j2
+  - id: crmadmin-dc
+    command: crmadmin
+    args: { exact: ["-qD"] }
+    template: cluster/crmadmin_dc.j2
+  - id: crmadmin-state
+    command: crmadmin
+    args: { prefix: ["-qS"] }
+    stdout: "S_IDLE\n"
+  - id: sbd-dump
+    command: sbd
+    args: { regex: '^-d \S+ dump$' }
+    template: cluster/sbd_dump.j2
+  - id: sbd-list
+    command: sbd
+    args: { regex: '^-d \S+ list$' }
+    template: cluster/sbd_list.j2
+
+  # --- Host, cloud provider, subscription, saptune ----------------------------
+  - id: dmidecode-string
+    command: dmidecode
+    args: { prefix: ["-s"] }
+    template: host/dmidecode_s.j2
+  - id: dmidecode-all
+    command: dmidecode
+    args: { exact: [] }
+    template: host/dmidecode.j2
+  - id: systemd-detect-virt
+    command: systemd-detect-virt
+    template: host/systemd_detect_virt.j2
+  - id: suseconnect-status
+    command: SUSEConnect
+    args: { exact: ["-s"] }
+    template: host/suseconnect.json.j2
+  - id: rpm-saptune-version
+    command: rpm
+    args: { exact: ["-q", "--qf", "%{VERSION}", "saptune"] }
+    template: host/rpm_saptune_version.j2
+  - id: saptune-status
+    command: saptune
+    args: { exact: ["--format", "json", "status"] }
+    template: host/saptune_status.json.j2
+
+  # --- SAP, run through `su -lc` as <sid>adm -----------------------------------
+  - id: sappfpar
+    command: sappfpar
+    template: sap/sappfpar.j2
+  - id: hdbnsutil-sr-state
+    command: hdbnsutil
+    args: { exact: ["-sr_state", "-sapcontrol=1"] }
+    template: sap/hdbnsutil_sr_state.j2
+  - id: landscape-host-configuration
+    command: python
+    args: { regex: '/landscapeHostConfiguration\.py --sapcontrol=1$' }
+    template: sap/landscape_host_configuration.j2
+  - id: system-replication-status
+    command: python
+    args: { regex: '/systemReplicationStatus\.py --sapcontrol=1$' }
+    template: sap/system_replication_status.j2
+
+files:
+  - id: hostname
+    path: /etc/hostname
+    template: files/hostname.j2
+  - id: machine-id
+    path: /etc/machine-id
+    template: files/machine_id.j2
+  - id: corosync-conf
+    path: /etc/corosync/corosync.conf
+    template: files/corosync.conf.j2
+  - id: corosync-authkey
+    path: /etc/corosync/authkey
+    template: files/authkey.j2
+    encoding: hex
+    mode: 0o400
+  - id: sysconfig-sbd
+    path: /etc/sysconfig/sbd
+    template: files/sysconfig_sbd.j2
+  - id: sap-default-profile
+    path: "/usr/sap/{{ model.hana.sid }}/SYS/profile/DEFAULT.PFL"
+    template: files/default_pfl.j2
+  - id: sap-instance-profile
+    path: "/usr/sap/{{ model.hana.sid }}/SYS/profile/{{ model.hana.sid }}_HDB{{ model.hana.instance }}_{{ host.name }}"
+    template: files/instance_profile.j2
+  - id: sap-instance-dir
+    path: "/usr/sap/{{ model.hana.sid }}/HDB{{ model.hana.instance }}/hdbenv.sh"
+    template: files/hdbenv.sh.j2
+    mode: 0o755
+  # The agent reads this folder to find the running instance. The name is
+  # <priority>_<http>_<https>_<features>_<status code>_<instance>_<host>.
+  - id: sap-sapcontrol-instance
+    path: "/usr/sap/{{ model.hana.sid }}/SYS/global/sapcontrol/0.3_5{{ model.hana.instance }}13_5{{ model.hana.instance }}14_HDB|HDB_WORKER_2_{{ model.hana.instance }}_{{ host.name }}"
+    template: files/sapcontrol_instance.j2
+  - id: hana-nameserver-ini
+    path: "/usr/sap/{{ model.hana.sid }}/SYS/global/hdb/custom/config/nameserver.ini"
+    template: files/nameserver.ini.j2
+  - id: hana-global-ini
+    path: "/usr/sap/{{ model.hana.sid }}/SYS/global/hdb/custom/config/global.ini"
+    template: files/global.ini.j2
+  - id: hana-databases-lst
+    path: "/usr/sap/{{ model.hana.sid }}/SYS/global/hdb/mdc/databases.lst"
+    template: files/databases.lst.j2
+  - id: sapservices
+    path: /usr/sap/sapservices
+    template: files/sapservices.j2
+
+soap:
+  - id: get-instance-properties
+    operation: GetInstanceProperties
+    template: soap/get_instance_properties.j2
+  - id: get-process-list
+    operation: GetProcessList
+    template: soap/get_process_list.j2
+  - id: get-system-instance-list
+    operation: GetSystemInstanceList
+    template: soap/get_system_instance_list.j2

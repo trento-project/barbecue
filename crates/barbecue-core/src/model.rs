@@ -86,6 +86,17 @@ pub struct FileRule {
     pub hosts: Option<Vec<String>>,
     /// A minijinja expression. The file exists only when it is true.
     pub when: Option<String>,
+    /// How to read the rendered text. `hex` turns a hex string into the raw bytes of the file.
+    #[serde(default)]
+    pub encoding: FileEncoding,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileEncoding {
+    #[default]
+    Text,
+    Hex,
 }
 
 fn default_file_mode() -> u32 {

@@ -1,0 +1,16 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% set nr = extra.instance %}
+<GetSystemInstanceListResponse xmlns="urn:SAPControl">
+  <instance>
+    <item>
+      <hostname>{{ host.name }}</hostname>
+      <instanceNr>{{ nr | int }}</instanceNr>
+      <httpPort>5{{ nr }}13</httpPort>
+      <httpsPort>5{{ nr }}14</httpsPort>
+      <startPriority>0.3</startPriority>
+      <features>HDB|HDB_WORKER</features>
+      <dispstatus>SAPControl-GREEN</dispstatus>
+    </item>
+  </instance>
+</GetSystemInstanceListResponse>

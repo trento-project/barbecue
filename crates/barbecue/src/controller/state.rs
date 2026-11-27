@@ -6,16 +6,14 @@
 use super::soap;
 use anyhow::{Context as _, Result};
 use barbecue_core::api::{
-    AgentSettings, CallKind, CallRecord, ExecRequest, ExecResponse, HostFiles, HostInfo,
-    RenderedFile, StateView,
+    AgentSettings, CallKind, CallRecord, ExecRequest, ExecResponse, HostFiles, HostInfo, StateView,
 };
 use barbecue_core::identity::agent_id;
 use barbecue_core::model::{Patch, Scenario};
 use barbecue_core::patch;
-use barbecue_core::render::{RenderContext, Renderer};
+use barbecue_core::render::Renderer;
 use barbecue_core::rules::override_path;
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
+use barbecue_core::surface::{RenderError, World};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -39,11 +37,13 @@ pub enum ApiError {
     Internal(String),
 }
 
-impl ApiError {
-    fn template(template: &str, error: &anyhow::Error) -> ApiError {
+impl ApiError {}
+
+impl From<RenderError> for ApiError {
+    fn from(e: RenderError) -> ApiError {
         ApiError::Template {
-            template: template.to_string(),
-            error: format!("{error:#}"),
+            template: e.template,
+            error: format!("{:#}", e.error),
         }
     }
 }
@@ -425,47 +425,18 @@ impl Live {
             .collect()
     }
 
-    fn files(&self, host: &str) -> Result<HostFiles, ApiError> {
-        let host_value = self.host_context(host)?;
-        let ctx = RenderContext {
+    fn world(&self) -> World<'_> {
+        World {
+            rules: &self.scenario.rules,
+            renderer: &self.renderer,
             model: &self.model,
-            host: &host_value,
-            args: &[],
             counters: &self.counters,
-            extra: Value::Null,
-        };
-        let mut files = Vec::new();
-        for rule in &self.scenario.rules.files {
-            if rule
-                .hosts
-                .as_ref()
-                .is_some_and(|hosts| !hosts.iter().any(|h| h == host))
-            {
-                continue;
-            }
-            if let Some(when) = &rule.when {
-                let on = self
-                    .renderer
-                    .eval_when(when, &ctx)
-                    .map_err(|e| ApiError::template(&format!("{}:when", rule.id), &e))?;
-                if !on {
-                    continue;
-                }
-            }
-            let path = self
-                .renderer
-                .render_str(&rule.path, &ctx)
-                .map_err(|e| ApiError::template(&format!("{}:path", rule.id), &e))?;
-            let content = self
-                .renderer
-                .render(&rule.template, &ctx)
-                .map_err(|e| ApiError::template(&rule.template, &e))?;
-            files.push(RenderedFile {
-                path,
-                content_b64: STANDARD.encode(content),
-                mode: rule.mode,
-            });
         }
+    }
+
+    fn files(&self, host: &str) -> Result<HostFiles, ApiError> {
+        self.host_object(host)?;
+        let files = self.world().files(host).map_err(ApiError::from)?;
         Ok(HostFiles {
             generation: self.generation,
             identity_generation: self.identity_generation,
@@ -474,7 +445,7 @@ impl Live {
     }
 
     fn exec(&mut self, host: &str, request: ExecRequest) -> Result<ExecResponse, ApiError> {
-        let host_value = self.host_context(host)?;
+        self.host_object(host)?;
         let Some(program) = request.argv.first() else {
             return Err(ApiError::BadRequest("argv is empty".into()));
         };
@@ -518,7 +489,7 @@ impl Live {
             });
         };
 
-        let outcome = self.run_command_rule(&rule, &host_value, &request);
+        let outcome = self.run_command_rule(&rule, host, &request);
         match outcome {
             Ok(stdout) => {
                 self.finish(&rule.effects, &rule.counters)
@@ -556,25 +527,18 @@ impl Live {
     fn run_command_rule(
         &self,
         rule: &barbecue_core::model::CommandRule,
-        host: &Value,
+        host: &str,
         request: &ExecRequest,
     ) -> Result<String, ApiError> {
-        match (&rule.template, &rule.stdout) {
-            (Some(template), _) => {
-                let ctx = RenderContext {
-                    model: &self.model,
-                    host,
-                    args: &request.argv[1..],
-                    counters: &self.counters,
-                    extra: serde_json::json!({"user": request.user, "stdin": request.stdin}),
-                };
-                self.renderer
-                    .render(template, &ctx)
-                    .map_err(|e| ApiError::template(template, &e))
-            }
-            (None, Some(stdout)) => Ok(stdout.clone()),
-            (None, None) => Ok(String::new()),
-        }
+        self.world()
+            .command(
+                rule,
+                host,
+                &request.argv,
+                request.user.as_deref(),
+                request.stdin.as_deref(),
+            )
+            .map_err(ApiError::from)
     }
 
     /// Applies the effects of a rule in order, then increments its counters.
@@ -600,7 +564,7 @@ impl Live {
     }
 
     fn soap(&mut self, host: &str, instance: &str, xml: &str) -> Result<SoapOutcome, ApiError> {
-        let host_value = self.host_context(host)?;
+        self.host_object(host)?;
         let operation = soap::operation(xml).map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
         let summary = format!("{instance} {operation}");
         let rule = self
@@ -614,20 +578,13 @@ impl Live {
             self.calls.push(host, CallKind::Soap, summary, None, None);
             return Ok(SoapOutcome::NoRule(operation));
         };
-        let ctx = RenderContext {
-            model: &self.model,
-            host: &host_value,
-            args: &[],
-            counters: &self.counters,
-            extra: serde_json::json!({"instance": instance, "operation": operation}),
-        };
-        let rendered = self.renderer.render(&rule.template, &ctx);
+        let rendered = self.world().soap(&rule, host, instance, &operation);
         let element = match rendered {
             Ok(element) => element,
             Err(e) => {
                 self.calls
                     .push(host, CallKind::Soap, summary, Some(rule.id), None);
-                return Err(ApiError::template(&rule.template, &e));
+                return Err(ApiError::from(e));
             }
         };
         self.finish(&rule.effects, &[])?;

@@ -153,3 +153,27 @@ fn eval_when_evaluates_expressions() {
     );
     assert!(renderer.eval_when("model.nope", &ctx).is_err());
 }
+
+#[test]
+fn booleans_go_out_as_json() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = json!({"on": true, "list": ["a", 1]});
+    let host = json!({});
+    let counters = BTreeMap::new();
+    let ctx = context(&model, &host, &[], &counters);
+    let out = renderer.render_str("{{ model | tojson }}", &ctx).unwrap();
+    assert_eq!(out, r#"{"list": ["a", 1], "on": true}"#);
+}
+
+#[test]
+fn blocks_leave_no_blank_lines_and_the_last_newline_stays() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = json!({"items": ["a", "b"]});
+    let host = json!({});
+    let counters = BTreeMap::new();
+    let ctx = context(&model, &host, &[], &counters);
+    let out = renderer
+        .render_str("{% for i in model.items %}\n  {% if true %}\n{{ i }}\n  {% endif %}\n{% endfor %}\nend\n", &ctx)
+        .unwrap();
+    assert_eq!(out, "a\nb\nend\n");
+}

@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use md5::{Digest, Md5};
+use minijinja::syntax::SyntaxConfig;
 use minijinja::value::{Serde, Value};
 use minijinja::{Environment, UndefinedBehavior, context};
 use serde_json::Value as Json;
@@ -33,6 +34,15 @@ impl Renderer {
     pub fn new(templates_dir: &Path, scenario_dir: &Path) -> Result<Renderer> {
         let mut env = Environment::new();
         env.set_undefined_behavior(UndefinedBehavior::Strict);
+        // Files and command output are text: block tags leave no blank lines, and a file
+        // that ends with a newline keeps it.
+        env.set_syntax(
+            SyntaxConfig::builder()
+                .trim_blocks(true)
+                .lstrip_blocks(true)
+                .keep_trailing_newline(true)
+                .build()?,
+        );
         env.add_filter("md5_hex", |s: &str| hex::encode(Md5::digest(s.as_bytes())));
         env.add_filter("b64", |s: &str| STANDARD.encode(s.as_bytes()));
         env.add_filter("hex", |s: &str| hex::encode(s.as_bytes()));

@@ -10,5 +10,6 @@ pub mod patch;
 pub mod render;
 pub mod rules;
 pub mod scenario;
+pub mod surface;
 
 pub use anyhow::{Error, Result};

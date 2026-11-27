@@ -1,0 +1,17 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% set sub = model.subscription %}
+{% set registered = {"version": sub.version, "arch": sub.arch, "status": "Registered"} %}
+{{ [
+  {"identifier": sub.product, "version": sub.version, "arch": sub.arch, "status": "Registered",
+   "name": "SUSE Linux Enterprise Server for SAP Applications " ~ sub.arch,
+   "starts_at": "2026-01-15 09:00:00 UTC", "expires_at": "2031-01-15 09:00:00 UTC",
+   "subscription_status": "ACTIVE", "type": "internal"},
+  {"identifier": "sle-ha", "version": sub.version, "arch": sub.arch, "status": "Registered",
+   "name": "SUSE Linux Enterprise High Availability Extension " ~ sub.arch,
+   "starts_at": "2026-01-15 09:00:00 UTC", "expires_at": "2031-01-15 09:00:00 UTC",
+   "subscription_status": "ACTIVE", "type": "internal"},
+  {"identifier": "sle-module-basesystem", "version": sub.version, "arch": sub.arch, "status": "Registered"},
+  {"identifier": "sle-module-server-applications", "version": sub.version, "arch": sub.arch, "status": "Registered"},
+  {"identifier": "sle-module-sap-applications", "version": sub.version, "arch": sub.arch, "status": "Registered"}
+] | tojson(true) }}

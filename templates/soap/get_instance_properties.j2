@@ -1,0 +1,23 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% set nr = extra.instance %}
+<GetInstancePropertiesResponse xmlns="urn:SAPControl">
+  <properties>
+{% for p in [
+  ["SAPSYSTEM", nr],
+  ["SAPSYSTEMNAME", model.hana.sid],
+  ["SAPLOCALHOST", host.name],
+  ["INSTANCE_NAME", "HDB" ~ nr],
+  ["DBServices", "YES"],
+  ["HANA Roles", "worker"],
+  ["Process List", "GetProcessList"],
+  ["Access Points", "GetAccessPointList"]
+] %}
+    <item>
+      <property>{{ p[0] }}</property>
+      <propertytype>{{ "NodeWebmethod" if p[0] in ["Process List", "Access Points"] else "Attribute" }}</propertytype>
+      <value>{{ p[1] }}</value>
+    </item>
+{% endfor %}
+  </properties>
+</GetInstancePropertiesResponse>

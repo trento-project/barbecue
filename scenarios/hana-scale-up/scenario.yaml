@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Two nodes, one Pacemaker cluster, one HANA database with system replication.
+# Machine IDs and the corosync authkey are not pinned: they derive from the scenario
+# name (or from the spec name in a test run), so two specs never share a host.
+name: hana-scale-up
+hosts:
+  - name: node01
+    ip: 10.10.0.11
+    site: Site1
+    sap_instances: ["00"]
+  - name: node02
+    ip: 10.10.0.12
+    site: Site2
+    sap_instances: ["00"]
+cluster:
+  name: hana_cluster
+  nodes: [node01, node02]
+  dc: node01
+  maintenance: false
+  vip: 10.10.0.100
+  corosync:
+    token: 30000
+    consensus: 36000
+    join: 60
+    max_messages: 20
+    token_retransmits_before_loss_const: 10
+  sbd:
+    devices: [/dev/vdb]
+    watchdog_timeout: 5
+    allocate_timeout: 2
+    loop_timeout: 1
+    msgwait_timeout: 10
+hana:
+  sid: PRD
+  instance: "00"
+  landscape_id: prd-landscape-1
+  version: 2.00.080.00.1767910122
+  primary: node01
+  secondary: node02
+  sr_mode: sync
+  operation_mode: logreplay
+  # SOK or SFAIL
+  sr_status: SOK
+saptune:
+  version: "3.1.2"
+  solution: HANA
+  compliant: true
+  notes: ["941735", "1771258", "2684254", "1680803"]
+subscription:
+  product: SLES_SAP
+  version: "16.0"
+  arch: x86_64
+provider: kvm

@@ -1,0 +1,18 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% import "lib/macros.j2" as m %}
+{% set hana = model.hana %}
+{% set primary = host.name == hana.primary %}
+{% set site = m.site_of(model.hosts, host.name) %}
+[system_replication]
+mode = {{ "primary" if primary else hana.sr_mode }}
+actual_mode = {{ "primary" if primary else hana.sr_mode }}
+site_id = {{ m.site_nr(site) }}
+site_name = {{ site }}
+{% if not primary %}
+operation_mode = {{ hana.operation_mode }}
+{% endif %}
+
+[persistence]
+basepath_datavolumes = /hana/data/{{ hana.sid }}
+basepath_logvolumes = /hana/log/{{ hana.sid }}

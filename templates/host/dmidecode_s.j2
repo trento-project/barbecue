@@ -1,0 +1,4 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% import "host/_dmi.j2" as dmi %}
+{{ dmi.table[model.provider][args[1]] }}

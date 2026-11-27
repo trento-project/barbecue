@@ -1,0 +1,10 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+SAPSYSTEMNAME={{ model.hana.sid }}
+SAPGLOBALHOST={{ host.name }}
+SAPFQDN={{ host.name }}
+SAPDBHOST={{ host.name }}
+dbs/hdb/dbname={{ model.hana.sid }}
+dbs/hdb/schema=SAPABAP1
+rdisp/msp/msserv=
+rdisp/msserv_internal=3900

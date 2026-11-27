@@ -155,6 +155,7 @@ dependencies = [
  "hex",
  "md-5",
  "minijinja",
+ "quick-xml",
  "regex",
  "serde",
  "serde_json",

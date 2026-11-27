@@ -1,0 +1,5 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% set sid = model.hana.sid %}
+{% set nr = model.hana.instance %}
+LD_LIBRARY_PATH=/usr/sap/{{ sid }}/HDB{{ nr }}/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/{{ sid }}/HDB{{ nr }}/exe/sapstartsrv pf=/usr/sap/{{ sid }}/SYS/profile/{{ sid }}_HDB{{ nr }}_{{ host.name }} -D -u {{ sid | lower }}adm

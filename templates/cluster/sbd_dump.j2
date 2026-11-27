@@ -1,0 +1,15 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% set dev = args[1] %}
+{% set sbd = model.cluster.sbd %}
+{% set h = (model.cluster.name ~ ":" ~ dev) | md5_hex %}
+==Dumping header on disk {{ dev }}
+Header version     : 2.1
+UUID               : {{ h[0:8] }}-{{ h[8:12] }}-{{ h[12:16] }}-{{ h[16:20] }}-{{ h[20:32] }}
+Number of slots    : 255
+Sector size        : 512
+Timeout (watchdog) : {{ sbd.watchdog_timeout }}
+Timeout (allocate) : {{ sbd.allocate_timeout }}
+Timeout (loop)     : {{ sbd.loop_timeout }}
+Timeout (msgwait)  : {{ sbd.msgwait_timeout }}
+==Header on disk {{ dev }} is dumped

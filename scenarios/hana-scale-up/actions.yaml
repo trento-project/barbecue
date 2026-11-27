@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The secondary takes over: the roles swap and the DC moves with the new primary.
+failover:
+  - set: { path: hana.primary, value: node02 }
+  - set: { path: hana.secondary, value: node01 }
+  - set: { path: cluster.dc, value: node02 }
+
+# System replication stops working. The cluster shows it as SFAIL.
+sr-broken:
+  - set: { path: hana.sr_status, value: SFAIL }
+
+# Placeholder: Task 7 sets the final value, the one the chosen check rejects.
+corosync-token-drift:
+  - set: { path: cluster.corosync.token, value: 5000 }

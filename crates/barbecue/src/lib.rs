@@ -4,3 +4,4 @@
 //! The barbecue controller, and later the CLI, the test runner and the TUI.
 
 pub mod controller;
+pub mod render_cmd;

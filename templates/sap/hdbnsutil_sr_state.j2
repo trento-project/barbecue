@@ -1,0 +1,36 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% import "lib/macros.j2" as m %}
+{% set hana = model.hana %}
+{% set primary = host.name == hana.primary %}
+{% set peer = hana.secondary if primary else hana.primary %}
+{% set my_site = m.site_of(model.hosts, host.name) %}
+{% set peer_site = m.site_of(model.hosts, peer) %}
+{% set primary_site = my_site if primary else peer_site %}
+{% set secondary_site = peer_site if primary else my_site %}
+SAPCONTROL-OK: <begin>
+online=true
+mode={{ "primary" if primary else hana.sr_mode }}
+operation mode={{ "primary" if primary else hana.operation_mode }}
+site id={{ m.site_nr(my_site) }}
+site name={{ my_site }}
+isSource={{ "true" if primary else "false" }}
+isConsumer={{ "false" if primary else "true" }}
+hasConsumers={{ "true" if primary else "false" }}
+isTakeoverActive=false
+isPrimarySuspended=false
+{% if not primary %}
+active primary site={{ m.site_nr(primary_site) }}
+primary masters={{ hana.primary }}
+{% endif %}
+mapping/{{ hana.primary }}={{ primary_site }}/{{ hana.primary }}
+mapping/{{ hana.primary }}={{ secondary_site }}/{{ hana.secondary }}
+siteTier/{{ primary_site }}={{ m.site_nr(primary_site) }}
+siteTier/{{ secondary_site }}={{ m.site_nr(secondary_site) }}
+siteReplicationMode/{{ primary_site }}=primary
+siteReplicationMode/{{ secondary_site }}={{ hana.sr_mode }}
+siteOperationMode/{{ primary_site }}=primary
+siteOperationMode/{{ secondary_site }}={{ hana.operation_mode }}
+siteMapping/{{ primary_site }}={{ secondary_site }}
+SAPCONTROL-OK: <end>
+done.

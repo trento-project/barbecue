@@ -1,0 +1,7 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+Cluster Summary:
+  * Stack: corosync (Pacemaker is running)
+  * Current DC: {{ model.cluster.dc }} - partition with quorum
+  * {{ model.cluster.nodes | length }} nodes configured
+  * 4 resource instances configured

@@ -1,0 +1,11 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{# What dmidecode reports for each provider. The cloud discovery of the agent reads these. #}
+{% set table = {
+  "kvm": {"chassis-asset-tag": "Not Specified", "system-version": "pc-i440fx-9.2", "system-manufacturer": "QEMU", "bios-vendor": "SeaBIOS", "product": "Standard PC (i440FX + PIIX, 1996)"},
+  "vmware": {"chassis-asset-tag": "No Asset Tag", "system-version": "None", "system-manufacturer": "VMware, Inc.", "bios-vendor": "Phoenix Technologies LTD", "product": "VMware Virtual Platform"},
+  "aws": {"chassis-asset-tag": "Not Specified", "system-version": "Not Specified", "system-manufacturer": "Amazon EC2", "bios-vendor": "Amazon EC2", "product": "m5.2xlarge"},
+  "gcp": {"chassis-asset-tag": "Not Specified", "system-version": "Not Specified", "system-manufacturer": "Google", "bios-vendor": "Google", "product": "Google Compute Engine"},
+  "azure": {"chassis-asset-tag": "7783-7084-3265-9085-8269-3286-77", "system-version": "7.0", "system-manufacturer": "Microsoft Corporation", "bios-vendor": "Microsoft Corporation", "product": "Virtual Machine"},
+  "nutanix": {"chassis-asset-tag": "Nutanix", "system-version": "AHV", "system-manufacturer": "Nutanix", "bios-vendor": "SeaBIOS", "product": "AHV"}
+} %}

@@ -1,0 +1,9 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{# Small helpers. A macro cannot see the model, so every macro takes what it needs. #}
+{# The 1-based position of a node name in the cluster node list: the node id. #}
+{% macro node_id(nodes, name) %}{% for n in nodes %}{% if n == name %}{{ loop.index }}{% endif %}{% endfor %}{% endmacro %}
+{# The HANA site name of a host, for example Site1. #}
+{% macro site_of(hosts, name) %}{% for h in hosts %}{% if h.name == name %}{{ h.site }}{% endif %}{% endfor %}{% endmacro %}
+{# The number at the end of a site name: Site1 -> 1. #}
+{% macro site_nr(site) %}{{ site | replace("Site", "") }}{% endmacro %}

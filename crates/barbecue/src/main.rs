@@ -3,6 +3,7 @@
 
 use anyhow::Result;
 use barbecue::controller::{self, Config};
+use barbecue::render_cmd;
 use clap::{Args, Parser, Subcommand};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -22,6 +23,42 @@ struct Cli {
 enum Command {
     /// Run the controller: the HTTP service that owns the state of a scenario.
     Controller(ControllerArgs),
+    /// Print what a host answers to a command, a file read or a SOAP call.
+    Render(RenderCmdArgs),
+}
+
+#[derive(Args)]
+struct RenderCmdArgs {
+    /// The scenario folder.
+    #[arg(long)]
+    scenario: PathBuf,
+    /// The shared template library. Defaults to `templates/` beside `scenarios/`.
+    #[arg(long)]
+    templates: Option<PathBuf>,
+    /// Seed of the host identities. Defaults to the scenario name.
+    #[arg(long)]
+    salt: Option<String>,
+    /// The host to render for.
+    #[arg(long)]
+    host: String,
+    /// A command line, for example "crm_mon -X --inactive".
+    #[arg(long)]
+    command: Option<String>,
+    /// The user that `su` runs the command as, for example prdadm.
+    #[arg(long)]
+    user: Option<String>,
+    /// Print every file of the host.
+    #[arg(long)]
+    files: bool,
+    /// Print the reply to a SAPControl operation, for example GetProcessList.
+    #[arg(long)]
+    soap: Option<String>,
+    /// The SAP instance number for --soap.
+    #[arg(long, default_value = "00")]
+    instance: String,
+    /// An action to apply first. Repeat it for more than one.
+    #[arg(long = "action")]
+    actions: Vec<String>,
 }
 
 #[derive(Args)]
@@ -55,6 +92,21 @@ async fn main() -> Result<()> {
         )
         .init();
     match Cli::parse().command {
+        Command::Render(args) => {
+            render_cmd::run(render_cmd::RenderArgs {
+                scenario: args.scenario,
+                templates: args.templates,
+                salt: args.salt,
+                host: args.host,
+                command: args.command,
+                user: args.user,
+                files: args.files,
+                soap: args.soap,
+                instance: args.instance,
+                actions: args.actions,
+            })
+            .await
+        }
         Command::Controller(args) => {
             controller::run(Config {
                 scenario: args.scenario,

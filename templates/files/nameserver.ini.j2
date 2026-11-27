@@ -1,0 +1,6 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+[landscape]
+id = {{ model.hana.landscape_id }}
+master = {{ model.hana.primary }}:3{{ model.hana.instance }}01
+worker = {{ host.name }}
