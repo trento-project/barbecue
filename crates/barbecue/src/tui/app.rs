@@ -11,6 +11,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -18,6 +20,8 @@ use time::format_description::well_known::Rfc3339;
 const CALL_LIMIT: usize = 2000;
 /// Trento is asked on every Nth refresh: its API is slower than the controller.
 const TRENTO_EVERY: u64 = 5;
+/// How long one refresh may take.
+const BUDGET: Duration = Duration::from_secs(5);
 
 pub struct Settings {
     /// The folder that holds the scenario folders.
@@ -35,9 +39,9 @@ pub enum Mode {
 }
 
 pub struct App {
-    client: ControllerClient,
+    client: Arc<ControllerClient>,
     settings: Settings,
-    trento: Option<Trento>,
+    trento: Option<Arc<Trento>>,
     state: Option<StateView>,
     hosts: Vec<HostInfo>,
     calls: Vec<CallRecord>,
@@ -60,7 +64,7 @@ pub struct App {
 impl App {
     pub fn new(client: ControllerClient, settings: Settings) -> App {
         App {
-            client,
+            client: Arc::new(client),
             settings,
             trento: None,
             state: None,
@@ -82,7 +86,7 @@ impl App {
     }
 
     pub fn set_trento(&mut self, trento: Trento) {
-        self.trento = Some(trento);
+        self.trento = Some(Arc::new(trento));
     }
 
     pub fn should_quit(&self) -> bool {
@@ -169,48 +173,50 @@ impl App {
         Some((self.now - at).whole_seconds().max(0))
     }
 
-    /// Reads the controller, and Trento now and then. A failure becomes the error line and
-    /// the last good data stays on screen.
-    pub async fn refresh(&mut self) {
-        self.now = OffsetDateTime::now_utc();
-        match self.read_controller().await {
-            Ok(()) => self.error = None,
-            Err(e) => self.error = Some(format!("controller: {e:#}")),
+    /// What a refresh needs, owned, so it can run in a task while the keys stay live.
+    pub fn request(&self) -> Request {
+        Request {
+            client: Arc::clone(&self.client),
+            trento: self
+                .trento
+                .clone()
+                .filter(|_| self.refreshes.is_multiple_of(TRENTO_EVERY)),
+            after: self.calls.last().map(|c| c.seq),
         }
-        if self.refreshes.is_multiple_of(TRENTO_EVERY) {
-            self.read_trento().await;
-        }
-        self.refreshes += 1;
     }
 
-    async fn read_controller(&mut self) -> anyhow::Result<()> {
-        let state = self.client.state().await?;
-        self.hosts = self.client.hosts().await?;
-        let query = CallQuery {
-            after: self.calls.last().map(|c| c.seq),
-            ..CallQuery::default()
+    /// Takes in the result of a `Request`. A failure becomes the error line and the last
+    /// good data stays on screen.
+    pub fn apply(&mut self, fetched: anyhow::Result<Fetched>) {
+        self.now = OffsetDateTime::now_utc();
+        self.refreshes += 1;
+        let fetched = match fetched {
+            Ok(fetched) => fetched,
+            Err(e) => {
+                self.error = Some(format!("controller: {e:#}"));
+                return;
+            }
         };
-        self.calls.extend(self.client.calls(&query).await?);
+        self.error = None;
+        let last = self.calls.last().map(|c| c.seq);
+        self.calls
+            .extend(fetched.calls.into_iter().filter(|c| Some(c.seq) > last));
         if self.calls.len() > CALL_LIMIT {
             self.calls.drain(..self.calls.len() - CALL_LIMIT);
         }
-        self.load_scenario_files(&state.scenario);
-        self.state = Some(state);
-        Ok(())
+        self.hosts = fetched.hosts;
+        if let Some(heartbeats) = fetched.heartbeats {
+            self.heartbeats = heartbeats;
+        }
+        self.load_scenario_files(&fetched.state.scenario);
+        self.state = Some(fetched.state);
     }
 
-    async fn read_trento(&mut self) {
-        let Some(trento) = &self.trento else { return };
-        if let Ok(hosts) = trento.hosts().await {
-            self.heartbeats = hosts
-                .iter()
-                .filter_map(|h| {
-                    let id = h.get("id").and_then(Value::as_str)?;
-                    let beat = h.get("heartbeat").and_then(Value::as_str)?;
-                    Some((id.to_string(), beat.to_string()))
-                })
-                .collect();
-        }
+    /// Reads the controller, and Trento now and then, and waits for it. The event loop uses
+    /// `request` and `apply` instead, so a slow controller never blocks a key.
+    pub async fn refresh(&mut self) {
+        let fetched = self.request().run().await;
+        self.apply(fetched);
     }
 
     /// Reads `actions.yaml` and the summary rows once per scenario.
@@ -309,4 +315,56 @@ fn read_action_names(file: &Path) -> Option<Vec<String>> {
             .filter_map(|k| k.as_str().map(str::to_string))
             .collect(),
     )
+}
+
+/// One read of the controller, and of Trento when it is due.
+pub struct Request {
+    client: Arc<ControllerClient>,
+    trento: Option<Arc<Trento>>,
+    after: Option<u64>,
+}
+
+pub struct Fetched {
+    state: StateView,
+    hosts: Vec<HostInfo>,
+    calls: Vec<CallRecord>,
+    heartbeats: Option<BTreeMap<String, String>>,
+}
+
+impl Request {
+    /// Gives up after `BUDGET`: the client's own timeouts are much longer.
+    pub async fn run(self) -> anyhow::Result<Fetched> {
+        tokio::time::timeout(BUDGET, self.read())
+            .await
+            .map_err(|_| anyhow::anyhow!("no answer within {}s", BUDGET.as_secs()))?
+    }
+
+    async fn read(self) -> anyhow::Result<Fetched> {
+        let state = self.client.state().await?;
+        let hosts = self.client.hosts().await?;
+        let query = CallQuery {
+            after: self.after,
+            ..CallQuery::default()
+        };
+        let calls = self.client.calls(&query).await?;
+        let heartbeats = match &self.trento {
+            Some(trento) => trento.hosts().await.ok().map(|hosts| {
+                hosts
+                    .iter()
+                    .filter_map(|h| {
+                        let id = h.get("id").and_then(Value::as_str)?;
+                        let beat = h.get("heartbeat").and_then(Value::as_str)?;
+                        Some((id.to_string(), beat.to_string()))
+                    })
+                    .collect()
+            }),
+            None => None,
+        };
+        Ok(Fetched {
+            state,
+            hosts,
+            calls,
+            heartbeats,
+        })
+    }
 }

@@ -303,10 +303,81 @@ fn summary_rows_from_config_and_fallback() {
 
 #[tokio::test]
 async fn summary_flag_overrides_the_scenario_file() {
+    let mut f = fixture().await;
     let dir = TempDir::new().unwrap();
     let file = dir.path().join("mine.yaml");
     write(&file, "- {label: Cluster, path: cluster.name}\n");
-    let rows = summary::load(&file).unwrap();
-    assert_eq!(rows[0].label, "Cluster");
-    assert!(summary::load(&dir.path().join("absent.yaml")).is_err());
+    f.app = App::new(
+        ControllerClient::new(&f.base, None).unwrap(),
+        Settings {
+            scenarios_root: f._dir.path().to_path_buf(),
+            summary_file: Some(file),
+            trento_url: None,
+        },
+    );
+    f.app.refresh().await;
+    let screen = render(&f.app);
+    // The override wins over tui.yaml of the scenario, which has a DC row.
+    let line = screen.lines().find(|l| l.contains("Cluster  ")).unwrap();
+    assert!(line.contains("hana_cluster"), "{line}");
+    assert!(!screen.contains("First node"), "{screen}");
+}
+
+#[tokio::test]
+async fn a_missing_summary_file_is_reported_and_falls_back() {
+    let mut f = fixture().await;
+    f.app = App::new(
+        ControllerClient::new(&f.base, None).unwrap(),
+        Settings {
+            scenarios_root: f._dir.path().to_path_buf(),
+            summary_file: Some(f._dir.path().join("absent.yaml")),
+            trento_url: None,
+        },
+    );
+    f.app.refresh().await;
+    let screen = render(&f.app);
+    assert!(screen.contains("absent.yaml"), "{screen}");
+    assert!(screen.contains("cluster.dc = node01"), "{screen}");
+}
+
+/// A controller that accepts connections and never answers.
+async fn hanging_controller() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            held.push(socket);
+        }
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn keys_stay_responsive_while_the_controller_hangs() {
+    let base = hanging_controller().await;
+    let mut app = App::new(
+        ControllerClient::new(&base, None).unwrap(),
+        Settings {
+            scenarios_root: std::env::temp_dir(),
+            summary_file: None,
+            trento_url: None,
+        },
+    );
+    let mut terminal = Terminal::new(TestBackend::new(150, 36)).unwrap();
+    let (keys, events) = tokio::sync::mpsc::unbounded_channel();
+    let quit = tokio::spawn(async move {
+        // Longer than a tick, so a refresh is in flight when the key arrives.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        keys.send(crossterm::event::Event::Key(press(KeyCode::Char('q'))))
+            .unwrap();
+        keys
+    });
+    let run = barbecue::tui::run_loop(&mut terminal, &mut app, events, Duration::from_millis(50));
+    tokio::time::timeout(Duration::from_secs(2), run)
+        .await
+        .expect("q was not handled while the refresh hung")
+        .unwrap();
+    assert!(app.should_quit());
+    drop(quit);
 }

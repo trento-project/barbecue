@@ -14,6 +14,8 @@ use anyhow::{Context, Result};
 use app::{App, Settings};
 use clap::Args;
 use crossterm::event::{self, Event, KeyEventKind};
+use ratatui::Terminal;
+use ratatui::backend::Backend;
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -58,7 +60,7 @@ pub async fn run(args: TuiArgs) -> Result<()> {
 
 async fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> Result<()> {
     // crossterm reads the keyboard with a blocking call: keep it on its own thread.
-    let (keys, mut key_events) = mpsc::unbounded_channel();
+    let (keys, events) = mpsc::unbounded_channel();
     std::thread::spawn(move || {
         while let Ok(event) = event::read() {
             if keys.send(event).is_err() {
@@ -66,13 +68,40 @@ async fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> R
             }
         }
     });
-    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    run_loop(terminal, app, events, Duration::from_secs(1)).await
+}
+
+/// Draws, reads keys and refreshes every `period`.
+pub async fn run_loop<B: Backend>(
+    terminal: &mut Terminal<B>,
+    app: &mut App,
+    mut events: mpsc::UnboundedReceiver<Event>,
+    period: Duration,
+) -> Result<()> {
+    let mut tick = tokio::time::interval(period);
     tick.tick().await;
+    // The refresh runs in its own task: a slow controller must not hold back a key.
+    let (done, mut results) = mpsc::unbounded_channel();
+    let mut in_flight = false;
     while !app.should_quit() {
-        terminal.draw(|frame| ui::draw(frame, app))?;
+        terminal
+            .draw(|frame| ui::draw(frame, app))
+            .map_err(|e| anyhow::anyhow!("drawing: {e}"))?;
         tokio::select! {
-            _ = tick.tick() => app.refresh().await,
-            Some(event) = key_events.recv() => {
+            _ = tick.tick(), if !in_flight => {
+                in_flight = true;
+                let request = app.request();
+                let done = done.clone();
+                tokio::spawn(async move {
+                    // The receiver is gone when the TUI quits.
+                    let _ = done.send(request.run().await);
+                });
+            }
+            Some(fetched) = results.recv() => {
+                in_flight = false;
+                app.apply(fetched);
+            }
+            Some(event) = events.recv() => {
                 if let Event::Key(key) = event
                     && key.kind == KeyEventKind::Press
                 {
