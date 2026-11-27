@@ -5,7 +5,7 @@
 {{ {
   "$schema": "file:///usr/share/saptune/schemas/1.0/saptune_status.schema.json",
   "publish time": "2026-11-27 09:12:41.000",
-  "argv": "saptune --format json status",
+  "argv": (["saptune"] + args) | join(" "),
   "pid": 6593,
   "command": "status",
   "exit code": 0 if s.compliant else 1,

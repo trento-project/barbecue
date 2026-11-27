@@ -33,6 +33,11 @@ commands:
     command: sbd
     args: { regex: '^-d \S+ list$' }
     template: cluster/sbd_list.j2
+  # The corosync-cmapctl gatherer of the checks reads the runtime configuration.
+  - id: corosync-cmapctl
+    command: corosync-cmapctl
+    args: { exact: ["-b"] }
+    template: cluster/corosync_cmapctl.j2
 
   # --- Host, cloud provider, subscription, saptune ----------------------------
   - id: dmidecode-string
@@ -54,9 +59,10 @@ commands:
     command: rpm
     args: { exact: ["-q", "--qf", "%{VERSION}", "saptune"] }
     template: host/rpm_saptune_version.j2
+  # Discovery runs `status`, the saptune gatherer of the checks `status --non-compliance-check`.
   - id: saptune-status
     command: saptune
-    args: { exact: ["--format", "json", "status"] }
+    args: { regex: '^--format json status( --non-compliance-check)?$' }
     template: host/saptune_status.json.j2
 
   # --- SAP, run through `su -lc` as <sid>adm -----------------------------------

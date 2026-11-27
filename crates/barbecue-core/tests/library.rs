@@ -438,3 +438,139 @@ fn the_primary_site_is_tier_one() {
         }
     }
 }
+
+// --- Increment B: the checks listed in docs/checks-coverage.md ----------------------------
+
+/// What `corosync-cmapctl -b` prints, split the way agent v3.2.0 splits it
+/// (`corosyncCmapctlOutputToMap`): the key is the text before " (", the value the text after "= ".
+fn cmapctl(f: &Fixture, host: &str) -> BTreeMap<String, String> {
+    let out = f.run(host, &["corosync-cmapctl", "-b"], None);
+    out.lines()
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let (key, _) = l
+                .split_once(" (")
+                .unwrap_or_else(|| panic!("no type: {l:?}"));
+            let (_, value) = l
+                .split_once("= ")
+                .unwrap_or_else(|| panic!("no value: {l:?}"));
+            (key.to_string(), value.to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn golden_node01_corosync_cmapctl() {
+    let f = Fixture::new();
+    golden(
+        "node01_corosync_cmapctl.txt",
+        &f.run("node01", &["corosync-cmapctl", "-b"], None),
+    );
+}
+
+/// The agent panics on a line without "= ", and on a key that is both a value and the prefix
+/// of other keys (its forced type assertion to a map fails).
+#[test]
+fn corosync_cmapctl_parses_like_the_agent() {
+    let f = Fixture::new();
+    for host in ["node01", "node02"] {
+        let out = f.run(host, &["corosync-cmapctl", "-b"], None);
+        let mut keys = Vec::new();
+        for line in out.lines() {
+            let (key, rest) = line
+                .split_once(" (")
+                .unwrap_or_else(|| panic!("{host}: no type: {line:?}"));
+            assert!(!key.contains(' '), "{host}: space in key {key:?}");
+            let (kind, value) = rest
+                .split_once(") = ")
+                .unwrap_or_else(|| panic!("{host}: no value: {line:?}"));
+            assert!(
+                ["u8", "u16", "u32", "u64", "str"].contains(&kind),
+                "{host}: type {kind:?} in {line:?}"
+            );
+            assert!(!value.contains("= "), "{host}: the agent cuts {line:?}");
+            keys.push(key.to_string());
+        }
+        for key in &keys {
+            let prefix = format!("{key}.");
+            assert!(
+                !keys.iter().any(|other| other.starts_with(&prefix)),
+                "{host}: {key} is a value and a map"
+            );
+        }
+        let mut unique = keys.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), keys.len(), "{host}: a key repeats");
+    }
+}
+
+#[test]
+fn corosync_cmapctl_follows_the_model() {
+    let f = Fixture::new();
+    let corosync = &f.model["cluster"]["corosync"];
+    for (host, pos) in [("node01", "0"), ("node02", "1")] {
+        let map = cmapctl(&f, host);
+        for key in [
+            "token",
+            "consensus",
+            "join",
+            "max_messages",
+            "token_retransmits_before_loss_const",
+        ] {
+            assert_eq!(
+                map[&format!("runtime.config.totem.{key}")],
+                corosync[key].to_string(),
+                "{host}: runtime {key}"
+            );
+            assert_eq!(
+                map[&format!("totem.{key}")],
+                corosync[key].to_string(),
+                "{host}: {key}"
+            );
+        }
+        assert_eq!(map["totem.transport"], "udpu");
+        assert_eq!(map["totem.cluster_name"], "hana_cluster");
+        assert_eq!(map["nodelist.local_node_pos"], pos, "{host}");
+        assert_eq!(map["nodelist.node.0.ring0_addr"], "172.31.0.11");
+        assert_eq!(map["nodelist.node.1.ring0_addr"], "172.31.0.12");
+        assert_eq!(map["quorum.two_node"], "1");
+    }
+}
+
+#[test]
+fn every_command_of_increment_b_has_a_rule() {
+    let f = Fixture::new();
+    for argv in [
+        &["corosync-cmapctl", "-b"][..],
+        &[
+            "saptune",
+            "--format",
+            "json",
+            "status",
+            "--non-compliance-check",
+        ][..],
+        &["/usr/sbin/cibadmin", "--query", "--local"][..],
+        &["/usr/sbin/sbd", "-d", "/dev/vdb", "dump"][..],
+    ] {
+        let out = f.run("node01", argv, None);
+        assert!(!out.trim().is_empty(), "{argv:?} printed nothing");
+    }
+}
+
+#[test]
+fn the_saptune_gatherer_reads_the_status_json() {
+    let f = Fixture::new();
+    let argv = [
+        "saptune",
+        "--format",
+        "json",
+        "status",
+        "--non-compliance-check",
+    ];
+    let out = f.run("node01", &argv, None);
+    let json: serde_json::Value =
+        serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}\n{out}"));
+    assert_eq!(json["argv"], argv.join(" "));
+    assert_eq!(json["result"]["Solution enabled"][0], "HANA");
+}
