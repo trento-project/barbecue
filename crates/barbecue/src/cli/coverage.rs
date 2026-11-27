@@ -430,13 +430,16 @@ pub async fn run(args: CoverageArgs) -> i32 {
     }
 }
 
-/// A folder that is removed when it goes out of scope.
-struct ScratchDir(PathBuf);
-
-impl Drop for ScratchDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// A new private folder for the catalog of a checks image: a random name that did not
+/// exist before, mode 0700. Dropping it removes the folder.
+pub fn scratch_dir() -> Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt;
+    // tempfile leaves the mode to the umask, often 0755.
+    tempfile::Builder::new()
+        .prefix("barbecue-checks-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .context("creating a temporary folder")
 }
 
 async fn coverage(args: CoverageArgs) -> Result<i32> {
@@ -444,11 +447,9 @@ async fn coverage(args: CoverageArgs) -> Result<i32> {
     let checks_dir = match (&args.checks, &args.checks_image) {
         (Some(dir), _) => dir.clone(),
         (None, Some(image)) => {
-            let dir = std::env::temp_dir().join(format!("barbecue-checks-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-            let dir = scratch.insert(ScratchDir(dir));
-            catalog_from_image(image, &dir.0)?;
-            dir.0.clone()
+            let dir = scratch.insert(scratch_dir()?);
+            catalog_from_image(image, dir.path())?;
+            dir.path().to_path_buf()
         }
         (None, None) => bail!("pass --checks <dir> or --checks-image <image>"),
     };

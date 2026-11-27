@@ -329,3 +329,28 @@ fn gather_runs_the_agent_through_compose_exec() {
         Some("ascsers_cluster@v1")
     );
 }
+
+#[test]
+fn the_scratch_folder_is_private_unique_and_removed_on_drop() {
+    use std::os::unix::fs::PermissionsExt;
+    let a = barbecue::cli::coverage::scratch_dir().unwrap();
+    let b = barbecue::cli::coverage::scratch_dir().unwrap();
+    assert_ne!(a.path(), b.path());
+    for dir in [&a, &b] {
+        let name = dir
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(name.starts_with("barbecue-checks-"), "{name}");
+        let mode = std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "{}", dir.path().display());
+    }
+    let (path_a, path_b) = (a.path().to_path_buf(), b.path().to_path_buf());
+    drop(a);
+    assert!(!path_a.exists());
+    assert!(path_b.exists());
+    drop(b);
+    assert!(!path_b.exists());
+}
