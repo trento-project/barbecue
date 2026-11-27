@@ -20,6 +20,10 @@ pub struct Options {
     /// How long an `act` or `patch` step waits for every host to apply the new files.
     pub sync_timeout: Duration,
     pub sync_every: Duration,
+    /// How long `select_checks` waits for web to store the selection, and how long
+    /// `start_checks` retries web's "no checks selected" answer, and how often they look.
+    pub checks_timeout: Duration,
+    pub checks_every: Duration,
     pub fail_fast: bool,
     /// Run only the specs whose name or file contains this text, ignoring case.
     pub filter: Option<String>,
@@ -34,6 +38,8 @@ impl Default for Options {
             setup_every: Duration::from_secs(2),
             sync_timeout: Duration::from_secs(10),
             sync_every: Duration::from_millis(100),
+            checks_timeout: Duration::from_secs(10),
+            checks_every: Duration::from_millis(250),
             fail_fast: false,
             filter: None,
             progress: false,
@@ -158,6 +164,8 @@ impl<'a> Runner<'a> {
             trento: self.trento,
             sync_timeout: self.options.sync_timeout,
             sync_every: self.options.sync_every,
+            checks_timeout: self.options.checks_timeout,
+            checks_every: self.options.checks_every,
         };
         let mut steps = Vec::new();
         let mut status = Status::Passed;
