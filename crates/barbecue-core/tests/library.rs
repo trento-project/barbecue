@@ -375,3 +375,66 @@ fn saptune_virtualization_follows_the_provider() {
         assert_eq!(json["result"]["virtualization"], expected, "{provider}");
     }
 }
+
+/// Web 3.2.0 rejects a SAP system discovery whose SystemReplication has no `local_site_id`
+/// (`sap_system_discovery_payload.ex`). A secondary reports its own site, as in web's fixture
+/// `test/fixtures/discovery/sap_system_discovery_database_secondary.json`.
+#[test]
+fn the_secondary_reports_its_local_site() {
+    let script = "/usr/sap/PRD/HDB00/exe/python_support/systemReplicationStatus.py";
+    for (fixture, secondary, primary, own, source) in [
+        (Fixture::new(), "node02", "node01", "2", "1"),
+        (Fixture::new().act("failover"), "node01", "node02", "1", "2"),
+    ] {
+        let out = fixture.run(
+            secondary,
+            &["python", script, "--sapcontrol=1"],
+            Some("prdadm"),
+        );
+        let pairs: BTreeMap<&str, &str> = out.lines().filter_map(|l| l.split_once('=')).collect();
+        assert_eq!(pairs.get("local_site_id"), Some(&own), "{secondary}: {out}");
+        assert_eq!(
+            pairs.get(format!("site/{own}/SOURCE_SITE_ID").as_str()),
+            Some(&source)
+        );
+        assert_eq!(
+            pairs.get(format!("site/{own}/PRIMARY_MASTERS").as_str()),
+            Some(&primary)
+        );
+        assert_eq!(
+            pairs.get(format!("site/{own}/REPLICATION_MODE").as_str()),
+            Some(&"SYNC")
+        );
+        assert!(!pairs.contains_key("overall_replication_status"), "{out}");
+    }
+}
+
+/// The tier is the place in the replication chain, not the site number: the primary site is
+/// tier 1 and its secondary tier 2, also after a failover.
+#[test]
+fn the_primary_site_is_tier_one() {
+    for (fixture, primary_site, secondary_site) in [
+        (Fixture::new(), "Site1", "Site2"),
+        (Fixture::new().act("failover"), "Site2", "Site1"),
+    ] {
+        for host in ["node01", "node02"] {
+            let out = fixture.run(
+                host,
+                &[
+                    "/usr/sap/PRD/HDB00/exe/hdbnsutil",
+                    "-sr_state",
+                    "-sapcontrol=1",
+                ],
+                Some("prdadm"),
+            );
+            assert!(
+                out.contains(&format!("\nsiteTier/{primary_site}=1\n")),
+                "{host}: {out}"
+            );
+            assert!(
+                out.contains(&format!("\nsiteTier/{secondary_site}=2\n")),
+                "{host}: {out}"
+            );
+        }
+    }
+}

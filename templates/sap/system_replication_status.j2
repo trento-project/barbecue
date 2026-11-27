@@ -4,7 +4,19 @@
 {% set hana = model.hana %}
 {% set nr = hana.instance %}
 {% if host.name != hana.primary %}
+{# A secondary reports only its own site. Web needs local_site_id (keys as in web's fixture
+   test/fixtures/discovery/sap_system_discovery_database_secondary.json). #}
+{% set my_site = m.site_of(model.hosts, host.name) %}
+{% set primary_site = m.site_of(model.hosts, hana.primary) %}
+{% set own = m.site_nr(my_site) %}
 this system is either not running or not primary system replication site
+SAPCONTROL-OK: <begin>
+local_site_id={{ own }}
+site/{{ own }}/SITE_NAME={{ my_site }}
+site/{{ own }}/SOURCE_SITE_ID={{ m.site_nr(primary_site) }}
+site/{{ own }}/PRIMARY_MASTERS={{ hana.primary }}
+site/{{ own }}/REPLICATION_MODE={{ hana.sr_mode | upper }}
+SAPCONTROL-OK: <end>
 {% else %}
 {% set ok = hana.sr_status == "SOK" %}
 {% set my_site = m.site_of(model.hosts, host.name) %}

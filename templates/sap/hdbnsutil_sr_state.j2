@@ -27,8 +27,8 @@ primary masters={{ hana.primary }}
    the agent fixture test/fixtures/discovery/sap_system/hdbnsutil_srstate. #}
 mapping/{{ hana.primary }}={{ secondary_site }}/{{ hana.secondary }}
 mapping/{{ hana.primary }}={{ primary_site }}/{{ hana.primary }}
-siteTier/{{ primary_site }}={{ m.site_nr(primary_site) }}
-siteTier/{{ secondary_site }}={{ m.site_nr(secondary_site) }}
+siteTier/{{ primary_site }}=1
+siteTier/{{ secondary_site }}=2
 siteReplicationMode/{{ primary_site }}=primary
 siteReplicationMode/{{ secondary_site }}={{ hana.sr_mode }}
 siteOperationMode/{{ primary_site }}=primary
