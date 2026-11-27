@@ -749,3 +749,90 @@ async fn a_broken_spec_still_deselects_what_it_selected() {
     assert_eq!(report.specs[0].status, Status::Broken);
     assert_eq!(report.specs[0].cleanup.len(), 1);
 }
+
+/// Selects one check and starts the checks on the spec's cluster.
+fn select_and_start(name: &str) -> String {
+    spec(
+        name,
+        TWO_HOSTS_UP,
+        "  - select_checks: { cluster: hana_cluster, checks: [156F64] }\n  - start_checks: { cluster: hana_cluster }\n",
+        "",
+    )
+}
+
+/// The message of the first step that did not pass.
+fn first_problem(report: &barbecue::spec::report::Report) -> String {
+    report.specs[0]
+        .steps
+        .iter()
+        .find_map(|s| s.message.clone())
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn select_checks_waits_until_web_reports_the_selection() {
+    // Web 3.2.0 stores the selection after it answers the select. Here the selection shows
+    // on the second cluster read only, and a start before that answers 422.
+    let mock = Mock::start().await;
+    mock.set_selection_lag(1);
+    mock.start_needs_selection(true);
+    let report = run_specs(&mock, &[&select_and_start("Select waits")]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    assert_eq!(
+        mock.starts(),
+        1,
+        "one start, after web showed the selection"
+    );
+}
+
+#[tokio::test]
+async fn a_selection_that_web_never_reports_breaks_the_spec() {
+    let mock = Mock::start().await;
+    mock.set_selection_lag(u32::MAX);
+    let report = run_specs(&mock, &[&select_and_start("Select never stored")]).await;
+    assert_eq!(report.exit_code(), 2, "{report:#?}");
+    assert_eq!(report.specs[0].status, Status::Broken);
+    let message = first_problem(&report);
+    assert!(
+        message.contains("hana_cluster") && message.contains("156F64"),
+        "{message}"
+    );
+    assert_eq!(mock.starts(), 0, "no start without the selection");
+}
+
+#[tokio::test]
+async fn start_checks_retries_while_web_says_no_checks_are_selected() {
+    let mock = Mock::start().await;
+    mock.reject_starts(1);
+    let report = run_specs(&mock, &[&select_and_start("Start retries")]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    assert_eq!(mock.starts(), 2, "a 422, then the 202");
+}
+
+#[tokio::test]
+async fn start_checks_gives_up_with_the_real_message_at_the_bound() {
+    let mock = Mock::start().await;
+    mock.reject_starts(u32::MAX);
+    let report = run_specs(&mock, &[&select_and_start("Start gives up")]).await;
+    assert_eq!(report.exit_code(), 2, "{report:#?}");
+    assert_eq!(report.specs[0].status, Status::Broken);
+    let message = first_problem(&report);
+    assert!(
+        message.contains("422") && message.contains("No checks were selected for the target."),
+        "{message}"
+    );
+    assert!(mock.starts() > 1, "it retried before it gave up");
+}
+
+#[tokio::test]
+async fn start_checks_does_not_retry_another_422() {
+    let mock = Mock::start().await;
+    mock.reject_starts_with(1, "The cluster is not registered.");
+    let report = run_specs(&mock, &[&select_and_start("Start other 422")]).await;
+    assert_eq!(report.exit_code(), 2, "{report:#?}");
+    assert!(
+        first_problem(&report).contains("The cluster is not registered."),
+        "{report:#?}"
+    );
+    assert_eq!(mock.starts(), 1);
+}

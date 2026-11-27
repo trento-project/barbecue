@@ -5,12 +5,12 @@
 //! hold yet; the runner repeats the attempt until `within` runs out.
 
 use super::model::{Fields, Matcher, Step, Target};
-use crate::stack::{CallQuery, ControllerClient};
+use crate::stack::{CallQuery, ControllerClient, StatusError};
 use crate::trento::{OperationTarget, Trento};
 use barbecue_core::api::{CallRecord, HostInfo};
 use barbecue_core::identity::{authkey, web_cluster_id};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -191,6 +191,10 @@ pub struct Env<'a> {
     /// they look.
     pub sync_timeout: Duration,
     pub sync_every: Duration,
+    /// How long `select_checks` waits for web to store the selection, and how long
+    /// `start_checks` retries web's "no checks selected" answer, and how often they look.
+    pub checks_timeout: Duration,
+    pub checks_every: Duration,
 }
 
 /// A failed call to Trento or the controller.
@@ -283,12 +287,10 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
             wait_synced(env, state.generation).await
         }
         Step::SelectChecks { cluster, checks } => {
-            io(env
-                .trento
-                .select_checks(&scope.cluster_id(cluster), checks)
-                .await)?;
+            let id = scope.cluster_id(cluster);
+            io(env.trento.select_checks(&id, checks).await)?;
             scope.remember_selected(cluster);
-            Ok(())
+            wait_selected(env, cluster, &id, checks).await
         }
         Step::StartChecks { cluster } => {
             let id = scope.cluster_id(cluster);
@@ -296,7 +298,7 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
             let before = io(env.trento.last_execution(&id).await)?
                 .as_ref()
                 .and_then(execution_id);
-            io(env.trento.request_checks_execution(&id).await)?;
+            start_selected(env, &id).await?;
             scope.executions().insert(cluster.clone(), before);
             Ok(())
         }
@@ -465,6 +467,61 @@ pub async fn deselect_checks(env: &Env<'_>, scope: &Scope) -> Vec<String> {
         }
     }
     errors
+}
+
+/// Waits until web reports `checks` as the selection of the cluster. Web 3.2.0 answers the
+/// select before it stores the selection, and a start before that finds no checks.
+async fn wait_selected(env: &Env<'_>, name: &str, id: &str, checks: &[String]) -> Result<(), Fail> {
+    let want: BTreeSet<&str> = checks.iter().map(String::as_str).collect();
+    let start = Instant::now();
+    loop {
+        let clusters = io(env.trento.clusters().await)?;
+        let reported = clusters
+            .iter()
+            .find(|c| c.get("id").and_then(Value::as_str) == Some(id))
+            .and_then(|c| c.get("selected_checks"))
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<BTreeSet<_>>()
+            });
+        if reported.as_ref() == Some(&want) {
+            return Ok(());
+        }
+        if start.elapsed() >= env.checks_timeout {
+            let reported = reported.map_or("no such cluster".to_string(), |r| format!("{r:?}"));
+            return Err(Fail::Infra(format!(
+                "web did not store the check selection {want:?} of cluster {name} within {} \
+                 (it reports: {reported})",
+                super::run::human(env.checks_timeout)
+            )));
+        }
+        tokio::time::sleep(env.checks_every).await;
+    }
+}
+
+/// Requests the checks execution. While web answers 422 "No checks were selected", the
+/// selection is not stored yet: it tries again until the bound, then fails with that answer.
+async fn start_selected(env: &Env<'_>, id: &str) -> Result<(), Fail> {
+    let start = Instant::now();
+    loop {
+        match env.trento.request_checks_execution(id).await {
+            Ok(()) => return Ok(()),
+            Err(e) if no_checks_selected(&e) && start.elapsed() < env.checks_timeout => {
+                tokio::time::sleep(env.checks_every).await;
+            }
+            Err(e) => return Err(Fail::Infra(format!("{e:#}"))),
+        }
+    }
+}
+
+/// Web 3.2.0's answer to a checks execution request on a cluster without a selection.
+fn no_checks_selected(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<StatusError>().is_some_and(|e| {
+        e.status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
+            && e.message.contains("No checks were selected")
+    })
 }
 
 /// Waits until every host of the scenario has applied the files of `generation`. The hosts
