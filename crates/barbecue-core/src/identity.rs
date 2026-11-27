@@ -1,0 +1,35 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Deterministic identities. Nothing here is random.
+
+use md5::Md5;
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+/// Namespace of the Trento agent identity (agent v3.2.0, `internal/identity/identity.go`).
+const AGENT_NAMESPACE: Uuid = Uuid::from_u128(0xfb92284e_aa5e_47f6_a883_bf9469e7a0dc);
+
+/// `hex(sha256("barbecue:" + salt + ":" + host))[0..32]`
+pub fn machine_id(salt: &str, host: &str) -> String {
+    let digest = Sha256::digest(format!("barbecue:{salt}:{host}").as_bytes());
+    hex::encode(digest)[..32].to_string()
+}
+
+/// `sha256("barbecue-authkey:" + salt + ":" + cluster)`, the 32 bytes of a corosync authkey.
+pub fn authkey(salt: &str, cluster: &str) -> [u8; 32] {
+    Sha256::digest(format!("barbecue-authkey:{salt}:{cluster}").as_bytes()).into()
+}
+
+/// The agent ID: UUIDv5 of the trimmed machine ID in the agent namespace.
+/// Same as Go `uuid.NewSHA1(namespace, []byte(machineID))` in the agent.
+pub fn agent_id(machine_id: &str) -> String {
+    Uuid::new_v5(&AGENT_NAMESPACE, machine_id.trim().as_bytes()).to_string()
+}
+
+/// The cluster ID the agent reports: the MD5 of the corosync authkey file, in hex.
+/// Source: agent v3.2.0 `internal/core/cluster/cluster.go`, `getCorosyncAuthkeyMd5`
+/// (line 199) calling `Md5sumFile` (line 64).
+pub fn cluster_id(authkey: &[u8]) -> String {
+    hex::encode(Md5::digest(authkey))
+}

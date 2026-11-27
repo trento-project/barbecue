@@ -1,0 +1,81 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use barbecue_core::render::{RenderContext, Renderer};
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+fn fixtures() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+}
+
+fn context<'a>(
+    model: &'a serde_json::Value,
+    host: &'a serde_json::Value,
+    args: &'a [String],
+    counters: &'a BTreeMap<String, u64>,
+) -> RenderContext<'a> {
+    RenderContext {
+        model,
+        host,
+        args,
+        counters,
+        extra: json!({"note": "n"}),
+    }
+}
+
+#[test]
+fn render_library_template() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = json!({"cluster": {"name": "hana"}});
+    let host = json!({"name": "node01"});
+    let args = vec!["a".to_string(), "b".to_string()];
+    let counters = BTreeMap::from([("calls".to_string(), 3)]);
+    let out = renderer
+        .render("hello.j2", &context(&model, &host, &args, &counters))
+        .unwrap();
+    assert_eq!(
+        out.trim(),
+        "library node01 hana a,b 3 n 900150983cd24fb0d6963f7d28e17f72 YWJj 616263"
+    );
+}
+
+#[test]
+fn render_scenario_override_wins() {
+    let renderer =
+        Renderer::new(&fixtures().join("templates"), &fixtures().join("scenario")).unwrap();
+    let model = json!({});
+    let host = json!({"name": "node01"});
+    let counters = BTreeMap::new();
+    let ctx = context(&model, &host, &[], &counters);
+    assert_eq!(
+        renderer.render("hello.j2", &ctx).unwrap().trim(),
+        "scenario node01"
+    );
+}
+
+#[test]
+fn render_missing_key_names_the_template() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = json!({});
+    let host = json!({});
+    let counters = BTreeMap::new();
+    let err = renderer
+        .render("shared.j2", &context(&model, &host, &[], &counters))
+        .unwrap_err();
+    assert!(format!("{err:#}").contains("shared.j2"), "{err:#}");
+}
+
+#[test]
+fn render_unknown_template_fails() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = json!({});
+    let host = json!({});
+    let counters = BTreeMap::new();
+    assert!(
+        renderer
+            .render("nope.j2", &context(&model, &host, &[], &counters))
+            .is_err()
+    );
+}

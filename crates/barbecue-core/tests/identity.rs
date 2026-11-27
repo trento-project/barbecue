@@ -1,0 +1,61 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use barbecue_core::identity::{agent_id, authkey, cluster_id, machine_id};
+use uuid::Uuid;
+
+#[test]
+fn identity_is_stable() {
+    let id = machine_id("salt", "node01");
+    assert_eq!(id.len(), 32);
+    assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
+    assert_eq!(id, machine_id("salt", "node01"));
+    // hex(sha256("barbecue:salt:node01"))[0..32]
+    assert_eq!(id, "6c25340665099382d5b7bbda038930bd");
+}
+
+#[test]
+fn identity_differs_per_salt() {
+    assert_ne!(
+        machine_id("spec-a", "node01"),
+        machine_id("spec-b", "node01")
+    );
+    assert_ne!(authkey("spec-a", "hana"), authkey("spec-b", "hana"));
+}
+
+#[test]
+fn authkey_is_sha256_of_salt_and_cluster() {
+    let key = authkey("salt", "hana");
+    // sha256("barbecue-authkey:salt:hana")
+    assert_eq!(
+        hex::encode(key),
+        "6a15a1fb2af1e869c322aea3853feddd5ed2c51c3c389701c439d1732bab5555"
+    );
+}
+
+#[test]
+fn agent_id_matches_agent_uuidv5() {
+    let machine_id = "11111111111111111111111111111111";
+    let namespace = Uuid::parse_str("fb92284e-aa5e-47f6-a883-bf9469e7a0dc").unwrap();
+    let expected = Uuid::new_v5(&namespace, machine_id.as_bytes()).to_string();
+    assert_eq!(agent_id(machine_id), expected);
+    // computed independently with Python uuid.uuid5
+    assert_eq!(agent_id(machine_id), "96c6ce49-9911-5823-9850-61a2ee4de522");
+}
+
+#[test]
+fn agent_id_trims_the_machine_id() {
+    assert_eq!(
+        agent_id("11111111111111111111111111111111\n"),
+        agent_id("11111111111111111111111111111111")
+    );
+}
+
+#[test]
+fn cluster_id_is_md5_of_the_authkey() {
+    // md5 of the bytes "barbecue-test-key", computed with the md5 tool
+    assert_eq!(
+        cluster_id(b"barbecue-test-key"),
+        "a82ba70c54b2230417cf10ec4d614fa6"
+    );
+}

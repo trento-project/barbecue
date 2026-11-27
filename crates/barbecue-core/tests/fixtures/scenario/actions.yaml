@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+token-drift:
+  - set: { path: cluster.token, value: 5000 }
+  - unset: { path: cluster.nodes.1 }
+  - increment: { path: cluster.drifts, by: 1 }

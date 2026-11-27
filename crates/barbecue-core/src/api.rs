@@ -1,0 +1,80 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Wire types shared by the controller, the CLI and `fakehost`.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExecRequest {
+    pub argv: Vec<String>,
+    pub user: Option<String>,
+    pub stdin: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExecResponse {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: i32,
+    /// The id of the rule that answered, or `None` when no rule matched.
+    pub rule: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RenderedFile {
+    pub path: String,
+    pub content_b64: String,
+    pub mode: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostFiles {
+    pub generation: u64,
+    pub identity_generation: u64,
+    pub files: Vec<RenderedFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostInfo {
+    pub name: String,
+    pub ip: String,
+    pub machine_id: String,
+    /// UUIDv5 of the machine ID in the agent namespace, see `identity::agent_id`.
+    pub agent_id: String,
+    pub sap_instances: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CallKind {
+    Exec,
+    Soap,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CallRecord {
+    pub seq: u64,
+    pub at: String,
+    pub host: String,
+    pub kind: CallKind,
+    pub summary: String,
+    pub rule: Option<String>,
+    pub exit_code: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StateView {
+    pub scenario: String,
+    pub salt: String,
+    pub generation: u64,
+    pub model: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentSettings {
+    pub server_url: String,
+    pub api_key: String,
+    pub facts_service_url: String,
+    pub log_level: String,
+}

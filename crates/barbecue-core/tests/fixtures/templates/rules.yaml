@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+commands:
+  - id: crm-mon-xml
+    command: crm_mon
+    args: { exact: ["--inactive", "-X"] }
+    template: hello.j2
+  - id: lib-only
+    command: uptime
+    stdout: "up\n"
+files:
+  - id: motd
+    path: /etc/motd
+    template: hello.j2
+    mode: 420
+soap:
+  - id: process-list
+    operation: GetProcessList
+    template: hello.j2
