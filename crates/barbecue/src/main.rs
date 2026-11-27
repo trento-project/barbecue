@@ -36,6 +36,8 @@ enum Command {
     Act(cli::act::ActArgs),
     /// List the calls the agents made.
     Calls(cli::calls::CallsArgs),
+    /// Open the terminal UI: hosts, key state, actions and the call log.
+    Tui(barbecue::tui::TuiArgs),
     /// Run Given/When/Then specs against the stack and a Trento Server.
     Test(cli::test::TestArgs),
 }
@@ -126,6 +128,7 @@ async fn main() -> Result<()> {
         Command::Status(args) => cli::status::run(args).await,
         Command::Act(args) => cli::act::run(args).await,
         Command::Calls(args) => cli::calls::run(args).await,
+        Command::Tui(args) => barbecue::tui::run(args).await,
         Command::Test(args) => match cli::test::run(args).await {
             Ok(code) => std::process::exit(code),
             Err(e) => {
