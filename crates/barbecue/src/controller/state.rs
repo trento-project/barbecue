@@ -481,11 +481,12 @@ impl Controller {
         self.live.read().await.metadata(host, request)
     }
 
-    /// True when `given` is the API key of the agent settings. Without settings no key is.
+    /// True when `given` is the API key of the agent settings. Without settings, or with an
+    /// empty key in them, no key is.
     pub async fn api_key_matches(&self, given: Option<&str>) -> bool {
         let live = self.live.read().await;
         match (&live.settings, given) {
-            (Some(settings), Some(given)) => {
+            (Some(settings), Some(given)) if !settings.api_key.is_empty() => {
                 constant_time_eq(given.as_bytes(), settings.api_key.as_bytes())
             }
             _ => false,

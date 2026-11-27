@@ -1101,3 +1101,57 @@ async fn exit_code_expr_that_is_not_an_integer_is_a_render_error_naming_the_rule
     assert_eq!(calls[0].rule.as_deref(), Some("exit-not-a-number"));
     assert_eq!(calls[0].exit_code, None);
 }
+
+impl Server {
+    async fn collect_raw(&self, api_key: Option<&str>, body: &str) -> reqwest::StatusCode {
+        let mut request = self
+            .client
+            .post(self.url("/api/v1/collect"))
+            .header("Content-Type", "application/json")
+            .body(body.to_string());
+        if let Some(key) = api_key {
+            request = request.header("X-Trento-Apikey", key);
+        }
+        request.send().await.unwrap().status()
+    }
+}
+
+/// The key comes first: without the right key, the body is not even read.
+#[tokio::test]
+async fn a_wrong_api_key_is_401_even_with_a_bad_body() {
+    let server = Server::start().await;
+    server.put_settings("agent-key").await;
+    assert_eq!(server.collect_raw(Some("wrong"), "not json").await, 401);
+    assert_eq!(server.collect_raw(None, "{\"agent_id\": 1}").await, 401);
+    // With the right key a bad body is the client's error.
+    assert_eq!(server.collect_raw(Some("agent-key"), "not json").await, 400);
+    assert_eq!(
+        server
+            .collect_raw(Some("agent-key"), "{\"agent_id\": \"a\"}")
+            .await,
+        400
+    );
+}
+
+/// Agent settings with an empty API key accept no key, also not an empty header.
+#[tokio::test]
+async fn an_empty_api_key_never_matches() {
+    let server = Server::start().await;
+    server.put_settings("").await;
+    let agent_id = server.agent_id("node01").await;
+    let body = json!({
+        "agent_id": agent_id,
+        "discovery_type": "host_discovery",
+        "payload": fixture(HOST_DISCOVERY)["payload"],
+    });
+    assert_eq!(server.collect(Some(""), &body).await, 401);
+    assert_eq!(server.collect(None, &body).await, 401);
+    let heartbeat = server
+        .client
+        .post(server.url(&format!("/api/v1/hosts/{agent_id}/heartbeat")))
+        .header("X-Trento-Apikey", "")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(heartbeat.status(), 401);
+}

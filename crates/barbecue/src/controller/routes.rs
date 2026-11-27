@@ -221,15 +221,22 @@ fn wrong_api_key() -> Response {
         .into_response()
 }
 
-/// `POST /api/v1/collect`: web answers 202, and the agent expects exactly that.
-async fn collect(
-    State(c): Shared,
-    headers: HeaderMap,
-    Json(request): Json<CollectRequest>,
-) -> Response {
+/// `POST /api/v1/collect`: web answers 202, and the agent expects exactly that. The key is
+/// checked before the body is read, so a caller without it learns nothing from the parser.
+async fn collect(State(c): Shared, headers: HeaderMap, body: Bytes) -> Response {
     if !c.api_key_matches(api_key(&headers)).await {
         return wrong_api_key();
     }
+    let request: CollectRequest = match serde_json::from_slice(&body) {
+        Ok(request) => request,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("not a discovery payload: {e}") })),
+            )
+                .into_response();
+        }
+    };
     c.collect(request).await;
     StatusCode::ACCEPTED.into_response()
 }
