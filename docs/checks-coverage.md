@@ -167,6 +167,25 @@ method gets the SOAP fault.
 - `sysctl`, `os-release`, `products`, `mount_info` and `fs_usage`: no check in the 1.4.0
   catalog uses these gatherers.
 
+## Flip specs
+
+Each gatherer has one spec in `specs/checks/`. A flip spec starts from the baselines, where
+one check passes, patches the value that the gatherer reads, and expects the same check to
+fail:
+
+| Spec | Check | Patch | Result |
+|---|---|---|---|
+| `hosts.yaml` | `438525` | node02 gets a wrong address for node01 in `network.hosts` | warning |
+| `verify_password.yaml` | `790926` | the hacluster password of node01 becomes `linux` | warning |
+| `saphostctrl.yaml` | `ABA3CA` | the host agent of node01 answers `FAILED` | critical |
+| `ini_files.yaml` | `2A4BEE` | the SAPHanaSR hook of node01 moves to execution order 2 | critical |
+| `sudoers.yaml` | `8F6362` | prdadm loses its sudoers entries on node01 | critical |
+
+The other gatherers have a pending spec in `specs/checks/pending/`, with the reason: their
+checks are for ASCS/ERS clusters (phase 2b brings an ASCS/ERS scenario), or no check uses
+them. `crates/barbecue/tests/checks_specs.rs` checks offline that every spec parses and that
+each flip patch sets a model value that changes what the agent reads.
+
 ## Run the checks
 
 Start the stack, then run the specs:
@@ -174,6 +193,7 @@ Start the stack, then run the specs:
 ```text
 barbecue up --with-server
 barbecue test specs/increment-b
+barbecue test specs/checks
 ```
 
 To see one answer without a stack, render it:
