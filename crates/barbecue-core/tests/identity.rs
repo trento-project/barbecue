@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: SUSE LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use barbecue_core::identity::{agent_id, authkey, cluster_id, machine_id, web_cluster_id};
+use barbecue_core::identity::{
+    agent_id, authkey, cluster_id, landscape_id, machine_id, web_cluster_id,
+};
 use uuid::Uuid;
 
 #[test]
@@ -21,6 +23,17 @@ fn identity_differs_per_salt() {
         machine_id("spec-b", "node01")
     );
     assert_ne!(authkey("spec-a", "hana"), authkey("spec-b", "hana"));
+    assert_ne!(landscape_id("spec-a", "PRD"), landscape_id("spec-b", "PRD"));
+}
+
+#[test]
+fn landscape_id_is_sha256_of_salt_and_sid() {
+    // hex(sha256("barbecue-landscape:salt:PRD"))[0..32]
+    assert_eq!(
+        landscape_id("salt", "PRD"),
+        "474ffabf06280b9503f3ec15550e3f48"
+    );
+    assert_ne!(landscape_id("salt", "PRD"), landscape_id("salt", "QAS"));
 }
 
 #[test]

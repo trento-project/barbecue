@@ -21,6 +21,14 @@ pub fn authkey(salt: &str, cluster: &str) -> [u8; 32] {
     Sha256::digest(format!("barbecue-authkey:{salt}:{cluster}").as_bytes()).into()
 }
 
+/// `hex(sha256("barbecue-landscape:" + salt + ":" + sid))[0..32]`, the HANA landscape id in
+/// `nameserver.ini`. The agent reports the MD5 of it as the database ID (agent v3.2.0
+/// `internal/core/sapsystem/sapsystem.go`, `getUniqueIDHana`), and web keys the database by it.
+pub fn landscape_id(salt: &str, sid: &str) -> String {
+    let digest = Sha256::digest(format!("barbecue-landscape:{salt}:{sid}").as_bytes());
+    hex::encode(digest)[..32].to_string()
+}
+
 /// The agent ID: UUIDv5 of the trimmed machine ID in the agent namespace.
 /// Same as Go `uuid.NewSHA1(namespace, []byte(machineID))` in the agent.
 pub fn agent_id(machine_id: &str) -> String {

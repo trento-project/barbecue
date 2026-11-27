@@ -12,3 +12,5 @@ cluster:
   name: hana_cluster
   nodes: [node01, node02]
   token: 30000
+hana:
+  sid: PRD

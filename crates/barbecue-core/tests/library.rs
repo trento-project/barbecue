@@ -29,9 +29,13 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Fixture {
+        Fixture::with_salt(None)
+    }
+
+    fn with_salt(salt: Option<&str>) -> Fixture {
         let dir = root().join("scenarios/hana-scale-up");
         let templates = root().join("templates");
-        let scenario = Scenario::load(&dir, &templates, None).unwrap();
+        let scenario = Scenario::load(&dir, &templates, salt).unwrap();
         let renderer = Renderer::new(&templates, &dir).unwrap();
         let model = scenario.model.clone();
         Fixture {
@@ -167,6 +171,30 @@ fn the_authkey_is_the_raw_key_of_the_cluster() {
     assert_eq!(key.mode, 0o400);
     // The agent derives the cluster ID from the MD5 of this file.
     assert_eq!(cluster_id(&bytes).len(), 32);
+}
+
+/// The agent reports the MD5 of the landscape id as the database ID, and web keys the database
+/// by it. Two specs (two salts) must never share a database: a spec that stops an instance
+/// would change the health that another spec asserts.
+#[test]
+fn each_salt_gets_its_own_database() {
+    let landscape = |salt: &str| {
+        let f = Fixture::with_salt(Some(salt));
+        let ini = file(
+            &f,
+            "node01",
+            "/usr/sap/PRD/SYS/global/hdb/custom/config/nameserver.ini",
+        );
+        let peer = file(
+            &f,
+            "node02",
+            "/usr/sap/PRD/SYS/global/hdb/custom/config/nameserver.ini",
+        );
+        let id = |text: &str| pairs(text, "=")["id"].clone();
+        assert_eq!(id(&ini), id(&peer), "both hosts report one database");
+        id(&ini)
+    };
+    assert_ne!(landscape("spec-a"), landscape("spec-b"));
 }
 
 #[test]

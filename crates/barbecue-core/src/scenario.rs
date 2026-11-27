@@ -3,7 +3,7 @@
 
 //! Loading a scenario folder.
 
-use crate::identity::{authkey, machine_id};
+use crate::identity::{authkey, landscape_id, machine_id};
 use crate::model::{Patch, Rules, Scenario};
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
@@ -114,6 +114,22 @@ fn fill_identities(model: &mut Value, salt: &str) -> Result<()> {
                 .context("the cluster has no name")?
                 .to_string();
             cluster["authkey_hex"] = Value::from(hex::encode(authkey(salt, &name)));
+        }
+    }
+    // Web keys a HANA database by its landscape id. Without a pinned one, every salt gets
+    // its own database, so a spec that stops an instance does not change another spec's
+    // database health.
+    if let Some(hana) = model.get_mut("hana") {
+        if !hana.is_object() {
+            bail!("hana must be a map");
+        }
+        if hana.get("landscape_id").is_none() {
+            let sid = hana
+                .get("sid")
+                .and_then(Value::as_str)
+                .context("hana has no sid")?
+                .to_string();
+            hana["landscape_id"] = Value::from(landscape_id(salt, &sid));
         }
     }
     Ok(())

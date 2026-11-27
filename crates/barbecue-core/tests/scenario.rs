@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: SUSE LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use barbecue_core::identity::{authkey, machine_id};
+use barbecue_core::identity::{authkey, landscape_id, machine_id};
 use barbecue_core::model::{Patch, Scenario};
 use barbecue_core::patch::apply;
 use serde_json::json;
@@ -74,6 +74,26 @@ fn scenario_load_fills_identity() {
         scenario.model["cluster"]["authkey_hex"],
         json!(hex::encode(authkey("demo", "hana_cluster")))
     );
+    // web keys a HANA database by its landscape id, so each salt gets its own database
+    assert_eq!(
+        scenario.model["hana"]["landscape_id"],
+        json!(landscape_id("demo", "PRD"))
+    );
+}
+
+#[test]
+fn scenario_load_keeps_a_pinned_landscape_id() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("scenario.yaml"),
+        "name: pinned\nhosts: []\nhana:\n  sid: PRD\n  landscape_id: fixed-landscape\n",
+    )
+    .unwrap();
+    let scenario = Scenario::load(dir.path(), &fixtures().join("templates"), Some("x")).unwrap();
+    assert_eq!(
+        scenario.model["hana"]["landscape_id"],
+        json!("fixed-landscape")
+    );
 }
 
 #[test]
@@ -91,6 +111,10 @@ fn scenario_load_salt_changes_identity() {
     assert_ne!(
         a.model["cluster"]["authkey_hex"],
         b.model["cluster"]["authkey_hex"]
+    );
+    assert_ne!(
+        a.model["hana"]["landscape_id"],
+        b.model["hana"]["landscape_id"]
     );
     // pinned id is untouched by the salt
     assert_eq!(

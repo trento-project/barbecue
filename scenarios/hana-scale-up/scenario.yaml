@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Two nodes, one Pacemaker cluster, one HANA database with system replication.
-# Machine IDs and the corosync authkey are not pinned: they derive from the scenario
-# name (or from the spec name in a test run), so two specs never share a host.
+# Machine IDs, the corosync authkey and the HANA landscape id are not pinned: they derive from
+# the scenario name (or from the spec name in a test run), so two specs never share a host, a
+# cluster or a database.
 # The IPs sit in the lower half of the default stack subnet 172.31.0.0/24: `barbecue up`
 # gives each fake host its IP, and docker hands the upper half to the other services.
 name: hana-scale-up
@@ -39,7 +40,6 @@ cluster:
 hana:
   sid: PRD
   instance: "00"
-  landscape_id: prd-landscape-1
   version: 2.00.080.00.1767910122
   primary: node01
   secondary: node02
