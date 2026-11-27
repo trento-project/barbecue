@@ -121,10 +121,10 @@ The model is YAML. It holds facts, not file contents. Example (shortened):
 name: hana-scale-up
 hosts:
   - name: node01
-    machine_id: 11111111111111111111111111111111
+    machine_id: "11111111111111111111111111111111"
     ip: 10.10.0.11
   - name: node02
-    machine_id: 22222222222222222222222222222222
+    machine_id: "22222222222222222222222222222222"
     ip: 10.10.0.12
 cluster:
   name: hana_cluster
