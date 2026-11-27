@@ -38,6 +38,8 @@ enum Command {
     Calls(cli::calls::CallsArgs),
     /// Run Given/When/Then specs against the stack and a Trento Server.
     Test(cli::test::TestArgs),
+    /// Compare the payloads the agents sent (collector mode) with a fixture folder.
+    Roundtrip(cli::roundtrip::RoundtripArgs),
 }
 
 #[derive(Args)]
@@ -133,6 +135,14 @@ async fn main() -> Result<()> {
             Ok(code) => std::process::exit(code),
             Err(e) => {
                 // Exit code 2: the run could not start or the infrastructure failed.
+                eprintln!("barbecue: {e:#}");
+                std::process::exit(2);
+            }
+        },
+        Command::Roundtrip(args) => match cli::roundtrip::run(args).await {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                // Exit code 2: a setup or infrastructure error, not a difference.
                 eprintln!("barbecue: {e:#}");
                 std::process::exit(2);
             }

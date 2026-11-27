@@ -1,0 +1,110 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# What `barbecue roundtrip` leaves out when it compares the payloads that the real agent 3.2.0
+# sends from the fake hosts with the photofinish fixtures of web 3.2.0. Every entry names its
+# reason. Sources are agent v3.2.0 files.
+#
+# Paths start at the payload (`$`), the envelope is not compared: its agent ID is a UUIDv5 of
+# /etc/machine-id (internal/identity/identity.go), and a hash is not reversible. Files map
+# to fake hosts through the host name instead. In a path, `[*]` matches any list item
+# and `.*` any key. A key that is not a plain name is quoted: `$.status["publish time"]`.
+#
+# Two rules apply everywhere and need no entry:
+# - A key that only the collected payload has is not a difference. Agent 3.2.0 sends fields
+#   that the older agents of the fixtures did not send (for example prometheus_targets).
+# - A null value and a missing key are equal. Go writes nil as null, or leaves the key out
+#   when the field has `omitempty`.
+
+# Values the comparison skips, with everything below them.
+ignore:
+  - discovery_type: host_discovery
+    path: $.agent_version
+    reason: The agent under test is 3.2.0. The fixtures name the agent that recorded them.
+  - discovery_type: host_discovery
+    path: $.cpu_count
+    reason: >-
+      A container sees the CPUs of the Docker VM (gopsutil cpu.Counts, internal/discovery/
+      host.go). It cannot fake them.
+  - discovery_type: host_discovery
+    path: $.socket_count
+    reason: >-
+      From /proc/cpuinfo of the Docker VM (getCPUSocketCount, internal/discovery/host.go).
+      A container cannot fake it.
+  - discovery_type: host_discovery
+    path: $.total_memory_mb
+    reason: >-
+      The memory of the Docker VM (gopsutil mem.VirtualMemory, internal/discovery/host.go).
+      A container cannot fake it.
+  - discovery_type: host_discovery
+    path: $.last_boot_timestamp
+    reason: >-
+      A timestamp: the boot time of the Docker VM (getLastBootTimestamp,
+      internal/discovery/host.go). Fixtures that have it name another boot.
+  - discovery_type: ha_cluster_discovery
+    path: $.Id
+    reason: >-
+      The MD5 of /etc/corosync/authkey (getCorosyncAuthkeyMd5,
+      internal/core/cluster/cluster.go). The authkey derives from the scenario salt, and no
+      authkey with a given MD5 can be found.
+  - discovery_type: ha_cluster_discovery
+    path: $.Crmmon.Summary.LastChange.Time
+    reason: A timestamp, the last CIB change that crm_mon reports.
+  - discovery_type: sap_system_discovery
+    path: $[*].Id
+    reason: >-
+      The MD5 of the HANA landscape id, of the sappfpar output or of /etc/machine-id
+      (detectSystemID, internal/core/sapsystem/sapsystem.go). An MD5 is not reversible.
+  - discovery_type: sap_system_discovery
+    path: $[*].Instances[*].SAPControl.Processes[*].starttime
+    reason: A timestamp, when SAPControl says the process started.
+  - discovery_type: sap_system_discovery
+    path: $[*].Instances[*].SAPControl.Processes[*].elapsedtime
+    reason: A duration since the process start, so it changes with the clock.
+  - discovery_type: saptune_discovery
+    path: $.status["publish time"]
+    reason: A timestamp, when saptune wrote its JSON status.
+
+# Lists whose order says nothing, because the agent fills them from a Go map, whose order
+# is random. Both sides are sorted before the comparison. Every other list keeps its order.
+#
+# Agent v3.2.0 fills no list of a discovery payload from a map, and neither do agents 2.1.0
+# and 2.3.0, so this list is empty. The lists come from:
+# - XML order: the CIB (internal/core/cluster/cib), crm_mon (internal/core/cluster/crmmon)
+#   and the SAPControl answers (internal/core/sapsystem/sapcontrolapi).
+# - Directory order, sorted by name (afero.ReadDir): SAP systems and instances
+#   (FindSystems, FindInstances in internal/core/sapsystem/sapsystem.go).
+# - Command output order: SUSEConnect -s (internal/core/subscription), saptune JSON
+#   (internal/core/saptune), the HANA scripts and hdbnsutil (pkg/utils FindMatches keeps the
+#   order of repeated keys).
+# - Interface order of the kernel: ip_addresses and netmasks (getNetworksData,
+#   internal/discovery/host.go).
+# - The SBD_DEVICE value split at ";" (NewSBD, internal/core/cluster/sbd.go), and the fixed
+#   unit list of host discovery (getSystemdUnitsInfo).
+# Maps reach the payloads as JSON objects, whose key order the comparison ignores anyway:
+# SBD.Config, Profile, SystemReplication, HostConfiguration, HdbnsutilSRstate and
+# prometheus_targets. Two cloud values come from maps but are not lists: the AWS
+# data_disk_number counts the keys of block-device-mapping, and the AWS vpc_id takes the
+# first MAC of a map, so it can change between runs on an instance with more than one MAC
+# (internal/core/cloud/aws_dto.go).
+unordered: []
+
+# Values that compare as text, so the number 24 equals the string "24".
+text:
+  - discovery_type: host_discovery
+    path: $.netmasks[*]
+    reason: >-
+      The fixtures hold the netmasks as strings. Agent 3.2.0 sends numbers (Netmasks []int,
+      internal/core/hosts/discovered_host.go). Web reads both.
+
+# Addresses that the stack gives a fake host and a fixture host never had. The comparison
+# removes the stack IP of the host (the compose network address) from the list, and the
+# item at the same index from each parallel list.
+stack_address:
+  - discovery_type: host_discovery
+    list: $.ip_addresses
+    parallel: [$.netmasks]
+    reason: >-
+      Each fake host has one address on the compose network, and the agent lists every
+      interface address (getNetworksData, internal/discovery/host.go). The fixture
+      addresses come on top of it (network.addresses in the model).

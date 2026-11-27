@@ -1,0 +1,665 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The round-trip comparator: the payloads that the real agent sends from the fake hosts,
+//! against photofinish fixtures (`<agent_id>_<discovery_type>.json`, each one
+//! `{agent_id, discovery_type, payload}`).
+//!
+//! What the comparison leaves out lives in `ignore.yaml`, with a reason per entry.
+
+use anyhow::{Context, Result, bail, ensure};
+use barbecue_core::api::{CollectedPayload, HostInfo};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+/// The rules that ship with barbecue.
+const SHIPPED_RULES: &str = include_str!("ignore.yaml");
+
+/// The discovery type whose `hostname` maps a fixture agent to a fake host.
+const HOST_DISCOVERY: &str = "host_discovery";
+
+/// One fixture file.
+#[derive(Debug, Clone)]
+pub struct Fixture {
+    pub file: PathBuf,
+    pub agent_id: String,
+    pub discovery_type: String,
+    pub payload: Value,
+}
+
+#[derive(Deserialize)]
+struct FixtureFile {
+    agent_id: String,
+    discovery_type: String,
+    payload: Value,
+}
+
+/// Reads every `*.json` file of a fixture folder, sorted by name. The agent ID and the
+/// discovery type come from the file content. Two files of one agent and type are an error:
+/// the comparison would not know which one the agent should match.
+pub fn load_fixtures(dir: &Path) -> Result<Vec<Fixture>> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .with_context(|| format!("reading the fixture folder {}", dir.display()))?
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<std::io::Result<_>>()
+        .with_context(|| format!("reading the fixture folder {}", dir.display()))?;
+    files.retain(|p| p.is_file() && p.extension().is_some_and(|e| e == "json"));
+    files.sort();
+    ensure!(
+        !files.is_empty(),
+        "the fixture folder {} has no *.json files",
+        dir.display()
+    );
+    let mut fixtures: Vec<Fixture> = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file)
+            .with_context(|| format!("reading {}", file.display()))?;
+        let parsed: FixtureFile = serde_json::from_str(&text).with_context(|| {
+            format!(
+                "{} is not a discovery payload ({{agent_id, discovery_type, payload}})",
+                file.display()
+            )
+        })?;
+        if let Some(other) = fixtures
+            .iter()
+            .find(|f| f.agent_id == parsed.agent_id && f.discovery_type == parsed.discovery_type)
+        {
+            bail!(
+                "{} and {} both hold {} of agent {}",
+                other.file.display(),
+                file.display(),
+                parsed.discovery_type,
+                parsed.agent_id
+            );
+        }
+        fixtures.push(Fixture {
+            file,
+            agent_id: parsed.agent_id,
+            discovery_type: parsed.discovery_type,
+            payload: parsed.payload,
+        });
+    }
+    Ok(fixtures)
+}
+
+/// Maps each fixture to a fake host. The host discovery of a fixture agent names its host;
+/// the other files of that agent (cluster, SAP system, cloud, subscription, saptune) follow
+/// their agent ID to the same host.
+pub fn map_to_hosts<'a>(
+    fixtures: &'a [Fixture],
+    hosts: &[HostInfo],
+) -> Result<Vec<(String, &'a Fixture)>> {
+    let mut host_of_agent: BTreeMap<&str, String> = BTreeMap::new();
+    for fixture in fixtures
+        .iter()
+        .filter(|f| f.discovery_type == HOST_DISCOVERY)
+    {
+        let name = fixture
+            .payload
+            .get("hostname")
+            .and_then(Value::as_str)
+            .with_context(|| format!("{} has no payload.hostname", fixture.file.display()))?;
+        ensure!(
+            hosts.iter().any(|h| h.name == name),
+            "fixture host {name:?} ({}) is not a host of the stack; the stack has {:?}",
+            fixture.file.display(),
+            hosts.iter().map(|h| h.name.as_str()).collect::<Vec<_>>()
+        );
+        host_of_agent.insert(&fixture.agent_id, name.to_string());
+    }
+    fixtures
+        .iter()
+        .map(|fixture| {
+            let host = host_of_agent
+                .get(fixture.agent_id.as_str())
+                .with_context(|| {
+                    format!(
+                        "fixture agent {} ({}) has no {HOST_DISCOVERY} file, so no host name",
+                        fixture.agent_id,
+                        fixture.file.display()
+                    )
+                })?;
+            Ok((host.clone(), fixture))
+        })
+        .collect()
+}
+
+/// The host and discovery type pairs that the controller must hold before a comparison.
+pub fn wanted(mapping: &[(String, &Fixture)]) -> BTreeSet<(String, String)> {
+    mapping
+        .iter()
+        .map(|(host, f)| (host.clone(), f.discovery_type.clone()))
+        .collect()
+}
+
+/// The pairs of `wanted` that `collected` does not hold yet.
+pub fn missing(
+    wanted: &BTreeSet<(String, String)>,
+    collected: &[CollectedPayload],
+) -> Vec<(String, String)> {
+    let have: BTreeSet<(String, String)> = collected
+        .iter()
+        .filter_map(|c| Some((c.host.clone()?, c.discovery_type.clone())))
+        .collect();
+    wanted.difference(&have).cloned().collect()
+}
+
+/// The comparison rules: see `ignore.yaml` for the meaning of each list.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rules {
+    #[serde(default)]
+    pub ignore: Vec<PathRule>,
+    #[serde(default)]
+    pub unordered: Vec<PathRule>,
+    #[serde(default)]
+    pub text: Vec<PathRule>,
+    #[serde(default)]
+    pub stack_address: Vec<StackAddressRule>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PathRule {
+    /// A discovery type, or `*` for every type.
+    pub discovery_type: String,
+    pub path: Pattern,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StackAddressRule {
+    pub discovery_type: String,
+    /// The list of addresses.
+    pub list: Pattern,
+    /// Lists whose items pair with the addresses by index, such as the netmasks.
+    #[serde(default)]
+    pub parallel: Vec<Pattern>,
+    pub reason: String,
+}
+
+impl Rules {
+    /// The rules of `ignore.yaml`.
+    pub fn shipped() -> Rules {
+        Rules::from_yaml(SHIPPED_RULES).expect("the shipped ignore.yaml is valid")
+    }
+
+    pub fn from_yaml(text: &str) -> Result<Rules> {
+        serde_yaml_ng::from_str(text).context("parsing the round-trip rules")
+    }
+
+    fn matches(rules: &[PathRule], discovery_type: &str, path: &[Segment]) -> bool {
+        rules.iter().any(|r| {
+            (r.discovery_type == "*" || r.discovery_type == discovery_type) && r.path.matches(path)
+        })
+    }
+}
+
+/// One step of a path into a payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Segment {
+    Key(String),
+    Index(usize),
+}
+
+/// Writes a path the way the report and `ignore.yaml` spell it: `$.a[0]["b c"]`.
+fn path_text(path: &[Segment]) -> String {
+    let mut out = String::from("$");
+    for segment in path {
+        match segment {
+            Segment::Key(key) if plain_name(key) => {
+                out.push('.');
+                out.push_str(key);
+            }
+            Segment::Key(key) => {
+                out.push('[');
+                out.push_str(&serde_json::to_string(key).unwrap_or_default());
+                out.push(']');
+            }
+            Segment::Index(i) => out.push_str(&format!("[{i}]")),
+        }
+    }
+    out
+}
+
+fn plain_name(key: &str) -> bool {
+    key.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// A path with wildcards: `[*]` matches any index, `.*` any key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pattern(Vec<PatternSegment>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PatternSegment {
+    Key(String),
+    Index(usize),
+    AnyKey,
+    AnyIndex,
+}
+
+impl Pattern {
+    fn matches(&self, path: &[Segment]) -> bool {
+        self.0.len() == path.len()
+            && self.0.iter().zip(path).all(|(p, s)| match (p, s) {
+                (PatternSegment::Key(a), Segment::Key(b)) => a == b,
+                (PatternSegment::Index(a), Segment::Index(b)) => a == b,
+                (PatternSegment::AnyKey, Segment::Key(_))
+                | (PatternSegment::AnyIndex, Segment::Index(_)) => true,
+                _ => false,
+            })
+    }
+}
+
+impl std::str::FromStr for Pattern {
+    type Err = anyhow::Error;
+
+    fn from_str(text: &str) -> Result<Pattern> {
+        let rest = text
+            .strip_prefix('$')
+            .with_context(|| format!("path {text:?} must start with $"))?;
+        let chars: Vec<char> = rest.chars().collect();
+        let mut segments = Vec::new();
+        let mut i = 0;
+        while i < chars.len() {
+            match chars[i] {
+                '.' => {
+                    let start = i + 1;
+                    let mut end = start;
+                    while end < chars.len() && chars[end] != '.' && chars[end] != '[' {
+                        end += 1;
+                    }
+                    let name: String = chars[start..end].iter().collect();
+                    ensure!(!name.is_empty(), "path {text:?} has an empty key");
+                    segments.push(if name == "*" {
+                        PatternSegment::AnyKey
+                    } else {
+                        PatternSegment::Key(name)
+                    });
+                    i = end;
+                }
+                '[' => {
+                    let close = chars[i..]
+                        .iter()
+                        .position(|&c| c == ']')
+                        .map(|p| p + i)
+                        .with_context(|| format!("path {text:?} has an unclosed ["))?;
+                    let inner: String = chars[i + 1..close].iter().collect();
+                    segments.push(if inner == "*" {
+                        PatternSegment::AnyIndex
+                    } else if inner.starts_with('"') {
+                        PatternSegment::Key(
+                            serde_json::from_str(&inner)
+                                .with_context(|| format!("path {text:?}: bad quoted key"))?,
+                        )
+                    } else {
+                        PatternSegment::Index(
+                            inner
+                                .parse()
+                                .with_context(|| format!("path {text:?}: bad index {inner:?}"))?,
+                        )
+                    });
+                    i = close + 1;
+                }
+                other => bail!("path {text:?}: unexpected {other:?}"),
+            }
+        }
+        Ok(Pattern(segments))
+    }
+}
+
+impl<'de> Deserialize<'de> for Pattern {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Pattern, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// One value that differs. `None` means that the side has no value there.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Difference {
+    pub path: String,
+    pub fixture: Option<Value>,
+    pub collected: Option<Value>,
+}
+
+/// The comparison of one fixture file with the payload of its host.
+#[derive(Debug, Clone, Serialize)]
+pub struct PayloadReport {
+    pub host: String,
+    pub discovery_type: String,
+    pub fixture_agent_id: String,
+    pub fixture_file: PathBuf,
+    pub differences: Vec<Difference>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Report {
+    /// The number of differences over all payloads.
+    pub differences: usize,
+    pub payloads: Vec<PayloadReport>,
+}
+
+impl Report {
+    /// 0: no differences. 1: differences.
+    pub fn exit_code(&self) -> i32 {
+        i32::from(self.differences > 0)
+    }
+
+    /// The report for people: the differences per host and discovery type.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        for payload in &self.payloads {
+            let file = payload
+                .fixture_file
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if payload.differences.is_empty() {
+                out.push_str(&format!(
+                    "{} {}: equal ({file})\n",
+                    payload.host, payload.discovery_type
+                ));
+                continue;
+            }
+            out.push_str(&format!(
+                "{} {}: {} ({file})\n",
+                payload.host,
+                payload.discovery_type,
+                count(payload.differences.len(), "difference")
+            ));
+            for d in &payload.differences {
+                out.push_str(&format!(
+                    "  {}: fixture {}, collected {}\n",
+                    d.path,
+                    side(d.fixture.as_ref()),
+                    side(d.collected.as_ref())
+                ));
+            }
+        }
+        let differing = self
+            .payloads
+            .iter()
+            .filter(|p| !p.differences.is_empty())
+            .count();
+        if self.differences == 0 {
+            out.push_str(&format!(
+                "{} payloads, no differences\n",
+                self.payloads.len()
+            ));
+        } else {
+            out.push_str(&format!(
+                "{} in {differing} of {} payloads\n",
+                count(self.differences, "difference"),
+                self.payloads.len()
+            ));
+        }
+        out
+    }
+}
+
+/// "1 difference", "2 differences".
+fn count(n: usize, noun: &str) -> String {
+    if n == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{n} {noun}s")
+    }
+}
+
+/// A value as the text report shows it: compact JSON, cut after 120 characters.
+fn side(value: Option<&Value>) -> String {
+    match value {
+        None => "missing".to_string(),
+        Some(value) => {
+            let text = value.to_string();
+            if text.chars().count() > 120 {
+                format!("{}...", text.chars().take(117).collect::<String>())
+            } else {
+                text
+            }
+        }
+    }
+}
+
+impl fmt::Display for Report {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text())
+    }
+}
+
+/// Compares every fixture with the payload that the controller holds for its host and
+/// discovery type. A pair without a payload is an error: the caller waits for them first.
+pub fn compare(
+    rules: &Rules,
+    fixtures: &[Fixture],
+    hosts: &[HostInfo],
+    collected: &[CollectedPayload],
+) -> Result<Report> {
+    let mapping = map_to_hosts(fixtures, hosts)?;
+    let mut payloads = Vec::new();
+    for (host, fixture) in mapping {
+        let found = collected
+            .iter()
+            .find(|c| {
+                c.host.as_deref() == Some(host.as_str())
+                    && c.discovery_type == fixture.discovery_type
+            })
+            .with_context(|| {
+                format!(
+                    "the controller holds no {} payload of {host}",
+                    fixture.discovery_type
+                )
+            })?;
+        let stack_ip = hosts
+            .iter()
+            .find(|h| h.name == host)
+            .map(|h| h.ip.clone())
+            .unwrap_or_default();
+        let mut payload = found.payload.clone();
+        drop_stack_address(rules, &fixture.discovery_type, &mut payload, &stack_ip);
+        let mut differences = Vec::new();
+        Comparison {
+            rules,
+            discovery_type: &fixture.discovery_type,
+            out: &mut differences,
+        }
+        .diff(&mut Vec::new(), Some(&fixture.payload), Some(&payload));
+        payloads.push(PayloadReport {
+            host,
+            discovery_type: fixture.discovery_type.clone(),
+            fixture_agent_id: fixture.agent_id.clone(),
+            fixture_file: fixture.file.clone(),
+            differences,
+        });
+    }
+    payloads.sort_by(|a, b| (&a.host, &a.discovery_type).cmp(&(&b.host, &b.discovery_type)));
+    let differences = payloads.iter().map(|p| p.differences.len()).sum();
+    Ok(Report {
+        differences,
+        payloads,
+    })
+}
+
+/// The value at a pattern without wildcards.
+fn at_mut<'a>(value: &'a mut Value, pattern: &Pattern) -> Option<&'a mut Value> {
+    let mut current = value;
+    for segment in &pattern.0 {
+        current = match segment {
+            PatternSegment::Key(key) => current.get_mut(key.as_str())?,
+            PatternSegment::Index(i) => current.get_mut(*i)?,
+            PatternSegment::AnyKey | PatternSegment::AnyIndex => return None,
+        };
+    }
+    Some(current)
+}
+
+/// Removes the stack IP of the host from the address list, and the items at its index from
+/// the parallel lists.
+fn drop_stack_address(rules: &Rules, discovery_type: &str, payload: &mut Value, stack_ip: &str) {
+    if stack_ip.is_empty() {
+        return;
+    }
+    for rule in rules
+        .stack_address
+        .iter()
+        .filter(|r| r.discovery_type == "*" || r.discovery_type == discovery_type)
+    {
+        let Some(index) = at_mut(payload, &rule.list)
+            .and_then(Value::as_array_mut)
+            .and_then(|items| {
+                let index = items.iter().position(|v| v.as_str() == Some(stack_ip))?;
+                items.remove(index);
+                Some(index)
+            })
+        else {
+            continue;
+        };
+        for parallel in &rule.parallel {
+            if let Some(items) = at_mut(payload, parallel).and_then(Value::as_array_mut)
+                && index < items.len()
+            {
+                items.remove(index);
+            }
+        }
+    }
+}
+
+struct Comparison<'a> {
+    rules: &'a Rules,
+    discovery_type: &'a str,
+    out: &'a mut Vec<Difference>,
+}
+
+/// Null and a missing key both mean "no value".
+fn present(value: Option<&Value>) -> Option<&Value> {
+    value.filter(|v| !v.is_null())
+}
+
+/// The text a scalar compares as, for the `text` rules.
+fn as_text(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn scalars_equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x == y || x.as_f64() == y.as_f64(),
+        _ => a == b,
+    }
+}
+
+impl Comparison<'_> {
+    fn push(&mut self, path: &[Segment], fixture: Option<&Value>, collected: Option<&Value>) {
+        self.out.push(Difference {
+            path: path_text(path),
+            fixture: fixture.cloned(),
+            collected: collected.cloned(),
+        });
+    }
+
+    fn diff(
+        &mut self,
+        path: &mut Vec<Segment>,
+        fixture: Option<&Value>,
+        collected: Option<&Value>,
+    ) {
+        if Rules::matches(&self.rules.ignore, self.discovery_type, path) {
+            return;
+        }
+        let (fixture, collected) = (present(fixture), present(collected));
+        match (fixture, collected) {
+            (None, None) => {}
+            (Some(Value::Object(f)), Some(Value::Object(c))) => {
+                // Keys that only the collected payload has are newer agent fields.
+                for (key, value) in f {
+                    path.push(Segment::Key(key.clone()));
+                    self.diff(path, Some(value), c.get(key));
+                    path.pop();
+                }
+            }
+            (Some(Value::Array(f)), Some(Value::Array(c))) => {
+                let (f, c) = if Rules::matches(&self.rules.unordered, self.discovery_type, path) {
+                    (sorted(f), sorted(c))
+                } else {
+                    (f.clone(), c.clone())
+                };
+                for i in 0..f.len().max(c.len()) {
+                    path.push(Segment::Index(i));
+                    match (f.get(i), c.get(i)) {
+                        (Some(a), b) => self.diff(path, Some(a), b),
+                        // An item that only the collected list has.
+                        (None, Some(b)) => {
+                            if !Rules::matches(&self.rules.ignore, self.discovery_type, path) {
+                                self.push(path, None, Some(b));
+                            }
+                        }
+                        (None, None) => {}
+                    }
+                    path.pop();
+                }
+            }
+            (Some(f), Some(c)) if !f.is_object() && !f.is_array() => {
+                let equal = if Rules::matches(&self.rules.text, self.discovery_type, path) {
+                    !c.is_object() && !c.is_array() && as_text(f) == as_text(c)
+                } else {
+                    scalars_equal(f, c)
+                };
+                if !equal {
+                    self.push(path, Some(f), Some(c));
+                }
+            }
+            (f, c) => self.push(path, f, c),
+        }
+    }
+}
+
+/// A list sorted by the canonical JSON of its items.
+fn sorted(items: &[Value]) -> Vec<Value> {
+    let mut items = items.to_vec();
+    items.sort_by_cached_key(Value::to_string);
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patterns_parse_keys_indexes_and_wildcards() {
+        let pattern: Pattern = r#"$[*].Instances[0].a.*["publish time"]"#.parse().unwrap();
+        assert_eq!(
+            pattern.0,
+            [
+                PatternSegment::AnyIndex,
+                PatternSegment::Key("Instances".into()),
+                PatternSegment::Index(0),
+                PatternSegment::Key("a".into()),
+                PatternSegment::AnyKey,
+                PatternSegment::Key("publish time".into()),
+            ]
+        );
+        assert!("Instances".parse::<Pattern>().is_err());
+        assert!("$.a[".parse::<Pattern>().is_err());
+        assert!("$.a..b".parse::<Pattern>().is_err());
+    }
+
+    #[test]
+    fn paths_print_like_patterns() {
+        let path = [
+            Segment::Index(0),
+            Segment::Key("SAPControl".into()),
+            Segment::Key("publish time".into()),
+        ];
+        let text = path_text(&path);
+        assert_eq!(text, r#"$[0].SAPControl["publish time"]"#);
+        assert!(text.parse::<Pattern>().unwrap().matches(&path));
+    }
+}
