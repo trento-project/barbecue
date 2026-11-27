@@ -3,6 +3,7 @@
 
 //! Runs `trento-agent start` and keeps it running.
 
+use crate::mask::mask_url_passwords;
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use std::process::Stdio;
@@ -116,6 +117,14 @@ async fn terminate(child: &mut Child) {
     }
 }
 
+/// One output line of the agent as it reaches the container log: prefixed, with the
+/// passwords of URLs hidden. The agent logs its RabbitMQ URL at start.
+fn forwarded(line: &[u8]) -> String {
+    let text = String::from_utf8_lossy(line);
+    let text = text.trim_end_matches(['\n', '\r']);
+    format!("[agent] {}", mask_url_passwords(text))
+}
+
 /// Copies the lines of one agent stream to stdout with the `[agent]` prefix.
 async fn forward(stream: impl AsyncRead + Unpin) {
     let mut reader = BufReader::new(stream);
@@ -125,8 +134,7 @@ async fn forward(stream: impl AsyncRead + Unpin) {
         match reader.read_until(b'\n', &mut line).await {
             Ok(0) | Err(_) => return,
             Ok(_) => {
-                let text = String::from_utf8_lossy(&line);
-                println!("[agent] {}", text.trim_end_matches(['\n', '\r']));
+                println!("{}", forwarded(&line));
             }
         }
     }
@@ -134,9 +142,18 @@ async fn forward(stream: impl AsyncRead + Unpin) {
 
 #[cfg(test)]
 mod tests {
-    use super::Supervisor;
+    use super::{Supervisor, forwarded};
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
+
+    #[test]
+    fn forwarded_lines_have_no_url_password() {
+        assert_eq!(
+            forwarded(b"factsEngineService=amqp://trento:s3cret@rabbitmq:5672/vhost\n"),
+            "[agent] factsEngineService=amqp://trento:***@rabbitmq:5672/vhost"
+        );
+        assert_eq!(forwarded(b"plain line\r\n"), "[agent] plain line");
+    }
 
     #[tokio::test]
     async fn stop_during_restart_completes() {

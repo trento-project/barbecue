@@ -9,6 +9,7 @@
 
 mod ctl;
 mod install;
+mod mask;
 mod run;
 mod shim;
 mod soap;
