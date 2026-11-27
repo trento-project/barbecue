@@ -241,6 +241,23 @@ fn compose_builds_the_agent_source_into_the_image() {
     assert_eq!(node["image"], "barbecue/fakehost:git-v3.2.0");
 }
 
+/// The global constraint pins the agent to 3.2.0: the image asks zypper for exactly that
+/// version, and the tag names it, so an older floating image is never reused.
+#[test]
+fn compose_pins_the_agent_rpm_version() {
+    let compose = generate(&spec(false, false));
+    let node = service(&compose, "node01");
+    assert_eq!(
+        node.pointer("/build/args/AGENT_SOURCE"),
+        Some(&Value::from("rpm"))
+    );
+    assert_eq!(
+        node.pointer("/build/args/AGENT_VERSION"),
+        Some(&Value::from("3.2.0"))
+    );
+    assert_eq!(node["image"], "barbecue/fakehost:rpm-3.2.0");
+}
+
 #[test]
 fn agent_sources_parse() {
     assert_eq!("rpm".parse::<AgentSource>().unwrap(), AgentSource::Rpm);

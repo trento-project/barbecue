@@ -31,6 +31,8 @@ const CHECKS_IMAGE: &str = "registry.suse.com/trento/trento-checks:1.4.0";
 const POSTGRES_IMAGE: &str = "registry.suse.com/suse/postgres:17.5";
 const RABBITMQ_IMAGE: &str = "docker.io/rabbitmq:3.12.6-management-alpine";
 const CONTROLLER_IMAGE: &str = "barbecue/controller:local";
+/// The agent RPM version the fake-host image installs (global constraint: agent 3.2.0).
+pub const AGENT_VERSION: &str = "3.2.0";
 /// BEAM under amd64 emulation on arm64 runs stale JIT code unless it maps code once.
 const ERL_FLAGS: &str = "+JMsingle true";
 /// The folder the wanda image reads checks from. The checks image copies its catalog there.
@@ -134,10 +136,11 @@ impl AgentSource {
         }
     }
 
-    /// The image tag. A file source is local to one project, so its tag names the project.
+    /// The image tag. An rpm tag names the pinned version. A file source is local to one
+    /// project, so its tag names the project.
     pub fn image(&self, project: &str) -> String {
         let tag = match self {
-            AgentSource::Rpm => "rpm".to_string(),
+            AgentSource::Rpm => format!("rpm-{AGENT_VERSION}"),
             AgentSource::Git(reference) => format!("git-{}", tag_safe(reference)),
             AgentSource::File(_) => format!("file-{}", tag_safe(project)),
         };
@@ -382,8 +385,14 @@ fn controller(spec: &ComposeSpec) -> Service {
 fn fake_host(spec: &ComposeSpec, host: &FakeHost) -> Service {
     let source = &spec.agent_source;
     let mut args = BTreeMap::from([("AGENT_SOURCE".to_string(), source.kind().to_string())]);
-    if let AgentSource::Git(reference) = source {
-        args.insert("AGENT_REF".into(), reference.clone());
+    match source {
+        AgentSource::Rpm => {
+            args.insert("AGENT_VERSION".into(), AGENT_VERSION.into());
+        }
+        AgentSource::Git(reference) => {
+            args.insert("AGENT_REF".into(), reference.clone());
+        }
+        AgentSource::File(_) => {}
     }
     Service {
         image: source.image(&spec.project),

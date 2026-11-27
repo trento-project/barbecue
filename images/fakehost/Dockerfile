@@ -10,10 +10,16 @@
 #                 git: build AGENT_REF of https://github.com/trento-project/agent
 #                 file: copy trento-agent from the build context named "agent"
 #   AGENT_REF     a branch, tag or commit, for AGENT_SOURCE=git
+#   AGENT_VERSION the exact agent RPM version, for AGENT_SOURCE=rpm (pinned: 3.2.0). The
+#                 build fails when OBS does not have it.
+#   GO_VERSION    the Go image for AGENT_SOURCE=git (pinned: 1.26.0, the go line of the
+#                 go.mod of agent v3.2.0)
 # `barbecue up --agent-source rpm|git:<ref>|file:<path>` sets them. The image is for
 # linux/amd64: compose sets the platform; by hand, use `docker build --platform linux/amd64`.
 
 ARG AGENT_SOURCE=rpm
+ARG AGENT_VERSION=3.2.0
+ARG GO_VERSION=1.26.0
 
 FROM docker.io/library/rust:1.97-slim-bookworm AS fakehost-build
 WORKDIR /src
@@ -25,13 +31,15 @@ RUN --mount=type=cache,id=barbecue-cargo-registry,target=/usr/local/cargo/regist
     && cp target/release/fakehost /fakehost
 
 FROM registry.suse.com/bci/bci-base:16.0 AS agent-rpm
+ARG AGENT_VERSION
 RUN zypper -n --gpg-auto-import-keys ar -f \
         https://download.opensuse.org/repositories/devel:/sap:/trento/SLES16.0/ trento \
-    && zypper -n --gpg-auto-import-keys in --no-recommends trento-agent \
+    && zypper -n --gpg-auto-import-keys in --no-recommends "trento-agent=${AGENT_VERSION}" \
+    && test "$(rpm -q --qf '%{VERSION}' trento-agent)" = "${AGENT_VERSION}" \
     && zypper clean -a
 
 # Go cross-compiles, so this stage runs natively and only the result is for the target.
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26 AS agent-git-build
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:${GO_VERSION} AS agent-git-build
 ARG AGENT_REF=main
 ARG TARGETARCH
 RUN git clone --filter=blob:none https://github.com/trento-project/agent /agent \
