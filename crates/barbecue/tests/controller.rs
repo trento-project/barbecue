@@ -979,7 +979,7 @@ async fn a_host_without_optional_sections_answers_no_rule() {
     let controller =
         Controller::load(&scenario, &root.join("templates"), None, None, LONG_POLL).unwrap();
     let sap = "/usr/sap/PRD/HDB00/exe";
-    let commands = [
+    let mut commands = vec![
         "/usr/sbin/crm_mon -X --inactive".to_string(),
         "/usr/sbin/crm_mon -1".into(),
         "cibadmin --query --local".into(),
@@ -1007,11 +1007,30 @@ async fn a_host_without_optional_sections_answers_no_rule() {
         format!("{sap}/hdbnsutil -sr_state -sapcontrol=1"),
         format!("python {sap}/python_support/landscapeHostConfiguration.py --sapcontrol=1"),
         format!("python {sap}/python_support/systemReplicationStatus.py --sapcontrol=1"),
+        "@systemd GetAll pacemaker.service".into(),
     ];
+    // The package_version gatherer passes its format as one argument with newlines.
+    let package_version = |name: &str| -> Vec<String> {
+        [
+            "rpm",
+            "-q",
+            "--qf",
+            "VERSION=%{VERSION}\nINSTALLTIME=%{INSTALLTIME}\n---\n",
+            name,
+        ]
+        .map(String::from)
+        .to_vec()
+    };
+    commands.push(package_version("pacemaker").join(" "));
     for line in &commands {
         for (host, answers) in [("node01", true), ("node02", false)] {
+            let argv = if line.starts_with("rpm -q --qf VERSION=") {
+                package_version("pacemaker")
+            } else {
+                line.split(' ').map(String::from).collect()
+            };
             let request = ExecRequest {
-                argv: line.split(' ').map(String::from).collect(),
+                argv,
                 user: Some("prdadm".into()),
                 stdin: None,
             };

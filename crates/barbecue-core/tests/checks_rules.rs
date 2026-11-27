@@ -158,7 +158,7 @@ fn rpm_answers_one_block_per_installed_version() {
 #[test]
 fn rpm_answers_a_missing_package_like_the_real_rpm() {
     let f = Fixture::new();
-    for (host, package) in [("node01", "SAPHanaSR"), ("node02", "pacemaker")] {
+    for (host, package) in [("node01", "SAPHanaSR"), ("node02", "SAPHanaSR-angi")] {
         let answer = f.rpm(host, package);
         assert_eq!(answer.rule, "rpm-query-package-version");
         assert_eq!(answer.exit_code, 1, "{host} {package}");
@@ -224,7 +224,7 @@ fn systemd_get_all_reads_the_unit_of_the_model() {
 fn systemd_get_all_of_a_unit_missing_from_the_model_is_not_found() {
     let f = Fixture::new();
     for (host, unit) in [
-        ("node02", "pacemaker.service"),
+        ("node02", "sapstartsrv.service"),
         ("node01", "sapping.service"),
     ] {
         let answer = f.run(host, &["@systemd", "GetAll", unit]);

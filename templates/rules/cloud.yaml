@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Cloud provider discovery: what dmidecode and systemd-detect-virt print on the host's
-# provider (`host.cloud.provider`).
+# provider (`host.cloud.provider`), and the cloud metadata service (`host.cloud.metadata`).
 # Rules load from rules.yaml (if any), then rules/*.yaml in file name order. The first
 # matching rule wins, and a rule id is unique across all files. A rule with `when` matches
 # only where the expression holds, so a host without the data answers "no rule".
@@ -22,3 +22,37 @@ commands:
     when: host.cloud is defined and host.cloud.provider is defined
     command: systemd-detect-virt
     template: host/systemd_detect_virt.j2
+
+# Cloud instance metadata. fakehost serves 169.254.169.254:80 inside each fake host (and
+# metadata.google.internal points there) and forwards every request here. The answers come
+# from `cloud.metadata` of the host: a map from the request path to the answer. A string is
+# the answer text, any other value goes out as JSON. A path that the map does not hold is a
+# 404. The requests of agent v3.2.0 (internal/core/cloud):
+# - azure.go: GET /metadata/instance?api-version=2021-02-01&format=json, header Metadata: True
+# - aws.go: PUT /latest/api/token (IMDSv2), then GET /latest/meta-data/ and every path that a
+#   listing names (a name that ends in / is a listing), each with the token header
+# - gcp.go: GET /computeMetadata/v1/?recursive=true, header Metadata-Flavor: Google
+# The dmidecode answers select the provider (see host/_dmi.j2).
+metadata:
+  - id: aws-imds-token
+    method: PUT
+    path: '^/latest/api/token$'
+    when: "host.cloud is defined and host.cloud.metadata is defined"
+    body: "barbecue-imds-token"
+  - id: aws-imds
+    path: '^/latest/'
+    headers: { X-aws-ec2-metadata-token: barbecue-imds-token }
+    when: &has_path "host.cloud is defined and host.cloud.metadata is defined and extra.path in host.cloud.metadata"
+    body: &answer "{% set v = host.cloud.metadata[extra.path] %}{% if v is string %}{{ v }}{% else %}{{ v | tojson }}{% endif %}"
+  - id: azure-imds
+    path: '^/metadata/'
+    headers: { Metadata: "true" }
+    when: *has_path
+    body: *answer
+    content_type: application/json
+  - id: gcp-metadata
+    path: '^/computeMetadata/'
+    headers: { Metadata-Flavor: Google }
+    when: *has_path
+    body: *answer
+    content_type: application/json

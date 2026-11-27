@@ -1125,3 +1125,17 @@ fn the_sapcontrol_file_covers_every_dispstatus() {
     );
     assert!(state.contains("\nonline=false\n"), "{state}");
 }
+
+/// Agent v3.2.0 host discovery asks systemd over D-Bus for pacemaker.service on every host
+/// (internal/discovery/host.go). fakehost turns that into `@systemd GetAll`.
+#[test]
+fn every_cluster_node_reports_pacemaker_running_and_enabled() {
+    let f = Fixture::new();
+    for host in ["node01", "node02"] {
+        let out = f.run(host, &["@systemd", "GetAll", "pacemaker.service"], None);
+        let props = pairs(&out, "=");
+        assert_eq!(props["LoadState"], "loaded", "{host}: {out}");
+        assert_eq!(props["ActiveState"], "active", "{host}: {out}");
+        assert_eq!(props["UnitFileState"], "enabled", "{host}: {out}");
+    }
+}

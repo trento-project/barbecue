@@ -25,10 +25,16 @@ hosts:
     sap_instances: ["00"]
     cloud: &cloud { provider: kvm }
     subscription: &subscription { product: SLES_SAP, version: "16.0", arch: x86_64 }
+    # rpm answers from `packages`, keyed by package name: one {version, installtime} map, or a
+    # list of them when several versions are installed.
     packages: &packages
       saptune: { version: "3.1.2" }
+      pacemaker: { version: "2.1.10+20250718.fdf796ebc8", installtime: 1767225600 }
+    # systemd answers over D-Bus from `units`, keyed by unit name. Host discovery asks for
+    # pacemaker.service.
     units: &units
       saptune.service: { unit_file_state: enabled, active_state: active }
+      pacemaker.service: { description: Pacemaker High Availability Cluster Manager, load_state: loaded, unit_file_state: enabled, active_state: active }
     saptune:
       # null means that no solution is applied.
       solution: HANA

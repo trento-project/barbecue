@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# systemd over D-Bus. fakehost serves org.freedesktop.systemd1 and turns each call into an
+# exec request with argv ["@systemd", <Method>, <args>...] (crates/fakehost/src/dbus.rs has
+# every @systemd argv). The answers come from `host.units`, keyed by unit name, with the
+# properties in snake_case: units["pacemaker.service"].active_state.
+commands:
+  # systemd@v2 (agent v3.2.0 gatherers/systemd_v2.go) and host discovery read unit
+  # properties: Properties.GetAll and Properties.Get on a unit object become
+  # `@systemd GetAll <unit>`. A unit that `host.units` lacks answers like systemd for a unit
+  # without a unit file. A host without `units` has no rule: the call is a D-Bus error.
+  - id: systemd-unit-properties
+    when: host.units is defined
+    command: "@systemd"
+    args: { regex: '^GetAll \S+$' }
+    template: host/systemd_unit_properties.j2
