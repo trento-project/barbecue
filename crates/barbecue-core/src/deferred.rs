@@ -21,6 +21,10 @@
 //!   moment it applies. So a later patch can read what happened in between, for example
 //!   whether a scheduled shutdown was cancelled.
 //!
+//! Limits: at most [`MAX_PENDING`] effects wait at once, and scheduling one more is refused.
+//! An effect that waits for calls expires [`CALLS_EXPIRE_AFTER`] after it was deferred. A
+//! refusal and an expiry are reported like a due effect that fails (see [`Failure`]).
+//!
 //! The effects that become due at the same moment apply in the order they were deferred,
 //! after the effects of the call that made them due. A due effect that fails is dropped and
 //! reported; it never fails the call. [`after_call`] and [`tick`] hold the whole sequence, so
@@ -35,6 +39,14 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
+
+/// At most this many deferred effects wait at once. Scheduling one more is refused, and the
+/// refusal is reported like a failure.
+pub const MAX_PENDING: usize = 256;
+
+/// An effect that waits for calls is dropped, and reported, when its calls have not all come
+/// this long after it was deferred. An agent that polls does so within seconds.
+pub const CALLS_EXPIRE_AFTER: Duration = Duration::from_secs(600);
 
 /// What a deferred effect does when it applies. In JSON: a list of patches,
 /// `{"use": <action>, "with": {..}}`, or `{"action": <action>, "index": <n>, "with": {..}}`.
@@ -71,6 +83,8 @@ struct Entry {
     calls_left: u64,
     /// The moment it is due, for `After::Seconds`.
     due: Duration,
+    /// The moment it expires, for `After::Calls`.
+    expires: Duration,
 }
 
 /// The deferred effects that wait, in the order they were deferred. Time is a [`Duration`]
@@ -93,17 +107,57 @@ impl Pending {
         self.entries.clear();
     }
 
-    /// Starts the wait of `deferred` at `now`.
-    pub fn schedule(&mut self, deferred: Deferred, now: Duration) {
-        let (calls_left, due) = match &deferred.after {
-            After::Calls { calls, .. } => (*calls, Duration::MAX),
-            After::Seconds { seconds } => (0, now.saturating_add(Duration::from_secs(*seconds))),
+    /// Starts the wait of `deferred` at `now`. With [`MAX_PENDING`] effects waiting, it is
+    /// refused: the error is the failure to report.
+    pub fn schedule(&mut self, deferred: Deferred, now: Duration) -> Result<(), Failure> {
+        if self.entries.len() >= MAX_PENDING {
+            return Err(Failure {
+                source: deferred.source,
+                host: deferred.host,
+                error: format!("refused: {MAX_PENDING} deferred effects wait already"),
+            });
+        }
+        let (calls_left, due, expires) = match &deferred.after {
+            After::Calls { calls, .. } => (
+                *calls,
+                Duration::MAX,
+                now.saturating_add(CALLS_EXPIRE_AFTER),
+            ),
+            After::Seconds { seconds } => (
+                0,
+                now.saturating_add(Duration::from_secs(*seconds)),
+                Duration::MAX,
+            ),
         };
         self.entries.push(Entry {
             deferred,
             calls_left,
             due,
+            expires,
         });
+        Ok(())
+    }
+
+    /// Takes out the effects that waited for calls until `now` in vain, as failures.
+    pub fn take_expired(&mut self, now: Duration) -> Vec<Failure> {
+        let expired = self.take(|entry| entry.expires <= now);
+        expired
+            .into_iter()
+            .map(|deferred| {
+                let error = match &deferred.after {
+                    After::Calls { calls, rule } => format!(
+                        "expired: {calls} call(s) of rule {rule} did not come within {} s",
+                        CALLS_EXPIRE_AFTER.as_secs()
+                    ),
+                    After::Seconds { .. } => "expired".to_string(),
+                };
+                Failure {
+                    source: deferred.source,
+                    host: deferred.host,
+                    error,
+                }
+            })
+            .collect()
     }
 
     /// Counts a call that `rule` answered on `host`, and takes out the effects that are due
@@ -126,13 +180,10 @@ impl Pending {
         self.take(|entry| entry.due <= now)
     }
 
-    /// The earliest moment an effect is due by time.
+    /// The earliest moment [`tick`] has work: an effect is due by time, or an effect that
+    /// waits for calls expires.
     pub fn next_due(&self) -> Option<Duration> {
-        self.entries
-            .iter()
-            .filter(|e| matches!(e.deferred.after, After::Seconds { .. }))
-            .map(|e| e.due)
-            .min()
+        self.entries.iter().map(|e| e.due.min(e.expires)).min()
     }
 
     /// What waits, as `GET /v1/state` shows it.
@@ -141,14 +192,16 @@ impl Pending {
             .iter()
             .map(|entry| {
                 let by_time = matches!(entry.deferred.after, After::Seconds { .. });
+                let left = |at: Duration| {
+                    u64::try_from(at.saturating_sub(now).as_millis()).unwrap_or(u64::MAX)
+                };
                 PendingEffect {
                     source: entry.deferred.source.clone(),
                     host: entry.deferred.host.clone(),
                     after: entry.deferred.after.clone(),
                     calls_left: (!by_time).then_some(entry.calls_left),
-                    due_in_ms: by_time.then(|| {
-                        u64::try_from(entry.due.saturating_sub(now).as_millis()).unwrap_or(u64::MAX)
-                    }),
+                    due_in_ms: by_time.then(|| left(entry.due)),
+                    expires_in_ms: (!by_time).then(|| left(entry.expires)),
                     effect: entry.deferred.work.clone(),
                 }
             })
@@ -201,22 +254,29 @@ pub fn after_call(
     now: Duration,
 ) -> anyhow::Result<Applied> {
     let outcome = world.run_effects(host, &format!("rule {rule}"), call, effects)?;
-    let due = pending.count_call(host, rule);
-    for deferred in outcome.deferred {
-        pending.schedule(deferred, now);
-    }
     let mut applied = Applied {
         model: outcome.model,
         errors: Vec::new(),
     };
+    // A call after the wait ended does not count, even before the timer noticed.
+    applied.errors.extend(pending.take_expired(now));
+    let due = pending.count_call(host, rule);
+    for deferred in outcome.deferred {
+        if let Err(refused) = pending.schedule(deferred, now) {
+            applied.errors.push(refused);
+        }
+    }
     apply_due(pending, world, due, now, &mut applied);
     Ok(applied)
 }
 
 /// Applies the effects whose time has come at `now`.
 pub fn tick(pending: &mut Pending, world: &World, now: Duration) -> Applied {
+    let mut applied = Applied {
+        model: None,
+        errors: pending.take_expired(now),
+    };
     let due = pending.take_due(now);
-    let mut applied = Applied::default();
     apply_due(pending, world, due, now, &mut applied);
     applied
 }
@@ -237,7 +297,9 @@ fn apply_due(
                     applied.model = Some(model);
                 }
                 for later in outcome.deferred {
-                    pending.schedule(later, now);
+                    if let Err(refused) = pending.schedule(later, now) {
+                        applied.errors.push(refused);
+                    }
                 }
             }
             Err(e) => applied.errors.push(Failure {

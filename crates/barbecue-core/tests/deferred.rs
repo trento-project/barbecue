@@ -5,7 +5,7 @@
 //! number of calls answered by a rule, or after a number of seconds. The tests use a call
 //! counter and a fake clock (`now`), never a real sleep.
 
-use barbecue_core::deferred::{self, Pending};
+use barbecue_core::deferred::{self, CALLS_EXPIRE_AFTER, MAX_PENDING, Pending};
 use barbecue_core::model::{After, Effect, Patch, Scenario};
 use barbecue_core::render::Renderer;
 use barbecue_core::surface::{Call, World};
@@ -188,6 +188,22 @@ impl Fixture {
             self.model = model.clone();
         }
         Ok(applied)
+    }
+
+    /// Like `tick`, and gives what `tick` gave, failures included.
+    fn tick_applied(&mut self, now: Duration) -> deferred::Applied {
+        let world = World {
+            rules: &self.scenario.rules,
+            renderer: &self.renderer,
+            library: &self.scenario.library,
+            model: &self.model,
+            counters: &self.counters,
+        };
+        let applied = deferred::tick(&mut self.pending, &world, now);
+        if let Some(model) = &applied.model {
+            self.model = model.clone();
+        }
+        applied
     }
 
     fn tick(&mut self, now: Duration) {
@@ -440,4 +456,68 @@ fn pending_is_unchanged_when_the_rules_own_effects_fail() {
     // The failed call neither counts for the effect that waits for it nor defers its own.
     assert_eq!(f.pending.view(secs(0)), before);
     assert!(f.host("node01", "later").is_null());
+}
+
+#[test]
+fn scheduling_past_the_cap_is_refused_and_reported() {
+    let mut f = Fixture::new();
+    for _ in 0..MAX_PENDING {
+        f.exec("node01", &["stop"], secs(0));
+    }
+    assert_eq!(f.pending.len(), MAX_PENDING);
+    let applied = f.exec_applied("node01", &["stop"], secs(0)).unwrap();
+    assert_eq!(f.pending.len(), MAX_PENDING);
+    assert_eq!(applied.errors.len(), 1, "{:?}", applied.errors);
+    assert_eq!(applied.errors[0].source, "rule stop-later");
+    assert!(
+        applied.errors[0].error.contains("refused"),
+        "{:?}",
+        applied.errors
+    );
+}
+
+#[test]
+fn an_effect_that_waits_for_calls_expires_and_is_reported() {
+    let mut f = Fixture::new();
+    f.exec("node01", &["start"], secs(0));
+    // The timer of the controller wakes when the wait ends.
+    assert_eq!(f.pending.next_due(), Some(CALLS_EXPIRE_AFTER));
+    assert_eq!(
+        f.pending.view(secs(100))[0].expires_in_ms,
+        Some(500_000),
+        "{:?}",
+        f.pending.view(secs(100))
+    );
+    assert!(
+        f.tick_applied(CALLS_EXPIRE_AFTER - secs(1))
+            .errors
+            .is_empty()
+    );
+    assert_eq!(f.pending.len(), 1);
+    let applied = f.tick_applied(CALLS_EXPIRE_AFTER);
+    assert_eq!(applied.errors.len(), 1, "{:?}", applied.errors);
+    assert_eq!(applied.errors[0].source, "rule start");
+    assert!(
+        applied.errors[0].error.contains("expired"),
+        "{:?}",
+        applied.errors
+    );
+    assert!(f.pending.is_empty());
+    f.exec("node01", &["poll"], CALLS_EXPIRE_AFTER);
+    f.exec("node01", &["poll"], CALLS_EXPIRE_AFTER);
+    assert_eq!(f.host("node01", "state"), "starting");
+}
+
+/// A call that comes after the wait ended, before the timer ran, does not count for it.
+#[test]
+fn a_late_call_finds_the_effect_expired() {
+    let mut f = Fixture::new();
+    f.exec("node01", &["start"], secs(0));
+    f.exec("node01", &["poll"], secs(1));
+    let applied = f
+        .exec_applied("node01", &["poll"], CALLS_EXPIRE_AFTER + secs(1))
+        .unwrap();
+    assert_eq!(applied.errors.len(), 1, "{:?}", applied.errors);
+    assert!(f.pending.is_empty());
+    assert_eq!(f.host("node01", "state"), "starting");
 }

@@ -343,15 +343,15 @@ impl Controller {
         let now = live.now();
         for (after, work) in staged.later {
             let source = format!("action {name}");
-            live.pending.schedule(
-                Deferred {
-                    source,
-                    host: None,
-                    after,
-                    work,
-                },
-                now,
-            );
+            let deferred = Deferred {
+                source,
+                host: None,
+                after,
+                work,
+            };
+            if let Err(refused) = live.pending.schedule(deferred, now) {
+                live.record_failure(refused);
+            }
         }
         self.timers.notify_one();
         Ok(live.view())

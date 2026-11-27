@@ -7,6 +7,7 @@
 
 use barbecue::controller::{CallFilter, Controller, LONG_POLL};
 use barbecue_core::api::{CallKind, ExecRequest};
+use barbecue_core::deferred::{CALLS_EXPIRE_AFTER, MAX_PENDING};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -260,4 +261,47 @@ async fn a_due_effect_that_fails_shows_in_the_state_and_the_call_log() {
 
     c.reset(Default::default()).await.unwrap();
     assert!(c.state().await.effect_failures.is_empty());
+}
+
+/// An effect that waits for calls in vain expires after `CALLS_EXPIRE_AFTER`, and one past
+/// `MAX_PENDING` is refused. Both show in the state and the call log.
+#[tokio::test(start_paused = true)]
+async fn refused_and_expired_effects_show_in_the_state() {
+    let dir = TempDir::new().unwrap();
+    let c = controller(&dir);
+    tokio::spawn(c.clone().run_timers());
+    exec(&c, "node01", &["start"]).await;
+    tokio::time::advance(CALLS_EXPIRE_AFTER).await;
+    settle().await;
+    let state = c.state().await;
+    assert!(state.pending.is_empty(), "{:?}", state.pending);
+    assert_eq!(
+        state.effect_failures.len(),
+        1,
+        "{:?}",
+        state.effect_failures
+    );
+    assert!(state.effect_failures[0].error.contains("expired"));
+
+    for _ in 0..MAX_PENDING {
+        exec(&c, "node02", &["start"]).await;
+    }
+    exec(&c, "node02", &["start"]).await;
+    let state = c.state().await;
+    assert_eq!(state.pending.len(), MAX_PENDING);
+    assert_eq!(state.effect_failures.len(), 2);
+    assert!(state.effect_failures[1].error.contains("refused"));
+    assert_eq!(state.effect_failures[1].host.as_deref(), Some("node02"));
+    // A named action defers its library patches through the same cap.
+    let state = c.action("reboot-node01").await.unwrap();
+    assert_eq!(state.pending.len(), MAX_PENDING);
+    assert_eq!(state.effect_failures.len(), 4);
+    assert_eq!(state.effect_failures[3].source, "action reboot-node01");
+    let effects = c
+        .calls(&CallFilter {
+            kind: Some("effect".into()),
+            ..CallFilter::default()
+        })
+        .await;
+    assert_eq!(effects.len(), 4);
 }

@@ -119,6 +119,10 @@ pub struct PendingEffect {
     pub calls_left: Option<u64>,
     /// Milliseconds still to wait, for a condition on time.
     pub due_in_ms: Option<u64>,
+    /// Milliseconds until it expires, for a condition on calls (see
+    /// `barbecue_core::deferred::CALLS_EXPIRE_AFTER`).
+    #[serde(default)]
+    pub expires_in_ms: Option<u64>,
     /// What applies: patches, a use of a library action, or one patch of a library action.
     pub effect: Work,
 }
