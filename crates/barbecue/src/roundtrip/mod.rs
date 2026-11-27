@@ -710,11 +710,12 @@ fn present(value: Option<&Value>) -> Option<&Value> {
     value.filter(|v| !v.is_null())
 }
 
-/// An empty list or map.
+/// An empty list, map or string.
 fn is_empty(value: &Value) -> bool {
     match value {
         Value::Array(items) => items.is_empty(),
         Value::Object(map) => map.is_empty(),
+        Value::String(text) => text.is_empty(),
         _ => false,
     }
 }
@@ -755,7 +756,8 @@ impl Comparison<'_> {
         let (fixture, collected) = (present(fixture), present(collected));
         match (fixture, collected) {
             (None, None) => {}
-            // Go writes a nil slice or map as null; an older agent may send [] or {}.
+            // Go writes a nil slice or map as null; an older agent may send [] or {}. A string
+            // field sends "" or no key at all, as its omitempty tag says.
             (None, Some(value)) | (Some(value), None) if is_empty(value) => {}
             (Some(Value::Object(f)), Some(Value::Object(c))) => {
                 // Keys that only the collected payload has are newer agent fields.

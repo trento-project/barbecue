@@ -10,7 +10,7 @@
 # to fake hosts through the host name instead. In a path, `[*]` matches any list item
 # and `.*` any key. A key that is not a plain name is quoted: `$.status["publish time"]`.
 #
-# Two rules apply everywhere and need no entry:
+# These rules apply everywhere and need no entry:
 # - A key that only the collected payload has is not a difference. Agent 3.2.0 sends fields
 #   that the older agents of the fixtures did not send (for example prometheus_targets).
 # - A null value and a missing key are equal. Go writes nil as null, or leaves the key out
@@ -19,6 +19,12 @@
 #   map as null, and an older agent may send [] or {} for the same empty value. This holds
 #   for empty values only: a full list against null is a difference, and a list item that
 #   only one side has is a difference, empty or not.
+# - An empty string equals null or a missing key, both ways. Whether a Go string field sends
+#   "" or no key depends on its `omitempty` tag, not on the data: agent 3.2.0 leaves out an
+#   empty Azure `tags` (`json:"tags,omitempty"` in internal/core/cloud/azure.go, the same
+#   since agent 2.1.0), and hand-edited fixtures hold `"tags": ""`. In the other direction,
+#   3.2.0 sends `DBAddress: ""` where 2.1.0 fixtures have no key. A text against "" is a
+#   difference.
 
 # Values the comparison skips, with everything below them.
 ignore:

@@ -417,6 +417,36 @@ fn an_empty_list_or_map_equals_null_or_a_missing_key() {
     assert_eq!(report.exit_code(), 0, "{}", report.text());
 }
 
+/// An empty string is no value either. Agent 3.2.0 leaves out an empty Azure `tags`
+/// (`json:"tags,omitempty"`, internal/core/cloud/azure.go), and the hand-edited fixture of
+/// vmangi02 holds `"tags": ""`. The reverse holds too: a string field without omitempty
+/// sends "" where an older fixture has no key.
+#[test]
+fn an_empty_string_equals_null_or_a_missing_key() {
+    let mut collected = collected_as_fixtures();
+    let cloud = payload_mut(&mut collected, "vmangi02", "cloud_discovery");
+    assert_eq!(cloud["Metadata"]["compute"]["tags"], "");
+    cloud["Metadata"]["compute"]
+        .as_object_mut()
+        .unwrap()
+        .remove("tags");
+    // The fixture has no zone.
+    cloud["Metadata"]["compute"]["zone"] = json!("");
+    let report = compare(&collected);
+    assert_eq!(report.exit_code(), 0, "{}", report.text());
+
+    // A text against an empty string still differs.
+    let cloud = payload_mut(&mut collected, "vmangi02", "cloud_discovery");
+    cloud["Metadata"]["compute"]["tags"] = json!("env:prod");
+    let report = compare(&collected);
+    assert_eq!(report.exit_code(), 1);
+    assert!(
+        report.text().contains("$.Metadata.compute.tags"),
+        "{}",
+        report.text()
+    );
+}
+
 /// The rule covers empty values only: a full list against null still differs, and an
 /// empty fixture map against a full one still ignores the new keys.
 #[test]
