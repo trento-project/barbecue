@@ -116,8 +116,9 @@ pub struct FileRule {
     pub template: String,
     #[serde(default = "default_file_mode")]
     pub mode: u32,
-    /// A minijinja expression with the context of the path that gives the mode: a number,
-    /// or a text in octal like `"0640"`. It wins over `mode`.
+    /// A minijinja expression with the context of the path that gives the mode as an octal
+    /// text with a leading `0` or `0o`, like `"0640"`. A number is an error. It wins over
+    /// `mode`.
     pub mode_expr: Option<String>,
     /// May contain `{{ }}`: the user name or uid that owns the file. Empty or missing leaves
     /// the owner as fakehost finds it.

@@ -649,9 +649,9 @@ fn rendered(
     world.files(host).unwrap()
 }
 
-/// `owner` and `group` are templates, and `mode_expr` is an expression: a number is the
-/// mode, a text is read as octal. An empty owner or group leaves the file as fakehost finds
-/// it, and so does a rule without them.
+/// `owner` and `group` are templates, and `mode_expr` is an expression that gives the mode
+/// as an octal text, `"0640"` or `"0o640"`. An empty owner or group leaves the file as
+/// fakehost finds it, and so does a rule without them.
 #[test]
 fn a_file_rule_takes_owner_group_and_mode_from_the_model() {
     let (_root, scenario_dir, templates) = folders(
@@ -660,7 +660,7 @@ hosts:
   - name: n1
     files:
       /etc/a: { content: "a\n", owner: prdadm, group: sapsys, mode: "0640" }
-      /etc/b: { content: "b\n", mode: 420 }
+      /etc/b: { content: "b\n", mode: "0o600" }
       /etc/c: { content: "c\n" }
 "#,
     );
@@ -674,7 +674,7 @@ hosts:
     template: content.j2
     owner: "{{ extra.item.owner | default('') }}"
     group: "{{ extra.item.group | default('') }}"
-    mode_expr: "extra.item.mode | default(420)"
+    mode_expr: "extra.item.mode | default('0644')"
   - id: plain
     path: /etc/plain
     template: content.j2
@@ -698,32 +698,43 @@ hosts:
         summary,
         [
             ("/etc/a", 0o640, Some("prdadm"), Some("sapsys")),
-            ("/etc/b", 0o644, None, None),
+            ("/etc/b", 0o600, None, None),
             ("/etc/c", 0o644, None, None),
         ]
     );
 }
 
+/// A number is no mode: YAML reads `640` as six hundred forty and `0o640` as 416, so a
+/// number would give a wrong mode without a word. Only octal texts with a leading `0` or `0o`
+/// are modes, and anything else is an error that names the rule.
 #[test]
-fn a_mode_expr_that_is_not_a_mode_is_an_error_that_names_the_rule() {
-    let (_root, scenario_dir, templates) = folders("name: bad\nhosts:\n  - name: n1\n");
-    write(
-        &templates.join("rules/files.yaml"),
-        "files:\n  - id: odd\n    path: /etc/odd\n    template: t.j2\n    mode_expr: \"'rw-r--r--'\"\n",
-    );
-    write(&templates.join("t.j2"), "x\n");
-    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
-    let renderer = barbecue_core::render::Renderer::new(&templates, &scenario_dir).unwrap();
-    let counters = std::collections::BTreeMap::new();
-    let world = barbecue_core::surface::World {
-        rules: &scenario.rules,
-        renderer: &renderer,
-        library: &scenario.library,
-        model: &scenario.model,
-        counters: &counters,
-    };
-    let error = world.files("n1").unwrap_err().to_string();
-    assert!(error.contains("odd:mode_expr"), "{error}");
+fn a_mode_expr_that_is_not_an_octal_text_is_an_error_that_names_the_rule() {
+    for expr in ["'rw-r--r--'", "640", "420", "'640'", "'0o9'", "'01777777'"] {
+        let (_root, scenario_dir, templates) = folders("name: bad\nhosts:\n  - name: n1\n");
+        write(
+            &templates.join("rules/files.yaml"),
+            &format!(
+                "files:\n  - id: odd\n    path: /etc/odd\n    template: t.j2\n    mode_expr: \"{expr}\"\n"
+            ),
+        );
+        write(&templates.join("t.j2"), "x\n");
+        let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+        let renderer = barbecue_core::render::Renderer::new(&templates, &scenario_dir).unwrap();
+        let counters = std::collections::BTreeMap::new();
+        let world = barbecue_core::surface::World {
+            rules: &scenario.rules,
+            renderer: &renderer,
+            library: &scenario.library,
+            model: &scenario.model,
+            counters: &counters,
+        };
+        let error = world.files("n1").unwrap_err().to_string();
+        assert!(error.contains("odd:mode_expr"), "{expr}: {error}");
+        assert!(
+            error.contains("\"0640\""),
+            "{expr}: the error shows the form: {error}"
+        );
+    }
 }
 
 // Baselines: model fragments in `templates/baselines/<name>.yaml` that a scenario lists.

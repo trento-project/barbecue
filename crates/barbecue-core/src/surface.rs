@@ -212,24 +212,33 @@ impl<'a> World<'a> {
         })
     }
 
-    /// The mode of a file: its `mode_expr` (a number, or a text in octal), or else `mode`.
+    /// The mode of a file: its `mode_expr`, or else `mode`. The expression must give an octal
+    /// text with a leading `0` or `0o`, like `"0640"` or `"0o640"`. A number is an error: YAML
+    /// reads `640` as decimal and `0o640` as 416, so a number cannot say which mode it means.
     fn mode(&self, rule: &FileRule, ctx: &RenderContext) -> Result<u32, RenderError> {
         let Some(expr) = &rule.mode_expr else {
             return Ok(rule.mode);
         };
         let name = format!("{}:mode_expr", rule.id);
         let value = self.renderer.eval(expr, ctx).map_err(|e| fail(&name, e))?;
-        let mode = match &value {
-            Value::Number(n) => n.as_u64().and_then(|n| u32::try_from(n).ok()),
-            Value::String(s) => u32::from_str_radix(s.trim_start_matches("0o"), 8).ok(),
-            _ => None,
+        let octal = |text: &str| {
+            let digits = text.strip_prefix("0o").or_else(|| text.strip_prefix('0'))?;
+            let valid = !digits.is_empty() && digits.bytes().all(|b| (b'0'..=b'7').contains(&b));
+            valid.then(|| u32::from_str_radix(digits, 8).ok())?
         };
-        mode.filter(|m| *m <= 0o7777).ok_or_else(|| {
-            fail(
-                &name,
-                anyhow::anyhow!("rule {}: {expr:?} gave {value}, not a file mode", rule.id),
-            )
-        })
+        value
+            .as_str()
+            .and_then(octal)
+            .filter(|m| *m <= 0o7777)
+            .ok_or_else(|| {
+                fail(
+                    &name,
+                    anyhow::anyhow!(
+                        "rule {}: {expr:?} gave {value}, not a mode: write it as an octal text like \"0640\"",
+                        rule.id
+                    ),
+                )
+            })
     }
 
     /// Whether a rule's `when` holds for `call` on `host`. No `when` holds.
