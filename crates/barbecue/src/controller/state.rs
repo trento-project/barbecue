@@ -26,6 +26,12 @@ use tokio::time::Instant;
 
 pub const CALL_LOG_CAPACITY: usize = 10_000;
 
+/// How often the agents run their saptune discovery. Agent v3.2.0 `cmd/start.go` defaults to
+/// 900 s, and to 10 s for the cluster, SAP system and host discoveries. The model can change at
+/// any time (an action, a patch, an operation effect), so a saptune change must show in web as
+/// fast as the others do.
+const SAPTUNE_DISCOVERY_PERIOD: &str = "10s";
+
 /// The rule id the call log shows for an answer that came from an override file.
 const OVERRIDE_RULE: &str = "override";
 
@@ -354,6 +360,7 @@ impl Controller {
             ("api-key", settings.api_key.as_str()),
             ("facts-service-url", settings.facts_service_url.as_str()),
             ("log-level", settings.log_level.as_str()),
+            ("saptune-discovery-period", SAPTUNE_DISCOVERY_PERIOD),
         ]);
         serde_yaml_ng::to_string(&config).map_err(|e| ApiError::Internal(e.to_string()))
     }

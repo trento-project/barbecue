@@ -511,13 +511,16 @@ async fn agent_config_503_then_yaml() {
             .starts_with("text/yaml")
     );
     let yaml: Value = serde_yaml_ng::from_str(&response.text().await.unwrap()).unwrap();
+    // The agent runs its saptune discovery every 900 s by default. The fake model can change
+    // at any time, so the hosts use the 10 s of the cluster, SAP system and host discoveries.
     assert_eq!(
         yaml,
         json!({
             "server-url": "http://web:4000",
             "api-key": "secret",
             "facts-service-url": "amqp://guest:guest@rabbitmq:5672",
-            "log-level": "debug"
+            "log-level": "debug",
+            "saptune-discovery-period": "10s"
         })
     );
 }
