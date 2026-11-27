@@ -14,6 +14,8 @@ header:
     - "**/etc/**"
     - "**/usr/**"
     - "crates/barbecue-core/tests/golden/**"
+    # Discovery payloads copied from trento-project/web; each has a `.license` note.
+    - "crates/barbecue/tests/fixtures/photofinish/**"
     - ".github/dependabot.yml"
     - "LICENSE"
     - "Cargo.lock"

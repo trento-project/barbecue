@@ -37,6 +37,9 @@ fn workdir(mock: &Mock) -> tempfile::TempDir {
             admin_user: "admin".into(),
             admin_password_file: Some(password),
             with_server: true,
+            port_base: 24000,
+            subnet: "172.31.0.0/24".into(),
+            collector: false,
         })
         .unwrap();
     dir

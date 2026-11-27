@@ -11,6 +11,8 @@ mod ctl;
 mod dbus;
 mod install;
 mod mask;
+mod metadata;
+mod net;
 mod run;
 mod shim;
 mod soap;

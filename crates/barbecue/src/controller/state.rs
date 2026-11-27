@@ -4,14 +4,16 @@
 //! The live state: model, counters, generations, agent settings and the call log.
 
 use super::soap;
+use crate::stack::compose::Subnet;
 use anyhow::{Context as _, Result};
 use barbecue_core::api::{
-    AgentSettings, CallKind, CallRecord, ExecRequest, ExecResponse, HostFiles, HostInfo, StateView,
+    AgentSettings, CallKind, CallRecord, CollectedPayload, ExecRequest, ExecResponse, HostFiles,
+    HostInfo, HostNetwork, StateView,
 };
 use barbecue_core::identity::agent_id;
-use barbecue_core::model::{Patch, Scenario};
+use barbecue_core::model::{MetadataRule, Patch, Scenario};
 use barbecue_core::patch;
-use barbecue_core::render::Renderer;
+use barbecue_core::render::{RenderContext, Renderer};
 use barbecue_core::rules::override_path;
 use barbecue_core::surface::{RenderError, World};
 use serde_json::Value;
@@ -60,10 +62,35 @@ pub enum SoapOutcome {
     NoRule(String),
 }
 
+/// A cloud metadata request as fakehost forwards it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct MetadataRequest {
+    pub method: String,
+    /// The path below 169.254.169.254, with its leading `/`.
+    pub path: String,
+    /// The raw query string, empty without one.
+    pub query: String,
+    /// Header names in lowercase.
+    pub headers: BTreeMap<String, String>,
+}
+
+pub enum MetadataOutcome {
+    Answer { content_type: String, body: String },
+    NotFound(String),
+}
+
 #[derive(Debug, Default, serde::Deserialize)]
 pub struct ResetRequest {
     pub scenario: Option<PathBuf>,
     pub salt: Option<String>,
+}
+
+/// The body of `POST /api/v1/collect` (agent v3.2.0 internal/discovery/collector/client.go).
+#[derive(Debug, serde::Deserialize)]
+pub struct CollectRequest {
+    pub agent_id: String,
+    pub discovery_type: String,
+    pub payload: Value,
 }
 
 #[derive(Debug, Default)]
@@ -146,6 +173,8 @@ struct Live {
     identity_generation: u64,
     settings: Option<AgentSettings>,
     calls: CallLog,
+    /// The last payload per host (or unknown agent ID) and discovery type.
+    collected: BTreeMap<(String, String), CollectedPayload>,
     changed: watch::Sender<u64>,
 }
 
@@ -157,6 +186,7 @@ pub struct Controller {
     templates: PathBuf,
     scenarios_root: PathBuf,
     long_poll: Duration,
+    subnet: Option<Subnet>,
     /// The last `after` each host sent on the files long poll, by host name.
     synced: Mutex<BTreeMap<String, u64>>,
 }
@@ -165,11 +195,36 @@ fn load(
     scenario_dir: &Path,
     templates: &Path,
     salt: Option<&str>,
+    subnet: Option<Subnet>,
 ) -> Result<(Scenario, Renderer, String)> {
-    let scenario = Scenario::load(scenario_dir, templates, salt)?;
+    let mut scenario = Scenario::load(scenario_dir, templates, salt)?;
+    for rule in &scenario.rules.metadata {
+        regex::Regex::new(&rule.path).with_context(|| {
+            format!("metadata rule {}: bad path regex {:?}", rule.id, rule.path)
+        })?;
+    }
+    if let Some(subnet) = subnet {
+        relocate_host_ips(&mut scenario.model, subnet)?;
+    }
     let renderer = Renderer::new(templates, scenario_dir)?;
     let salt = salt.unwrap_or(&scenario.name).to_string();
     Ok((scenario, renderer, salt))
+}
+
+/// Moves `hosts[].ip` into the subnet of the stack, as `barbecue up` does for the containers.
+/// Other addresses of the model (`network.addresses`, a cluster IP) stay as they are.
+fn relocate_host_ips(model: &mut Value, subnet: Subnet) -> Result<()> {
+    let hosts = model.get_mut("hosts").and_then(Value::as_array_mut);
+    for host in hosts.into_iter().flatten() {
+        let Some(ip) = host.get("ip").and_then(Value::as_str) else {
+            continue;
+        };
+        let ip: std::net::Ipv4Addr = ip
+            .parse()
+            .with_context(|| format!("host ip {ip:?} is not an IPv4 address"))?;
+        host["ip"] = Value::from(subnet.relocate(ip).to_string());
+    }
+    Ok(())
 }
 
 impl Controller {
@@ -180,6 +235,25 @@ impl Controller {
         scenarios_root: Option<&Path>,
         long_poll: Duration,
     ) -> Result<Controller> {
+        Controller::load_in_subnet(
+            scenario_dir,
+            templates,
+            salt,
+            scenarios_root,
+            long_poll,
+            None,
+        )
+    }
+
+    /// Like `load`, and moves the host IPs of the model into `subnet` at load and at reset.
+    pub fn load_in_subnet(
+        scenario_dir: &Path,
+        templates: &Path,
+        salt: Option<&str>,
+        scenarios_root: Option<&Path>,
+        long_poll: Duration,
+        subnet: Option<Subnet>,
+    ) -> Result<Controller> {
         let scenarios_root = match scenarios_root {
             Some(root) => root.canonicalize(),
             None => scenario_dir.canonicalize().and_then(|dir| {
@@ -189,7 +263,7 @@ impl Controller {
             }),
         }
         .context("resolving the scenarios root")?;
-        let (scenario, renderer, salt) = load(scenario_dir, templates, salt)?;
+        let (scenario, renderer, salt) = load(scenario_dir, templates, salt, subnet)?;
         let (changed, _) = watch::channel(1);
         let live = Live {
             model: scenario.model.clone(),
@@ -201,6 +275,7 @@ impl Controller {
             identity_generation: 1,
             settings: None,
             calls: CallLog::new(CALL_LOG_CAPACITY),
+            collected: BTreeMap::new(),
             changed: changed.clone(),
         };
         Ok(Controller {
@@ -209,6 +284,7 @@ impl Controller {
             templates: templates.to_path_buf(),
             scenarios_root,
             long_poll,
+            subnet,
             synced: Mutex::new(BTreeMap::new()),
         })
     }
@@ -248,13 +324,15 @@ impl Controller {
                 request.salt.or_else(|| Some(live.salt.clone())),
             ),
         };
-        let (scenario, renderer, salt) = load(&dir, &self.templates, salt.as_deref())
+        let (scenario, renderer, salt) = load(&dir, &self.templates, salt.as_deref(), self.subnet)
             .map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
         live.model = scenario.model.clone();
         live.scenario = scenario;
         live.renderer = renderer;
         live.salt = salt;
         live.counters.clear();
+        // The hosts take new agent IDs, so the payloads of the old ones say nothing.
+        live.collected.clear();
         live.identity_generation += 1;
         live.bump();
         Ok(live.view())
@@ -374,6 +452,101 @@ impl Controller {
     pub async fn calls(&self, filter: &CallFilter) -> Vec<CallRecord> {
         self.live.read().await.calls.query(filter)
     }
+
+    /// The extra addresses of a host, `network.addresses` in the model.
+    pub async fn network(&self, host: &str) -> Result<HostNetwork, ApiError> {
+        let live = self.live.read().await;
+        let addresses = live
+            .host_object(host)?
+            .pointer("/network/addresses")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|a| a.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(HostNetwork {
+            generation: live.generation,
+            addresses,
+        })
+    }
+
+    pub async fn metadata(
+        &self,
+        host: &str,
+        request: &MetadataRequest,
+    ) -> Result<MetadataOutcome, ApiError> {
+        self.live.read().await.metadata(host, request)
+    }
+
+    /// True when `given` is the API key of the agent settings. Without settings, or with an
+    /// empty key in them, no key is.
+    pub async fn api_key_matches(&self, given: Option<&str>) -> bool {
+        let live = self.live.read().await;
+        match (&live.settings, given) {
+            (Some(settings), Some(given)) if !settings.api_key.is_empty() => {
+                constant_time_eq(given.as_bytes(), settings.api_key.as_bytes())
+            }
+            _ => false,
+        }
+    }
+
+    /// Keeps the payload as the last one of its host and discovery type.
+    pub async fn collect(&self, request: CollectRequest) {
+        let mut live = self.live.write().await;
+        let host = live.host_of_agent(&request.agent_id);
+        let key = (
+            host.clone().unwrap_or_else(|| request.agent_id.clone()),
+            request.discovery_type.clone(),
+        );
+        let count = live.collected.get(&key).map_or(0, |c| c.count) + 1;
+        let received_at = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
+        live.collected.insert(
+            key,
+            CollectedPayload {
+                host,
+                agent_id: request.agent_id,
+                discovery_type: request.discovery_type,
+                count,
+                received_at,
+                payload: request.payload,
+            },
+        );
+    }
+
+    pub async fn collected(&self) -> Vec<CollectedPayload> {
+        self.live.read().await.collected.values().cloned().collect()
+    }
+
+    /// The last payload of a host (its name or, for an unknown agent, its agent ID).
+    pub async fn collected_one(
+        &self,
+        host: &str,
+        discovery_type: &str,
+    ) -> Result<CollectedPayload, ApiError> {
+        self.live
+            .read()
+            .await
+            .collected
+            .get(&(host.to_string(), discovery_type.to_string()))
+            .cloned()
+            .ok_or_else(|| {
+                ApiError::NotFound(format!("no {discovery_type} payload from {host:?} yet"))
+            })
+    }
+}
+
+/// Compares in time that depends only on the longer length, not on the matching prefix.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = a.len() ^ b.len();
+    for i in 0..a.len().max(b.len()) {
+        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
+    }
+    diff == 0
 }
 
 impl Live {
@@ -400,6 +573,14 @@ impl Live {
         self.model = model;
         self.bump();
         Ok(())
+    }
+
+    /// The model host whose machine ID gives this agent ID.
+    fn host_of_agent(&self, agent: &str) -> Option<String> {
+        self.hosts()
+            .into_iter()
+            .find(|h| h.agent_id == agent)
+            .map(|h| h.name)
     }
 
     fn host_object(&self, name: &str) -> Result<&Value, ApiError> {
@@ -648,6 +829,80 @@ impl Live {
         self.calls
             .push(host, CallKind::Soap, summary, Some(rule.id), None);
         Ok(SoapOutcome::Response(soap::envelope(&element)))
+    }
+}
+
+/// The method, the path regex and the headers of the rule match. An invalid regex never
+/// matches; the controller rejects one at load.
+fn metadata_rule_matches(rule: &MetadataRule, request: &MetadataRequest) -> bool {
+    rule.method.eq_ignore_ascii_case(&request.method)
+        && regex::Regex::new(&rule.path).is_ok_and(|re| re.is_match(&request.path))
+        && rule.headers.iter().all(|(name, value)| {
+            request
+                .headers
+                .get(&name.to_ascii_lowercase())
+                .is_some_and(|given| given.eq_ignore_ascii_case(value))
+        })
+}
+
+impl Live {
+    /// Answers from the model through the first metadata rule that matches.
+    fn metadata(&self, host: &str, request: &MetadataRequest) -> Result<MetadataOutcome, ApiError> {
+        self.host_object(host)?;
+        let what = format!("{} {}", request.method, request.path);
+        let Some(rule) = self
+            .scenario
+            .rules
+            .metadata
+            .iter()
+            .find(|r| metadata_rule_matches(r, request))
+        else {
+            return Ok(MetadataOutcome::NotFound(format!(
+                "barbecue: no metadata rule for {what}"
+            )));
+        };
+        let host_value = self
+            .world()
+            .host(host)
+            .ok_or_else(|| ApiError::NotFound(format!("no host named {host:?}")))?;
+        let extra = serde_json::to_value(request).map_err(|e| ApiError::Internal(e.to_string()))?;
+        let ctx = RenderContext {
+            model: &self.model,
+            host: &host_value,
+            args: &[],
+            counters: &self.counters,
+            extra,
+        };
+        let fail = |part: &str, error: anyhow::Error| ApiError::Template {
+            template: format!("{}:{part}", rule.id),
+            error: format!("{error:#}"),
+        };
+        if let Some(when) = &rule.when {
+            let on = self
+                .renderer
+                .eval_when(when, &ctx)
+                .map_err(|e| fail("when", e))?;
+            if !on {
+                return Ok(MetadataOutcome::NotFound(format!(
+                    "barbecue: no metadata for {what} on {host}"
+                )));
+            }
+        }
+        let body = match (&rule.template, &rule.body) {
+            (Some(template), _) => self
+                .renderer
+                .render(template, &ctx)
+                .map_err(|e| fail(template, e))?,
+            (None, Some(body)) => self
+                .renderer
+                .render_str(body, &ctx)
+                .map_err(|e| fail("body", e))?,
+            (None, None) => String::new(),
+        };
+        Ok(MetadataOutcome::Answer {
+            content_type: rule.content_type.clone(),
+            body,
+        })
     }
 }
 

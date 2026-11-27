@@ -25,10 +25,18 @@ impl Ctl {
             "https is not supported for BARBECUE_CONTROLLER (plain http inside the compose network): {base}"
         );
         let host = std::env::var("BARBECUE_HOST").context("BARBECUE_HOST is not set")?;
+        let token = std::env::var("BARBECUE_TOKEN").ok();
+        Ctl::new(base, host, token.as_deref(), connect_timeout)
+    }
+
+    fn new(
+        base: String,
+        host: String,
+        token: Option<&str>,
+        connect_timeout: Duration,
+    ) -> Result<Ctl> {
         let mut headers = HeaderMap::new();
-        if let Ok(token) = std::env::var("BARBECUE_TOKEN")
-            && !token.is_empty()
-        {
+        if let Some(token) = token.filter(|t| !t.is_empty()) {
             let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
                 .context("BARBECUE_TOKEN is not a valid header value")?;
             value.set_sensitive(true);
@@ -40,6 +48,18 @@ impl Ctl {
             .timeout(Duration::from_secs(30))
             .build()?;
         Ok(Ctl { base, host, http })
+    }
+
+    /// A client for the tests, without the environment.
+    #[cfg(test)]
+    pub fn for_test(base: &str, host: &str, token: Option<&str>) -> Ctl {
+        Ctl::new(
+            base.to_string(),
+            host.to_string(),
+            token,
+            Duration::from_secs(2),
+        )
+        .expect("a test client")
     }
 
     /// The URL of a path below `/v1/hosts/{host}`.

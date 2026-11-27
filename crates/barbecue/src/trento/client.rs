@@ -192,6 +192,11 @@ impl Trento {
         serde_json::from_str(&text).with_context(|| format!("POST {path}: reading the answer"))
     }
 
+    /// A GET of any web API path that answers JSON, with the access token.
+    pub async fn get_json(&self, path: &str) -> Result<Value> {
+        self.get(path).await
+    }
+
     /// The key agents send: `GET /api/v1/settings/api_key`, field `generated_api_key`.
     pub async fn api_key(&self) -> Result<String> {
         let settings: ApiKeySettings =

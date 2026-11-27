@@ -201,6 +201,7 @@ dependencies = [
  "crossterm",
  "quick-xml",
  "ratatui",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",

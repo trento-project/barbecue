@@ -87,6 +87,7 @@ fn merge_rules(library: Rules, own: Rules) -> Rules {
         commands: merge_list(library.commands, own.commands, |r| &r.id),
         files: merge_list(library.files, own.files, |r| &r.id),
         soap: merge_list(library.soap, own.soap, |r| &r.id),
+        metadata: merge_list(library.metadata, own.metadata, |r| &r.id),
     }
 }
 

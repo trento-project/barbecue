@@ -5,7 +5,7 @@
 
 use super::{ProjectArg, print_json, progress};
 use crate::stack::compose::{
-    self, AgentSource, CONTROLLER_PORT, ComposeSpec, DEFAULT_SUBNET, Subnet, WEB_PORT, WEB_URL,
+    self, AgentSource, CONTROLLER_URL, ComposeSpec, DEFAULT_SUBNET, Ports, Subnet, WEB_URL,
 };
 use crate::stack::secrets::{self, Secrets};
 use crate::stack::trento::Trento;
@@ -35,6 +35,10 @@ pub struct UpArgs {
     /// Also run a Trento Server 3.2.0 (web, wanda, PostgreSQL, RabbitMQ) in the stack.
     #[arg(long, conflicts_with = "server_url")]
     pub with_server: bool,
+    /// Collector mode: no Trento server. The controller takes the agent payloads (see
+    /// `GET /v1/collected`), and RabbitMQ runs because the agent needs it.
+    #[arg(long, conflicts_with_all = ["with_server", "server_url"])]
+    pub collector: bool,
     /// Use an existing Trento Server instead. The agents must reach it at this URL too.
     #[arg(long, requires_all = ["admin_password_file", "facts_service_url"])]
     pub server_url: Option<String>,
@@ -51,9 +55,14 @@ pub struct UpArgs {
     /// Where the fake-host image gets the agent: rpm, git:<ref> or file:<path>.
     #[arg(long, default_value = "rpm")]
     pub agent_source: AgentSource,
-    /// The network of the stack. Every host IP of the model must be in its lower half.
+    /// The network of the stack. Each host IP keeps its host part and takes the network part
+    /// of this subnet; it must land in the lower half. A second stack needs another subnet.
     #[arg(long, default_value = DEFAULT_SUBNET)]
     pub subnet: Subnet,
+    /// Every published port is this plus an offset, on 127.0.0.1: web +0, wanda +1,
+    /// controller +900. A second stack needs another port base, for example 25000.
+    #[arg(long, default_value_t = Ports::default())]
+    pub port_base: Ports,
     /// Build the images even when they exist.
     #[arg(long)]
     pub build: bool,
@@ -147,14 +156,25 @@ fn stage_agent_file(stack: &StackDir, source: &AgentSource) -> Result<()> {
     Ok(())
 }
 
+/// The agent settings of collector mode: the agents post to the controller with the key
+/// the stack generated, and reach the RabbitMQ of the stack.
+pub fn collector_settings(secrets: &Secrets, log_level: &str) -> AgentSettings {
+    AgentSettings {
+        server_url: CONTROLLER_URL.to_string(),
+        api_key: secrets.collector_api_key.clone(),
+        facts_service_url: secrets.facts_service_url(),
+        log_level: log_level.to_string(),
+    }
+}
+
 pub async fn run(args: UpArgs) -> Result<()> {
-    if !args.with_server && args.server_url.is_none() {
-        bail!("pass --with-server, or --server-url with --admin-password-file");
+    if !args.with_server && !args.collector && args.server_url.is_none() {
+        bail!("pass --with-server, --collector, or --server-url with --admin-password-file");
     }
     let stack = StackDir::open(&args.project.project)?;
     let paths = resolve_paths(&args.scenario, args.templates.as_deref())?;
     let scenario = Scenario::load(&paths.scenario, &paths.templates, None)?;
-    let hosts = compose::fake_hosts(&scenario.model)?;
+    let hosts = compose::relocate_hosts(args.subnet, &compose::fake_hosts(&scenario.model)?);
     let arm64 = docker_is_arm64()?;
 
     let secrets = Secrets::load_or_create(&stack)?;
@@ -164,6 +184,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let spec = ComposeSpec {
         project: stack.project().to_string(),
         subnet: args.subnet,
+        ports: args.port_base,
         hosts: hosts.clone(),
         repo: paths.repo.clone(),
         scenarios_root: paths.scenarios_root.clone(),
@@ -172,15 +193,25 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state_dir: stack.dir().to_path_buf(),
         agent_source: args.agent_source.clone(),
         with_server: args.with_server,
+        collector: args.collector,
         arm64,
     };
     let file = stack.compose_file();
     crate::stack::write_private(&file, compose::render(&spec)?.as_bytes())?;
     progress(format!("wrote {}", file.display()));
 
+    if args.collector {
+        let info = StackInfo {
+            collector: true,
+            ..StackInfo::new(&stack, paths.scenario.clone(), args.port_base, args.subnet)
+        };
+        stack.write_info(&info)?;
+        return run_collector(&args, &stack, &info, &secrets, &hosts).await;
+    }
+
     let (cli_server_url, agent_server_url, password_file, facts_service_url) = if args.with_server {
         (
-            format!("http://127.0.0.1:{WEB_PORT}"),
+            format!("http://127.0.0.1:{}", args.port_base.web()),
             WEB_URL.to_string(),
             stack.path(secrets::ADMIN_PASSWORD),
             secrets.facts_service_url(),
@@ -200,14 +231,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
         (url.clone(), url, password_file, facts)
     };
     let info = StackInfo {
-        project: stack.project().to_string(),
-        compose_project: compose::project_name(stack.project()),
-        scenario: paths.scenario.clone(),
-        controller_url: format!("http://127.0.0.1:{CONTROLLER_PORT}"),
         server_url: Some(cli_server_url.clone()),
         admin_user: args.admin_user.clone(),
         admin_password_file: Some(password_file.clone()),
         with_server: args.with_server,
+        ..StackInfo::new(&stack, paths.scenario.clone(), args.port_base, args.subnet)
     };
     stack.write_info(&info)?;
 
@@ -277,7 +305,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
     println!("Stack {} is up.", report.compose_project);
     if args.with_server {
         println!(
-            "Trento web:  http://localhost:{WEB_PORT}  (user {}, password in {})",
+            "Trento web:  http://localhost:{}  (user {}, password in {})",
+            args.port_base.web(),
             report.admin_user,
             password_file.display()
         );
@@ -292,6 +321,144 @@ pub async fn run(args: UpArgs) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Starts the controller and RabbitMQ, hands the agents the collector settings, then starts
+/// the hosts and waits for one host discovery payload of each.
+async fn run_collector(
+    args: &UpArgs,
+    stack: &StackDir,
+    info: &StackInfo,
+    secrets: &Secrets,
+    hosts: &[compose::FakeHost],
+) -> Result<()> {
+    let file = stack.compose_file();
+    if args.build {
+        progress("building the images");
+        docker_compose(&file, &["build"])?;
+    }
+    let wait_timeout = args.timeout.to_string();
+    progress("starting the controller and RabbitMQ");
+    docker_compose(
+        &file,
+        &[
+            "up",
+            "-d",
+            "--remove-orphans",
+            "--wait",
+            "--wait-timeout",
+            &wait_timeout,
+            "controller",
+            "rabbitmq",
+        ],
+    )?;
+    let controller = stack.controller()?;
+    controller.wait_healthy(Duration::from_secs(120)).await?;
+    controller
+        .put_settings(&collector_settings(secrets, &args.log_level))
+        .await?;
+    progress("pushed the collector settings to the controller");
+
+    let mut second = vec!["up", "-d"];
+    second.extend(hosts.iter().map(|h| h.name.as_str()));
+    progress("starting the fake hosts");
+    docker_compose(&file, &second)?;
+
+    let infos = controller.hosts().await?;
+    let wanted: BTreeSet<String> = infos.iter().map(|h| h.name.clone()).collect();
+    progress(format!(
+        "waiting for a host discovery of {} hosts",
+        wanted.len()
+    ));
+    let seen = wait_collected(
+        &controller,
+        &wanted,
+        Duration::from_secs(args.timeout),
+        Duration::from_secs(2),
+    )
+    .await?;
+    let report = UpReport {
+        project: info.project.clone(),
+        compose_project: info.compose_project.clone(),
+        compose_file: file.clone(),
+        controller_url: info.controller_url.clone(),
+        server_url: None,
+        admin_user: info.admin_user.clone(),
+        admin_password_file: None,
+        hosts: infos
+            .iter()
+            .map(|h| HostReport {
+                name: h.name.clone(),
+                ip: h.ip.clone(),
+                agent_id: h.agent_id.clone(),
+                registered: seen.contains(&h.name),
+            })
+            .collect(),
+    };
+    if args.json {
+        return print_json(&report);
+    }
+    println!("Stack {} is up in collector mode.", report.compose_project);
+    println!("Controller:  {}", report.controller_url);
+    println!("Payloads:    barbecue roundtrip, or GET /v1/collected on the controller");
+    for host in &report.hosts {
+        println!(
+            "  {:<10} {:<15} {}  collected",
+            host.name, host.ip, host.agent_id
+        );
+    }
+    Ok(())
+}
+
+/// Polls `GET /v1/collected` until every wanted host has sent a host discovery. A refusal
+/// (401, 403: a wrong token) or a 404 (a controller without the route) never gets better, so
+/// it ends the wait at once. Other errors may pass; the last one goes into the timeout message.
+async fn wait_collected(
+    controller: &crate::stack::ControllerClient,
+    wanted: &BTreeSet<String>,
+    timeout: Duration,
+    every: Duration,
+) -> Result<BTreeSet<String>> {
+    use reqwest::StatusCode;
+    let deadline = Instant::now() + timeout;
+    let mut seen = BTreeSet::new();
+    loop {
+        let last_error = match controller.collected().await {
+            Ok(collected) => {
+                seen = collected
+                    .into_iter()
+                    .filter(|c| c.discovery_type == "host_discovery")
+                    .filter_map(|c| c.host)
+                    .filter(|h| wanted.contains(h))
+                    .collect();
+                if seen.len() == wanted.len() {
+                    return Ok(seen);
+                }
+                None
+            }
+            Err(e) => {
+                let fatal = matches!(
+                    crate::stack::http_status(&e),
+                    Some(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND)
+                );
+                if fatal {
+                    return Err(e.context("the controller refused the collected payloads"));
+                }
+                Some(e)
+            }
+        };
+        if Instant::now() >= deadline {
+            let missing: Vec<&String> = wanted.difference(&seen).collect();
+            let cause = last_error
+                .map(|e| format!(" (last error: {e:#})"))
+                .unwrap_or_default();
+            bail!(
+                "hosts {missing:?} sent no host discovery within {}s{cause}; see `docker compose logs` of the fake hosts",
+                timeout.as_secs()
+            );
+        }
+        tokio::time::sleep(every).await;
+    }
 }
 
 async fn wait_ready(trento: &Trento, timeout: Duration) -> Result<()> {
@@ -464,5 +631,80 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("/nonexistent/agent"), "{error}");
+    }
+
+    /// A controller that answers `GET /v1/collected` with `status` for the first `failures`
+    /// calls, then with one host discovery of node01.
+    async fn collected_controller(status: u16, failures: usize) -> String {
+        use axum::Json;
+        use axum::http::StatusCode;
+        use axum::routing::get;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let router = axum::Router::new().route(
+            "/v1/collected",
+            get(move || {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if n < failures {
+                        return Err((
+                            StatusCode::from_u16(status).unwrap(),
+                            Json(serde_json::json!({ "error": format!("answer {status}") })),
+                        ));
+                    }
+                    Ok(Json(serde_json::json!([{
+                        "host": "node01",
+                        "agent_id": "a1",
+                        "discovery_type": "host_discovery",
+                        "count": 1,
+                        "received_at": "2026-11-27T18:00:00Z",
+                        "payload": {}
+                    }])))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        base
+    }
+
+    async fn wait_on(base: &str, timeout: Duration) -> (Result<BTreeSet<String>>, Duration) {
+        let controller = crate::stack::ControllerClient::new(base, None).unwrap();
+        let wanted = BTreeSet::from(["node01".to_string()]);
+        let start = Instant::now();
+        let result = wait_collected(&controller, &wanted, timeout, Duration::from_millis(50)).await;
+        (result, start.elapsed())
+    }
+
+    /// A wrong token or a controller without `/v1/collected` never gets better: say so at
+    /// once, with the answer of the controller.
+    #[tokio::test]
+    async fn wait_collected_fails_at_once_on_401_and_404() {
+        for status in [401, 404] {
+            let base = collected_controller(status, usize::MAX).await;
+            let (result, took) = wait_on(&base, Duration::from_secs(5)).await;
+            let error = format!("{:#}", result.unwrap_err());
+            assert!(error.contains(&status.to_string()), "{error}");
+            assert!(error.contains(&format!("answer {status}")), "{error}");
+            assert!(took < Duration::from_secs(2), "{status} took {took:?}");
+        }
+    }
+
+    /// Other errors may pass (the controller restarts): the wait goes on and names the last
+    /// error at the deadline.
+    #[tokio::test]
+    async fn wait_collected_retries_other_errors_and_names_the_last_one() {
+        let base = collected_controller(502, 2).await;
+        let (result, _) = wait_on(&base, Duration::from_secs(5)).await;
+        assert_eq!(result.unwrap(), BTreeSet::from(["node01".to_string()]));
+
+        let base = collected_controller(502, usize::MAX).await;
+        let (result, _) = wait_on(&base, Duration::from_millis(300)).await;
+        let error = format!("{:#}", result.unwrap_err());
+        assert!(error.contains("node01"), "{error}");
+        assert!(error.contains("502"), "{error}");
     }
 }

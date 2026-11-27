@@ -7,6 +7,7 @@ mod routes;
 mod soap;
 mod state;
 
+use crate::stack::compose::Subnet;
 use anyhow::{Context, Result};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -26,6 +27,9 @@ pub struct Config {
     pub long_poll: Duration,
     pub scenarios_root: Option<PathBuf>,
     pub token: Option<String>,
+    /// The network of the stack. The host IPs of the model move into it, see
+    /// `Subnet::relocate`. `None` keeps them as the scenario has them.
+    pub subnet: Option<Subnet>,
 }
 
 /// Loads the scenario and serves the API on an already bound listener.
@@ -49,12 +53,13 @@ pub async fn run(config: Config) -> Result<()> {
 }
 
 fn app(config: &Config) -> Result<axum::Router> {
-    let controller = Controller::load(
+    let controller = Controller::load_in_subnet(
         &config.scenario,
         &config.templates,
         config.salt.as_deref(),
         config.scenarios_root.as_deref(),
         config.long_poll,
+        config.subnet,
     )?;
     if config.token.is_none() {
         tracing::warn!("the API is unauthenticated: set --token or BARBECUE_TOKEN");

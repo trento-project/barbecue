@@ -5,7 +5,7 @@
 
 use crate::ctl::{self, Ctl};
 use crate::supervise::Supervisor;
-use crate::{dbus, shim, soap, sync};
+use crate::{dbus, metadata, net, shim, soap, sync};
 use anyhow::Result;
 use barbecue_core::api::HostInfo;
 use std::sync::Arc;
@@ -61,6 +61,16 @@ async fn main_loop() -> Result<()> {
         first.files.len()
     );
 
+    // The host must look complete before the agent starts: its first host and cloud
+    // discoveries read the interface addresses and the metadata endpoint.
+    let mut addresses = net::Reconciler::new(net::DEVICE, info.ip.parse().ok());
+    let mut network_error = None;
+    net::sync(&ctl, &mut addresses, &mut network_error).await;
+    match metadata::start(ctl.clone()).await {
+        Ok(()) => println!("[fakehost] cloud metadata on {}:80", metadata::ADDRESS),
+        Err(e) => eprintln!("fakehost: no cloud metadata endpoint: {e:#}"),
+    }
+
     // The agent connects to the system bus at its start, so D-Bus comes first. The bus has
     // fixed paths, so it runs only on a real root.
     if root == std::path::Path::new("/") {
@@ -84,6 +94,7 @@ async fn main_loop() -> Result<()> {
                     // Any returned generation is current, also a lower one after a controller restart.
                     sync::write_all(&root, &files.files);
                     generation = files.generation;
+                    net::sync(&ctl, &mut addresses, &mut network_error).await;
                     if files.identity_generation != identity {
                         identity = files.identity_generation;
                         println!("[fakehost] identity changed, restarting the agent");

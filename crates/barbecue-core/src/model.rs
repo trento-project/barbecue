@@ -39,6 +39,8 @@ pub struct Rules {
     pub files: Vec<FileRule>,
     #[serde(default)]
     pub soap: Vec<SoapRule>,
+    #[serde(default)]
+    pub metadata: Vec<MetadataRule>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -115,6 +117,38 @@ pub struct SoapRule {
     pub template: String,
     #[serde(default)]
     pub effects: Vec<Patch>,
+}
+
+/// Answers a cloud metadata request (169.254.169.254) that fakehost forwards. The first rule
+/// whose method, path and headers match answers. When its `when` is false, or no rule
+/// matches, the answer is 404.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetadataRule {
+    pub id: String,
+    #[serde(default = "default_method")]
+    pub method: String,
+    /// A regular expression on the request path, for example `^/metadata/instance$`.
+    pub path: String,
+    /// Headers the request must carry. Names and values compare without case.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    /// A minijinja expression. The answer is 404 when it is false.
+    pub when: Option<String>,
+    /// The template of the body.
+    pub template: Option<String>,
+    /// An inline minijinja template of the body, for a rule without a template file.
+    pub body: Option<String>,
+    #[serde(default = "default_content_type")]
+    pub content_type: String,
+}
+
+fn default_method() -> String {
+    "GET".to_string()
+}
+
+fn default_content_type() -> String {
+    "text/plain".to_string()
 }
 
 /// YAML has no native externally tagged enums, so the map forms are read through these types.

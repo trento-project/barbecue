@@ -6,6 +6,7 @@
 pub mod cli;
 pub mod controller;
 pub mod render_cmd;
+pub mod roundtrip;
 pub mod spec;
 pub mod stack;
 pub mod trento;
