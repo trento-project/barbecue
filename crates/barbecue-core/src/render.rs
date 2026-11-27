@@ -50,14 +50,39 @@ impl Renderer {
             .env
             .get_template(template)
             .with_context(|| format!("template {template}"))?;
-        tmpl.render(context! {
-            model => ser(ctx.model),
-            host => ser(ctx.host),
-            args => ser(ctx.args),
-            counters => ser(ctx.counters),
-            extra => ser(&ctx.extra),
-        })
+        tmpl.render(template_context(ctx))
         .with_context(|| format!("rendering template {template}"))
+    }
+
+    /// Renders an inline template string, for example a `FileRule.path`.
+    pub fn render_str(&self, source: &str, ctx: &RenderContext) -> Result<String> {
+        self.env
+            .render_str(source, template_context(ctx))
+            .with_context(|| format!("rendering {source:?}"))
+    }
+
+    /// Evaluates a minijinja expression, for example a `FileRule.when`, to a boolean.
+    pub fn eval_when(&self, expr: &str, ctx: &RenderContext) -> Result<bool> {
+        let value = self
+            .env
+            .compile_expression(expr)
+            .with_context(|| format!("compiling expression {expr:?}"))?
+            .eval(template_context(ctx))
+            .with_context(|| format!("evaluating expression {expr:?}"))?;
+        if value.is_undefined() {
+            anyhow::bail!("expression {expr:?} is undefined");
+        }
+        Ok(value.is_true())
+    }
+}
+
+fn template_context(ctx: &RenderContext) -> Value {
+    context! {
+        model => ser(ctx.model),
+        host => ser(ctx.host),
+        args => ser(ctx.args),
+        counters => ser(ctx.counters),
+        extra => ser(&ctx.extra),
     }
 }
 

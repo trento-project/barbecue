@@ -101,3 +101,43 @@ fn renderer_ignores_non_template_files() {
     assert!(renderer.render("README.md", &ctx).is_err());
     assert!(renderer.render(".git/notes.j2", &ctx).is_err());
 }
+
+#[test]
+fn render_str_renders_an_inline_template() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = json!({"cluster": {"name": "hana"}});
+    let host = json!({"name": "node01"});
+    let counters = BTreeMap::new();
+    let out = renderer
+        .render_str(
+            "/etc/{{ model.cluster.name }}/{{ host.name }}.conf",
+            &context(&model, &host, &[], &counters),
+        )
+        .unwrap();
+    assert_eq!(out, "/etc/hana/node01.conf");
+}
+
+#[test]
+fn render_str_is_strict_about_missing_keys() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = json!({});
+    let host = json!({"name": "node01"});
+    let counters = BTreeMap::new();
+    let err = renderer
+        .render_str("{{ model.nope }}", &context(&model, &host, &[], &counters))
+        .unwrap_err();
+    assert!(format!("{err:#}").contains("undefined"), "{err:#}");
+}
+
+#[test]
+fn eval_when_evaluates_expressions() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = json!({"cluster": {"maintenance": true, "dc": "node01"}});
+    let host = json!({"name": "node01"});
+    let counters = BTreeMap::new();
+    let ctx = context(&model, &host, &[], &counters);
+    assert!(renderer.eval_when("model.cluster.maintenance", &ctx).unwrap());
+    assert!(renderer.eval_when("model.cluster.dc == host.name", &ctx).unwrap());
+    assert!(!renderer.eval_when("not model.cluster.maintenance", &ctx).unwrap());
+    assert!(renderer.eval_when("model.nope", &ctx).is_err());
+}
