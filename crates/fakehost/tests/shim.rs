@@ -149,30 +149,68 @@ fn su_other_forms_forward_as_su() {
 }
 
 #[test]
-fn rpm_falls_back_to_real_rpm_without_rule() {
+fn rpm_is_a_plain_shim_without_fallback() {
+    // The image keeps the real rpm at /usr/lib/barbecue/rpm.real. The shim never runs it.
     let stub = Stub::start();
     let root = tempfile::tempdir().unwrap();
-    let real = root.path().join("usr/bin/rpm");
-    std::fs::create_dir_all(real.parent().unwrap()).unwrap();
-    std::fs::write(&real, "#!/bin/sh\necho real-rpm \"$@\"\n").unwrap();
-    std::fs::set_permissions(&real, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fakehost"));
-    cmd.arg0("rpm")
-        .args(["-q", "saptune"])
-        .env("BARBECUE_CONTROLLER", &stub.url)
-        .env("BARBECUE_HOST", "node01")
-        .env("BARBECUE_ROOT", root.path())
-        .stdin(Stdio::null());
-    let out = cmd.output().unwrap();
+    for real in ["usr/lib/barbecue/rpm.real", "usr/bin/rpm"] {
+        let real = root.path().join(real);
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        std::fs::write(&real, "#!/bin/sh\necho real-rpm \"$@\"\n").unwrap();
+        std::fs::set_permissions(&real, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+    }
+    let run = |url: &str| {
+        Command::new(env!("CARGO_BIN_EXE_fakehost"))
+            .arg0("/usr/bin/rpm")
+            .args(["-q", "saptune"])
+            .env("BARBECUE_CONTROLLER", url)
+            .env("BARBECUE_HOST", "node01")
+            .env("BARBECUE_ROOT", root.path())
+            .env_remove("BARBECUE_TOKEN")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let out = run(&stub.url);
+    assert_eq!(out.status.code(), Some(127));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
     assert_eq!(
-        String::from_utf8_lossy(&out.stdout),
-        "real-rpm -q saptune\n"
+        String::from_utf8_lossy(&out.stderr),
+        "barbecue: no rule for rpm -q saptune"
     );
 
-    // A rule wins over the fallback.
     stub.reply("rpm", "saptune-3.1\n", 0);
-    let out = cmd.output().unwrap();
+    let out = run(&stub.url);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "saptune-3.1\n");
+
+    // A controller that is down is an error, like for every other shim.
+    let out = run("http://127.0.0.1:1");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+}
+
+#[test]
+fn install_shims_puts_rpm_at_usr_bin() {
+    let root = tempfile::tempdir().unwrap();
+    let st = Command::new(env!("CARGO_BIN_EXE_fakehost"))
+        .args(["install-shims", "--dir"])
+        .arg(root.path())
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let me = std::path::Path::new(env!("CARGO_BIN_EXE_fakehost"));
+    assert_eq!(
+        std::fs::read_link(root.path().join("usr/bin/rpm"))
+            .unwrap()
+            .canonicalize()
+            .unwrap(),
+        me.canonicalize().unwrap()
+    );
+    assert!(
+        std::fs::symlink_metadata(root.path().join("usr/local/bin/rpm")).is_err(),
+        "the old shim path must stay empty"
+    );
 }
 
 #[test]

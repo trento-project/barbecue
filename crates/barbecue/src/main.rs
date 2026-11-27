@@ -36,8 +36,12 @@ enum Command {
     Act(cli::act::ActArgs),
     /// List the calls the agents made.
     Calls(cli::calls::CallsArgs),
+    /// Open the terminal UI: hosts, key state, actions and the call log.
+    Tui(barbecue::tui::TuiArgs),
     /// Run Given/When/Then specs against the stack and a Trento Server.
     Test(cli::test::TestArgs),
+    /// Gather the facts of every check on every host and print the coverage matrix.
+    Coverage(cli::coverage::CoverageArgs),
     /// Compare the payloads the agents sent (collector mode) with a fixture folder.
     Roundtrip(cli::roundtrip::RoundtripArgs),
     /// Query the Trento web API of the stack with its admin credentials.
@@ -133,6 +137,7 @@ async fn main() -> Result<()> {
         Command::Status(args) => cli::status::run(args).await,
         Command::Act(args) => cli::act::run(args).await,
         Command::Calls(args) => cli::calls::run(args).await,
+        Command::Tui(args) => barbecue::tui::run(args).await,
         Command::Trento(args) => cli::trento::run(args).await,
         Command::Test(args) => match cli::test::run(args).await {
             Ok(code) => std::process::exit(code),
@@ -142,6 +147,7 @@ async fn main() -> Result<()> {
                 std::process::exit(2);
             }
         },
+        Command::Coverage(args) => std::process::exit(cli::coverage::run(args).await),
         Command::Roundtrip(args) => match cli::roundtrip::run(args).await {
             Ok(code) => std::process::exit(code),
             Err(e) => {

@@ -12,7 +12,7 @@
 #   AGENT_REF     a branch, tag or commit, for AGENT_SOURCE=git
 #   AGENT_VERSION the exact agent RPM version, for AGENT_SOURCE=rpm (pinned: 3.2.0). The
 #                 build fails when OBS does not have it.
-#   GO_VERSION    the Go image for AGENT_SOURCE=git (pinned: 1.26.0, the go line of the
+#   GO_VERSION    the BCI Go image for AGENT_SOURCE=git (pinned: 1.26.0, the go line of the
 #                 go.mod of agent v3.2.0)
 # `barbecue up --agent-source rpm|git:<ref>|file:<path>` sets them. The image is for
 # linux/amd64: compose sets the platform; by hand, use `docker build --platform linux/amd64`.
@@ -21,7 +21,9 @@ ARG AGENT_SOURCE=rpm
 ARG AGENT_VERSION=3.2.0
 ARG GO_VERSION=1.26.0
 
-FROM docker.io/library/rust:1.97-slim-bookworm AS fakehost-build
+FROM registry.suse.com/bci/rust:1.97 AS fakehost-build
+# BCI rust sets no CARGO_HOME. Set it, so that the registry cache mount below works.
+ENV CARGO_HOME=/usr/local/cargo
 # Cargo decides freshness by file times, so each project of `barbecue up` other than
 # `default` builds in its own target cache (see stack/compose.rs).
 ARG CARGO_TARGET_CACHE=barbecue-target-amd64
@@ -42,7 +44,7 @@ RUN zypper -n --gpg-auto-import-keys ar -f \
     && zypper clean -a
 
 # Go cross-compiles, so this stage runs natively and only the result is for the target.
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:${GO_VERSION} AS agent-git-build
+FROM --platform=$BUILDPLATFORM registry.suse.com/bci/golang:${GO_VERSION} AS agent-git-build
 ARG AGENT_REF=main
 ARG TARGETARCH
 RUN git clone --filter=blob:none https://github.com/trento-project/agent /agent \
@@ -59,8 +61,12 @@ FROM registry.suse.com/bci/bci-base:16.0 AS agent-file
 COPY --from=agent --chmod=0755 trento-agent /usr/bin/trento-agent
 
 FROM agent-${AGENT_SOURCE}
-# fakehost adds the model addresses and routes the cloud metadata address with `ip`.
-RUN zypper -n in --no-recommends iproute2 && zypper clean -a
 COPY --from=fakehost-build /fakehost /usr/local/bin/fakehost
+# fakehost adds the model addresses and routes the cloud metadata address with `ip`
+# (iproute2). It runs dbus-daemon --system and serves systemd on it. On SLE 16, dbus-1 pulls
+# dbus-broker; dbus-1-daemon has dbus-daemon, dbus-1-common the bus config and messagebus.
+RUN zypper -n in --no-recommends iproute2 dbus-1-daemon dbus-1-common && zypper clean -a
+# The agent runs /usr/bin/rpm, so the shim takes that path. No package install may follow.
+RUN mkdir -p /usr/lib/barbecue && mv /usr/bin/rpm /usr/lib/barbecue/rpm.real
 RUN ["/usr/local/bin/fakehost", "install-shims", "--dir", "/"]
 ENTRYPOINT ["/usr/local/bin/fakehost", "run"]

@@ -142,6 +142,25 @@ commands:
     effects:
       - set: { path: saptune.solution, value: HANA }
 
+  # --- Checks lane (task C1): package_version and systemd ------------------------
+  # Example rules that read `packages` and `units` of the host model. Keep this block
+  # together when the rules move to templates/rules/<area>.yaml.
+  # package_version@v1 (agent v3.2.0 internal/factsengine/gatherers/packageversion.go)
+  # runs /usr/bin/rpm with this --qf format and one package name. A package that the
+  # host model lacks answers like the real rpm: "package <name> is not installed", exit 1.
+  - id: rpm-query-package-version
+    command: rpm
+    args: { regex: '^-q --qf VERSION=%\{VERSION\}\nINSTALLTIME=%\{INSTALLTIME\}\n---\n \S+$' }
+    template: host/rpm_package_version.j2
+    exit_code_expr: "0 if args[3] in (host.packages | default({})) else 1"
+  # systemd@v2 (gatherers/systemd_v2.go) and host discovery read unit properties over
+  # D-Bus. fakehost turns Properties.GetAll and Properties.Get on a unit object into
+  # `@systemd GetAll <unit>` (crates/fakehost/src/dbus.rs has every @systemd argv).
+  - id: systemd-unit-properties
+    command: "@systemd"
+    args: { regex: '^GetAll \S+$' }
+    template: host/systemd_unit_properties.j2
+
 files:
   - id: hostname
     path: /etc/hostname

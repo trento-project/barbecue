@@ -9,6 +9,7 @@
 
 pub mod act;
 pub mod calls;
+pub mod coverage;
 pub mod down;
 pub mod roundtrip;
 pub mod status;

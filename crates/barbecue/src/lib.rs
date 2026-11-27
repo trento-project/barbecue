@@ -10,3 +10,4 @@ pub mod roundtrip;
 pub mod spec;
 pub mod stack;
 pub mod trento;
+pub mod tui;

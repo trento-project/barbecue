@@ -1,0 +1,25 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{# `@systemd GetAll <unit>`: the org.freedesktop.systemd1.Unit properties that fakehost
+   serves on D-Bus, as Key=value lines. `host.units.<name>` holds them in snake_case. A unit
+   that the model lacks answers like systemd for a unit without a unit file. #}
+{% set name = args[1] %}
+{% set units = host.units | default({}) %}
+{% if name in units %}
+{% set u = units[name] %}
+Id={{ name }}
+Description={{ u.description | default(name) }}
+LoadState={{ u.load_state | default("loaded") }}
+ActiveState={{ u.active_state | default("inactive") }}
+UnitFileState={{ u.unit_file_state | default("disabled") }}
+UnitFilePreset={{ u.unit_file_preset | default("disabled") }}
+NeedDaemonReload={{ u.need_daemon_reload | default(false) | tojson }}
+{% else %}
+Id={{ name }}
+Description={{ name }}
+LoadState=not-found
+ActiveState=inactive
+UnitFileState=
+UnitFilePreset=
+NeedDaemonReload=false
+{% endif %}

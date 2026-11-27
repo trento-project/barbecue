@@ -5,7 +5,7 @@
 
 use crate::ctl::{self, Ctl};
 use crate::supervise::Supervisor;
-use crate::{metadata, net, soap, sync};
+use crate::{dbus, metadata, net, shim, soap, sync};
 use anyhow::Result;
 use barbecue_core::api::HostInfo;
 use std::sync::Arc;
@@ -51,11 +51,6 @@ async fn main_loop() -> Result<()> {
         }
     }
 
-    match metadata::start(ctl.clone()).await {
-        Ok(()) => println!("[fakehost] cloud metadata on {}:80", metadata::ADDRESS),
-        Err(e) => eprintln!("fakehost: no cloud metadata endpoint: {e:#}"),
-    }
-
     // `u64::MAX` is never a generation, so the controller answers at once.
     let first = retry("files", || sync::fetch(&ctl, u64::MAX)).await;
     sync::write_all(&root, &first.files);
@@ -66,10 +61,25 @@ async fn main_loop() -> Result<()> {
         first.files.len()
     );
 
-    // The extra addresses are in place before the first host discovery.
+    // The host must look complete before the agent starts: its first host and cloud
+    // discoveries read the interface addresses and the metadata endpoint.
     let mut addresses = net::Reconciler::new(net::DEVICE);
     let mut network_error = None;
     net::sync(&ctl, &mut addresses, &mut network_error).await;
+    match metadata::start(ctl.clone()).await {
+        Ok(()) => println!("[fakehost] cloud metadata on {}:80", metadata::ADDRESS),
+        Err(e) => eprintln!("fakehost: no cloud metadata endpoint: {e:#}"),
+    }
+
+    // The agent connects to the system bus at its start, so D-Bus comes first. The bus has
+    // fixed paths, so it runs only on a real root.
+    if root == std::path::Path::new("/") {
+        let exec: dbus::Exec = Arc::new(|argv| Box::pin(shim::forward(argv)));
+        match dbus::start(exec).await {
+            Ok(()) => println!("[fakehost] serving {} on the system bus", dbus::BUS_NAME),
+            Err(e) => eprintln!("fakehost: D-Bus: {e:#}"),
+        }
+    }
 
     let agent = Supervisor::spawn(agent_bin);
     let mut term = signal(SignalKind::terminate())?;
