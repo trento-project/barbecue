@@ -250,3 +250,46 @@ fn the_xml_filter_writes_a_tree_without_escaping_it_twice() {
         "<cib a=\"x&amp;y\">\n  <status>1 &lt; 2</status>\n</cib>\n"
     );
 }
+
+#[test]
+fn at_with_an_undefined_value_is_a_template_error() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = selector_model();
+    let host = json!({});
+    let counters = BTreeMap::new();
+    let ctx = context(&model, &host, &[], &counters);
+    // A typo before the path must not read as "nothing there".
+    let error = renderer
+        .render_str("{{ at(model.cbi, 'configuration') }}", &ctx)
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("undefined"), "{error:#}");
+    // `none` itself still answers `none`.
+    let out = renderer
+        .render_str("{{ at(none, 'a') is none }}", &ctx)
+        .unwrap();
+    assert_eq!(out.to_lowercase(), "true");
+}
+
+#[test]
+fn at_with_a_star_returns_a_list_and_reads_quoted_keys() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = json!({
+        "hosts": [{"name": "a"}, {"name": "b"}],
+        "units": {"sbd.service": {"state": "active"}},
+        "none_here": [],
+    });
+    let host = json!({});
+    let counters = BTreeMap::new();
+    let ctx = context(&model, &host, &[], &counters);
+    let out = renderer
+        .render_str(
+            concat!(
+                "{{ at(model, 'hosts[*].name') | join(',') }} ",
+                "{{ at(model, 'units[\"sbd.service\"].state') }} ",
+                "{{ at(model, 'none_here[*]') | length }}"
+            ),
+            &ctx,
+        )
+        .unwrap();
+    assert_eq!(out, "a,b active 0");
+}

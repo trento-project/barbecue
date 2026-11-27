@@ -3,9 +3,9 @@
 
 //! Loading a scenario folder.
 
-use crate::actions::{ActionDef, ActionLibrary};
+use crate::actions::{self, ActionDef, ActionLibrary};
 use crate::identity::{authkey, landscape_id, machine_id};
-use crate::model::{Rules, Scenario};
+use crate::model::{Effect, Patch, Rules, Scenario};
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -46,22 +46,60 @@ impl Scenario {
         validate_sap_instances(&model)?;
         fill_identities(&mut model, salt.unwrap_or(&name))?;
 
-        let mut actions = BTreeMap::new();
-        for (action, definition) in definitions {
-            let patches = definition
-                .resolve(&action_library, &model)
-                .with_context(|| format!("action {action:?} in {}", actions_file.display()))?;
-            actions.insert(action, patches);
+        for (action, definition) in &definitions {
+            if let ActionDef::Use(use_action) = definition {
+                action_library
+                    .check_use(use_action)
+                    .with_context(|| format!("action {action:?} in {}", actions_file.display()))?;
+            }
         }
+        check_effects(&rules, &action_library)?;
 
         Ok(Scenario {
             name,
             dir: scenario_dir.to_path_buf(),
+            library: action_library,
+            actions: definitions,
             model,
-            actions,
             rules,
         })
     }
+
+    /// The patches of the named action, expanded against `model` when it uses the library.
+    /// `None` when the scenario has no action with that name.
+    pub fn action_patches(&self, name: &str, model: &Value) -> Result<Option<Vec<Patch>>> {
+        match self.actions.get(name) {
+            None => Ok(None),
+            Some(ActionDef::Patches(patches)) => Ok(Some(patches.clone())),
+            Some(ActionDef::Use(use_action)) => self
+                .library
+                .expand(&use_action.action, &use_action.with, model)
+                .map(Some),
+        }
+    }
+}
+
+/// The uses of the library in rule effects: each names a library action, gives exactly its
+/// parameters, and has `with` templates that compile.
+fn check_effects(rules: &Rules, library: &ActionLibrary) -> Result<()> {
+    let commands = rules.commands.iter().map(|r| (&r.id, &r.effects));
+    let soap = rules.soap.iter().map(|r| (&r.id, &r.effects));
+    for (id, effects) in commands.chain(soap) {
+        for effect in effects {
+            if let Effect::Use(use_action) = effect {
+                library
+                    .check_use(use_action)
+                    .and_then(|()| {
+                        use_action
+                            .with
+                            .values()
+                            .try_for_each(actions::check_templates)
+                    })
+                    .with_context(|| format!("rule {id:?}: an effect"))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `None` for a missing file, and for an empty one (comments only), so that a new rules

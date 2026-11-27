@@ -745,3 +745,86 @@ async fn the_controller_loads_the_rules_directory_and_library_actions() {
     assert_eq!(state.model["cluster"]["maintenance"], json!(true));
     assert_eq!(maintenance(&controller).await.stdout, "true");
 }
+
+const PROMOTE: &str = r#"
+promote:
+  - set: { path: "hosts[name={{ model.hana.primary }}].role", value: secondary }
+  - set: { path: hana.primary, value: "{{ params.to }}" }
+  - set: { path: "hosts[name={{ params.to }}].role", value: primary }
+saptune-solution:
+  - set: { path: "hosts[name={{ params.host }}].saptune.solution", value: "{{ params.solution }}" }
+"#;
+
+fn library_controller(dir: &TempDir, effect_rule: bool) -> barbecue::controller::Controller {
+    use barbecue::controller::{Controller, LONG_POLL};
+    let scenario = dir.path().join("scenarios/lib");
+    let templates = dir.path().join("templates");
+    write(
+        &scenario.join("scenario.yaml"),
+        "name: lib\nhosts:\n  - name: node01\n    role: primary\n    saptune: { solution: HANA }\n  - name: node02\n    role: secondary\n    saptune: { solution: HANA }\nhana: { sid: PRD, primary: node01 }\n",
+    );
+    write(
+        &scenario.join("actions.yaml"),
+        "failover:\n  use: promote\n  with: { to: node02 }\nfailback:\n  use: promote\n  with: { to: node01 }\n",
+    );
+    write(&templates.join("actions/library/hana.yaml"), PROMOTE);
+    if !effect_rule {
+        return Controller::load(&scenario, &templates, None, None, LONG_POLL).unwrap();
+    }
+    write(
+        &templates.join("rules/saptune.yaml"),
+        r#"commands:
+  - id: saptune-solution-apply
+    command: saptune
+    args: { regex: '^solution apply \S+$' }
+    stdout: "applied\n"
+    effects:
+      - use: saptune-solution
+        with: { host: "{{ host.name }}", solution: "{{ args[2] }}" }
+"#,
+    );
+    Controller::load(&scenario, &templates, None, None, LONG_POLL).unwrap()
+}
+
+/// A library action reads the model when it runs, not when the scenario loads.
+#[tokio::test]
+async fn a_library_action_reads_the_model_when_it_runs() {
+    let dir = TempDir::new().unwrap();
+    let controller = library_controller(&dir, false);
+    controller.action("failover").await.unwrap();
+    let state = controller.action("failback").await.unwrap();
+    let roles: Vec<&Value> = state.model["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| &h["role"])
+        .collect();
+    assert_eq!(roles, [&json!("primary"), &json!("secondary")]);
+    assert_eq!(state.model["hana"]["primary"], json!("node01"));
+}
+
+/// A rule effect fills the parameters of a library action from the call.
+#[tokio::test]
+async fn a_rule_effect_uses_a_library_action_with_the_call_arguments() {
+    let dir = TempDir::new().unwrap();
+    let controller = library_controller(&dir, true);
+    let request = ExecRequest {
+        argv: ["saptune", "solution", "apply", "S4HANA-DBSERVER"]
+            .map(String::from)
+            .to_vec(),
+        user: None,
+        stdin: None,
+    };
+    let reply = controller.exec("node01", request).await.unwrap();
+    assert_eq!(reply.stdout, "applied\n");
+    let state = controller.state().await;
+    assert_eq!(
+        state.model["hosts"][0]["saptune"]["solution"],
+        json!("S4HANA-DBSERVER")
+    );
+    // The other host keeps its own solution.
+    assert_eq!(
+        state.model["hosts"][1]["saptune"]["solution"],
+        json!("HANA")
+    );
+}

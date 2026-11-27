@@ -475,3 +475,213 @@ fn the_new_operations_parse_from_yaml() {
         serde_yaml_ng::from_str("- remove: { path: a }\n  set: { path: a, value: 1 }\n");
     assert!(two.unwrap_err().to_string().contains("exactly one of"));
 }
+
+// Fix round 1: quoted segments, the [*] selector, atomic patches.
+
+#[test]
+fn a_quoted_key_addresses_a_key_with_dots() {
+    let mut model = json!({"units": {"sbd.service": {"enabled": false}}});
+    apply(
+        &mut model,
+        &set(r#"units["sbd.service"].enabled"#, json!(true)),
+    )
+    .unwrap();
+    assert_eq!(model, json!({"units": {"sbd.service": {"enabled": true}}}));
+    assert_eq!(
+        get(&model, r#"units["sbd.service"].enabled"#).unwrap(),
+        Some(&json!(true))
+    );
+    // A new key with dots stays one key, it does not become nested maps.
+    apply(
+        &mut model,
+        &set(r#"units["corosync.service"]"#, json!({"on": 1})),
+    )
+    .unwrap();
+    assert_eq!(model["units"]["corosync.service"], json!({"on": 1}));
+    // A segment can be only a quoted key, and a quoted key holds any character.
+    apply(&mut model, &set(r#"["top.level"]"#, json!(1))).unwrap();
+    assert_eq!(model["top.level"], json!(1));
+    let odd = r#"files["/etc/a[1] \"x\" \\.conf"].mode"#;
+    apply(&mut model, &set(odd, json!("0644"))).unwrap();
+    assert_eq!(
+        model["files"][r#"/etc/a[1] "x" \.conf"#]["mode"],
+        json!("0644")
+    );
+    assert_eq!(get(&model, odd).unwrap(), Some(&json!("0644")));
+}
+
+#[test]
+fn quoted_selector_values_may_hold_dots_brackets_and_quotes() {
+    let model = json!({"items": [
+        {"name": "a.b", "v": 1},
+        {"name": "x]y", "v": 2},
+        {"name": "say \"hi\"", "v": 3},
+    ]});
+    assert_eq!(
+        get(&model, r#"items[name="a.b"].v"#).unwrap(),
+        Some(&json!(1))
+    );
+    assert_eq!(
+        get(&model, r#"items[name="x]y"].v"#).unwrap(),
+        Some(&json!(2))
+    );
+    assert_eq!(
+        get(&model, r#"items[name="say \"hi\""].v"#).unwrap(),
+        Some(&json!(3))
+    );
+    let mut cib = model_with_dotted_nvpair();
+    apply(
+        &mut cib,
+        &set(
+            &format!(r#"{BOOTSTRAP}.nvpair[name="a.b"].@value"#),
+            json!("on"),
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        get(&cib, &format!(r#"{BOOTSTRAP}.nvpair[name="a.b"].@value"#)).unwrap(),
+        Some(&json!("on"))
+    );
+}
+
+fn model_with_dotted_nvpair() -> Value {
+    let mut model = model();
+    apply(
+        &mut model,
+        &Patch::Append {
+            path: BOOTSTRAP.into(),
+            value: element(
+                "nvpair",
+                json!({"id": "o3", "name": "a.b", "value": "off"}),
+                vec![],
+            ),
+        },
+    )
+    .unwrap();
+    model
+}
+
+#[test]
+fn a_quoted_key_on_a_list_is_an_error() {
+    let mut model = json!({"nodes": ["a"]});
+    let message = err(&mut model, &set(r#"nodes["0"]"#, json!("b")));
+    assert!(
+        message.contains(r#"segment "[\"0\"]": a quoted key needs a map"#),
+        "{message}"
+    );
+    assert_eq!(model, json!({"nodes": ["a"]}));
+}
+
+#[test]
+fn bad_quoting_is_an_error() {
+    for path in [
+        r#"units["a"#,
+        r#"units["a"x]"#,
+        r#"a[name="x]"#,
+        r#"a."b""#,
+        r#"a"b".c"#,
+        r#"a[name="x"y]"#,
+        r#"units["a\q"]"#,
+    ] {
+        let message = format!("{:#}", get(&json!({}), path).unwrap_err());
+        assert!(message.contains("invalid patch path"), "{path}: {message}");
+    }
+}
+
+#[test]
+fn a_star_selector_changes_every_item_of_a_list() {
+    let mut model = model();
+    apply(&mut model, &set("hosts[*].role", json!("member"))).unwrap();
+    assert_eq!(model["hosts"][0]["role"], json!("member"));
+    assert_eq!(model["hosts"][1]["role"], json!("member"));
+    apply(
+        &mut model,
+        &Patch::Unset {
+            path: "hosts[*].port".into(),
+        },
+    )
+    .unwrap();
+    assert!(model["hosts"][0].get("port").is_none() && model["hosts"][1].get("port").is_none());
+    apply(
+        &mut model,
+        &Patch::Merge {
+            path: "hosts[*]".into(),
+            value: json!({"os": {"name": "sles"}}),
+        },
+    )
+    .unwrap();
+    assert_eq!(model["hosts"][1]["os"], json!({"name": "sles"}));
+}
+
+#[test]
+fn a_star_selector_changes_every_child_with_the_tag() {
+    let mut model = model();
+    apply(
+        &mut model,
+        &set(&format!("{BOOTSTRAP}.nvpair[*].@managed"), json!(false)),
+    )
+    .unwrap();
+    let pairs = get(&model, &format!("{BOOTSTRAP}.children"))
+        .unwrap()
+        .unwrap();
+    for pair in pairs.as_array().unwrap() {
+        assert_eq!(pair["attrs"]["managed"], json!("false"), "{pair}");
+    }
+    // The other property set has no nvpair: it is not touched.
+    apply(
+        &mut model,
+        &Patch::Remove {
+            path: format!("{BOOTSTRAP}.nvpair[*]"),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        get(&model, &format!("{BOOTSTRAP}.children")).unwrap(),
+        Some(&json!([]))
+    );
+}
+
+#[test]
+fn a_star_selector_with_no_match_is_fine() {
+    let mut model = json!({"hosts": [], "list": []});
+    apply(&mut model, &set("hosts[*].role", json!("x"))).unwrap();
+    apply(
+        &mut model,
+        &Patch::Remove {
+            path: "list[*]".into(),
+        },
+    )
+    .unwrap();
+    // A missing list has no items either.
+    apply(&mut model, &set("absent[*].role", json!("x"))).unwrap();
+    assert_eq!(model, json!({"hosts": [], "list": []}));
+}
+
+#[test]
+fn increment_reads_and_writes_an_attribute_as_text() {
+    let mut model = model();
+    let path = "cluster.cib.@epoch";
+    for _ in 0..2 {
+        apply(
+            &mut model,
+            &Patch::Increment {
+                path: path.into(),
+                by: 1,
+            },
+        )
+        .unwrap();
+    }
+    assert_eq!(get(&model, path).unwrap(), Some(&json!("14")));
+}
+
+#[test]
+fn a_failed_patch_leaves_the_model_unchanged() {
+    let mut model = json!({});
+    assert!(apply(&mut model, &set("new.key.@attr", json!("v"))).is_err());
+    assert_eq!(model, json!({}));
+
+    let before = json!({"hosts": [{"sub": {}}, {"sub": "text"}]});
+    let mut model = before.clone();
+    assert!(apply(&mut model, &set("hosts[*].sub.x", json!(1))).is_err());
+    assert_eq!(model, before);
+}

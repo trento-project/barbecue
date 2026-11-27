@@ -8,7 +8,7 @@ use barbecue_core::identity::{authkey, cluster_id};
 use barbecue_core::model::{Patch, Scenario};
 use barbecue_core::patch::apply;
 use barbecue_core::render::Renderer;
-use barbecue_core::surface::World;
+use barbecue_core::surface::{Call, World};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
@@ -46,8 +46,13 @@ impl Fixture {
         }
     }
 
+    /// Applies a named action, expanded against the model of now, like the controller.
     fn act(mut self, action: &str) -> Fixture {
-        let patches: Vec<Patch> = self.scenario.actions[action].clone();
+        let patches = self
+            .scenario
+            .action_patches(action, &self.model)
+            .unwrap()
+            .unwrap_or_else(|| panic!("no action {action:?}"));
         for p in &patches {
             apply(&mut self.model, p).unwrap();
         }
@@ -58,6 +63,7 @@ impl Fixture {
         World {
             rules: &self.scenario.rules,
             renderer: &self.renderer,
+            library: &self.scenario.library,
             model: &self.model,
             counters: &self.counters,
         }
@@ -74,7 +80,7 @@ impl Fixture {
         world.command(rule, host, &argv, user, None).unwrap()
     }
 
-    /// Like `run`, then applies the effects of the rule to the model, as the controller does
+    /// Like `run`, then applies the effects of the rule with the controller's own function
     /// before it answers. The next command sees the change.
     fn exec(&mut self, host: &str, argv: &[&str]) -> String {
         let argv_owned: Vec<String> = argv.iter().map(ToString::to_string).collect();
@@ -86,8 +92,13 @@ impl Fixture {
             .effects
             .clone();
         let out = self.run(host, argv, None);
-        for effect in &effects {
-            apply(&mut self.model, effect).unwrap();
+        let call = Call::Exec {
+            argv: &argv_owned,
+            user: None,
+            stdin: None,
+        };
+        if let Some(model) = self.world().apply_effects(host, &call, &effects).unwrap() {
+            self.model = model;
         }
         out
     }
@@ -372,6 +383,7 @@ fn a_hex_file_that_is_not_hex_names_its_template() {
     let world = World {
         rules: &rules,
         renderer: &fixture.renderer,
+        library: &fixture.scenario.library,
         model: &fixture.model,
         counters: &fixture.counters,
     };

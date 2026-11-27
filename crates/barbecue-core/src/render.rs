@@ -104,12 +104,20 @@ fn xml_filter(tree: Value) -> Result<Value, minijinja::Error> {
 }
 
 /// `at(value, "path")` reads a path with the patch syntax, or answers `none` when nothing
-/// matches. Pass the smallest value that holds the path: the value is copied on each call.
+/// matches. A `[*]` path answers the list of every match. An undefined `value` is an error,
+/// so that a typo before the path does not read as "nothing there". Pass the smallest value
+/// that holds the path: the value is copied on each call.
 fn at(value: Value, path: &str) -> Result<Value, minijinja::Error> {
-    if value.is_undefined() || value.is_none() {
+    if value.is_undefined() {
+        return Err(minijinja::Error::new(
+            ErrorKind::UndefinedError,
+            format!("at(): the value to read {path:?} from is undefined"),
+        ));
+    }
+    if value.is_none() {
         return Ok(Value::from(()));
     }
-    match patch::get(&to_json(&value)?, path).map_err(template_error)? {
+    match patch::select(&to_json(&value)?, path).map_err(template_error)? {
         Some(found) => Ok(ser(found)),
         None => Ok(Value::from(())),
     }
@@ -124,7 +132,8 @@ fn template_error(error: anyhow::Error) -> minijinja::Error {
     minijinja::Error::new(ErrorKind::InvalidOperation, format!("{error:#}"))
 }
 
-fn template_context(ctx: &RenderContext) -> Value {
+/// The variables of a template: `model`, `host`, `args`, `counters` and `extra`.
+pub(crate) fn template_context(ctx: &RenderContext) -> Value {
     context! {
         model => ser(ctx.model),
         host => ser(ctx.host),

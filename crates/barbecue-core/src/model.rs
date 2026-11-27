@@ -3,19 +3,35 @@
 
 //! The data types of a scenario: the model, patches and rules.
 
+use crate::actions::{ActionDef, ActionLibrary, UseAction};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// A loaded scenario. The model is plain JSON so patches and templates can reach any key.
+///
+/// The actions keep their definitions: an action that uses the library is expanded when it
+/// runs, against the model of that moment (see [`Scenario::action_patches`]).
 #[derive(Debug, Clone)]
 pub struct Scenario {
     pub name: String,
     pub dir: PathBuf,
     pub model: Value,
-    pub actions: BTreeMap<String, Vec<Patch>>,
+    pub actions: BTreeMap<String, ActionDef>,
+    pub library: ActionLibrary,
     pub rules: Rules,
+}
+
+/// One effect of a rule: a patch, or a use of a library action. In YAML a use is
+/// `{ use: <library action>, with: { <param>: <template> } }`. The `with` values are
+/// templates rendered with the call (`host`, `args`, `extra`, `model`, `counters`), so a
+/// parameter can come from the command line: `solution: "{{ args[2] }}"`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, try_from = "raw::Effect")]
+pub enum Effect {
+    Patch(Patch),
+    Use(UseAction),
 }
 
 /// One change to the model. Paths are dotted, numeric segments index arrays, and segments
@@ -66,7 +82,7 @@ pub struct CommandRule {
     pub exit_code: i32,
     pub hosts: Option<Vec<String>>,
     #[serde(default)]
-    pub effects: Vec<Patch>,
+    pub effects: Vec<Effect>,
     #[serde(default)]
     pub counters: Vec<String>,
 }
@@ -120,13 +136,54 @@ pub struct SoapRule {
     pub operation: String,
     pub template: String,
     #[serde(default)]
-    pub effects: Vec<Patch>,
+    pub effects: Vec<Effect>,
 }
 
 /// YAML has no native externally tagged enums, so the map forms are read through these types.
 mod raw {
     use super::Value;
     use serde::Deserialize;
+    use std::collections::BTreeMap;
+
+    /// The fields of a patch plus `use` and `with`, so that an effect keeps the YAML
+    /// positions and the unknown-field errors of a patch.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Effect {
+        set: Option<ValueBody>,
+        unset: Option<PathBody>,
+        increment: Option<IncrementBody>,
+        remove: Option<PathBody>,
+        append: Option<ValueBody>,
+        merge: Option<ValueBody>,
+        #[serde(rename = "use")]
+        action: Option<String>,
+        with: Option<BTreeMap<String, Value>>,
+    }
+
+    impl TryFrom<Effect> for super::Effect {
+        type Error = String;
+
+        fn try_from(raw: Effect) -> Result<Self, String> {
+            let patch = Patch {
+                set: raw.set,
+                unset: raw.unset,
+                increment: raw.increment,
+                remove: raw.remove,
+                append: raw.append,
+                merge: raw.merge,
+            };
+            match raw.action {
+                Some(action) if patch.is_empty() => Ok(Self::Use(crate::actions::UseAction {
+                    action,
+                    with: raw.with.unwrap_or_default(),
+                })),
+                Some(_) => Err("an effect is a patch or a use, not both".into()),
+                None if raw.with.is_some() => Err("`with` needs `use`".into()),
+                None => super::Patch::try_from(patch).map(Self::Patch),
+            }
+        }
+    }
 
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -157,6 +214,17 @@ mod raw {
     struct IncrementBody {
         path: String,
         by: i64,
+    }
+
+    impl Patch {
+        fn is_empty(&self) -> bool {
+            self.set.is_none()
+                && self.unset.is_none()
+                && self.increment.is_none()
+                && self.remove.is_none()
+                && self.append.is_none()
+                && self.merge.is_none()
+        }
     }
 
     impl TryFrom<Patch> for super::Patch {

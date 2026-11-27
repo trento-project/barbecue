@@ -11,6 +11,14 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
+/// The patches of a named action, expanded against the model as loaded.
+fn patches(scenario: &Scenario, action: &str) -> Vec<Patch> {
+    scenario
+        .action_patches(action, &scenario.model)
+        .unwrap()
+        .unwrap_or_else(|| panic!("no action {action:?}"))
+}
+
 fn load(salt: Option<&str>) -> Scenario {
     Scenario::load(
         &fixtures().join("scenario"),
@@ -47,14 +55,14 @@ fn scenario_load_merges_rules() {
 fn scenario_load_reads_actions() {
     let scenario = load(None);
     let mut model = scenario.model.clone();
-    for patch in &scenario.actions["token-drift"] {
+    for patch in &patches(&scenario, "token-drift") {
         apply(&mut model, patch).unwrap();
     }
     assert_eq!(model["cluster"]["token"], json!(5000));
     assert_eq!(model["cluster"]["nodes"], json!(["node01"]));
     assert_eq!(model["cluster"]["drifts"], json!(1));
     assert!(matches!(
-        scenario.actions["token-drift"][0],
+        patches(&scenario, "token-drift")[0],
         Patch::Set { .. }
     ));
 }
@@ -296,7 +304,7 @@ fn a_library_action_with_parameters() {
         value,
     };
     assert_eq!(
-        scenario.actions["failover"],
+        patches(&scenario, "failover"),
         [
             set("hana.primary", json!("node02")),
             set("hosts[name=node02].role", json!("primary")),
@@ -311,13 +319,13 @@ fn a_library_action_with_parameters() {
         ]
     );
     assert_eq!(
-        scenario.actions["broken"],
+        patches(&scenario, "broken"),
         [set("hana.sr_status", json!("SFAIL"))]
     );
-    assert_eq!(scenario.actions["plain"], [set("a", json!(1))]);
+    assert_eq!(patches(&scenario, "plain"), [set("a", json!(1))]);
 
     let mut model = scenario.model.clone();
-    for patch in &scenario.actions["failover"] {
+    for patch in &patches(&scenario, "failover") {
         apply(&mut model, patch).unwrap();
     }
     assert_eq!(model["hosts"][1]["role"], json!("primary"));
@@ -391,4 +399,95 @@ fn a_rule_id_twice_in_one_file_is_a_duplicate() {
         message.contains("\"x\" appears twice in") && message.contains("host.yaml"),
         "{message}"
     );
+}
+
+fn load_error(scenario_dir: &Path, templates: &Path) -> String {
+    format!(
+        "{:#}",
+        Scenario::load(scenario_dir, templates, None).unwrap_err()
+    )
+}
+
+#[test]
+fn every_library_action_is_checked_at_load_even_when_unused() {
+    let (_root, scenario_dir, templates) = folders(LIBRARY_SCENARIO);
+    write(&templates.join("actions/library/hana.yaml"), LIBRARY);
+    let bad = templates.join("actions/library/bad.yaml");
+    for (body, expected) in [
+        ("  - set: { path: a }\n", "value"),
+        (
+            "  - set: { path: a, value: 1 }\n    unset: { path: a }\n",
+            "exactly one",
+        ),
+        ("  - frobnicate: { path: a }\n", "frobnicate"),
+        ("  - increment: { path: a, by: [1] }\n", "by"),
+        (
+            "  - set: { path: a, value: \"{{ params.x\" }\n",
+            "compiling",
+        ),
+        ("  - set: { path: \"{% if %}\", value: 1 }\n", "compiling"),
+    ] {
+        write(&bad, &format!("broken:\n{body}"));
+        let message = load_error(&scenario_dir, &templates);
+        assert!(
+            message.contains("broken")
+                && message.contains("bad.yaml")
+                && message.contains(expected),
+            "{body}: {message}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_parameter_fails_to_load() {
+    let (_root, scenario_dir, templates) = folders(LIBRARY_SCENARIO);
+    write(&templates.join("actions/library/hana.yaml"), LIBRARY);
+    write(
+        &scenario_dir.join("actions.yaml"),
+        "failover:\n  use: hana-failover\n  with: { to: node02, token: 1, tokn: 2 }\n",
+    );
+    let message = load_error(&scenario_dir, &templates);
+    assert!(
+        message.contains("hana-failover") && message.contains("tokn"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_rule_effect_that_uses_the_library_is_checked_at_load() {
+    let (_root, scenario_dir, templates) = folders(LIBRARY_SCENARIO);
+    write(&templates.join("actions/library/hana.yaml"), LIBRARY);
+    let rules = templates.join("rules/ops.yaml");
+    for (with, expected) in [
+        (
+            "use: hana-failovr\n        with: { to: node02, token: 1 }",
+            "hana-failovr",
+        ),
+        ("use: hana-failover\n        with: { to: node02 }", "token"),
+        (
+            "use: hana-failover\n        with: { to: node02, token: 1, x: 2 }",
+            "\"x\"",
+        ),
+        (
+            "use: hana-failover\n        with: { to: \"{{ args[0\", token: 1 }",
+            "compiling",
+        ),
+    ] {
+        write(
+            &rules,
+            &format!(
+                "commands:\n  - id: takeover\n    command: takeover\n    effects:\n      - {with}\n"
+            ),
+        );
+        let message = load_error(&scenario_dir, &templates);
+        assert!(
+            message.contains("takeover") && message.contains(expected),
+            "{with}: {message}"
+        );
+    }
+    write(
+        &rules,
+        "commands:\n  - id: takeover\n    command: takeover\n    effects:\n      - use: hana-failover\n        with: { to: \"{{ args[0] }}\", token: 1 }\n      - set: { path: a, value: 1 }\n",
+    );
+    Scenario::load(&scenario_dir, &templates, None).unwrap();
 }
