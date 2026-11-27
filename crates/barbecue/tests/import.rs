@@ -536,3 +536,45 @@ async fn hosts_with_a_prometheus_target_and_an_unknown_unit_come_back() {
     assert_eq!(report.payloads.len(), 2);
     assert_eq!(report.exit_code(), 0, "{}", report.text());
 }
+
+/// The example scenario in `scenarios/` is the importer output, byte for byte, so it never
+/// drifts from the mapping. Write it again with
+/// `barbecue import crates/barbecue/tests/fixtures/photofinish/sap-system-java --out scenarios/sap-system-java`.
+#[test]
+fn the_shipped_sap_system_java_scenario_is_a_fresh_import() {
+    let imported = import::import_dir(&photofinish("sap-system-java"), None).unwrap();
+    let dir = repo_root().join("scenarios/sap-system-java");
+    for (file, wanted) in [
+        ("scenario.yaml", &imported.scenario),
+        ("actions.yaml", &imported.actions),
+        ("tui.yaml", &imported.tui),
+    ] {
+        let shipped = std::fs::read_to_string(dir.join(file)).unwrap();
+        assert_eq!(&shipped, wanted, "{file}");
+    }
+}
+
+#[test]
+fn the_import_spec_compares_the_host_level_payloads_on_a_collector_stack() {
+    let spec =
+        barbecue::spec::model::Spec::load(&repo_root().join("specs/import/sap-system-java.yaml"))
+            .unwrap();
+    assert_eq!(spec.stack, barbecue::spec::model::StackKind::Collector);
+    assert_eq!(spec.scenario_name(), "sap-system-java");
+    match &spec.then[0].step {
+        barbecue::spec::model::Step::PayloadsMatch { fixture, types } => {
+            assert_eq!(
+                fixture.canonicalize().unwrap(),
+                photofinish("sap-system-java").canonicalize().unwrap()
+            );
+            assert_eq!(
+                types,
+                &common_agent::HOST_LEVEL
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
