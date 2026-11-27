@@ -60,8 +60,8 @@ pub struct Outcome {
 }
 
 /// The request that a rule answers. Its template and its effects see the same context:
-/// `args` (the arguments after the command) and `extra` (`user` and `stdin`, or `instance`
-/// and `operation`).
+/// `args` (the arguments after the command) and `extra` (`user` and `stdin`, or `instance`,
+/// `operation` and `request`, the fields of the SOAP operation).
 pub enum Call<'a> {
     Exec {
         argv: &'a [String],
@@ -71,6 +71,7 @@ pub enum Call<'a> {
     Soap {
         instance: &'a str,
         operation: &'a str,
+        request: &'a Value,
     },
 }
 
@@ -88,7 +89,10 @@ impl Call<'_> {
             Call::Soap {
                 instance,
                 operation,
-            } => serde_json::json!({"instance": instance, "operation": operation}),
+                request,
+            } => {
+                serde_json::json!({"instance": instance, "operation": operation, "request": request})
+            }
         }
     }
 }
@@ -217,17 +221,30 @@ impl<'a> World<'a> {
     }
 
     /// The rule that answers a SOAP operation on an instance of `host`: the first rule for
-    /// the operation whose `when` holds. `None` means the SOAP fault.
+    /// the operation whose `when` holds. `None` means the SOAP fault. The request has no
+    /// fields: see [`World::find_soap_request`].
     pub fn find_soap(
         &self,
         host: &str,
         instance: &str,
         operation: &str,
     ) -> Result<Option<&'a SoapRule>, RenderError> {
+        self.find_soap_request(host, instance, operation, &no_fields())
+    }
+
+    /// Like [`World::find_soap`], with the fields of the request as `extra.request`.
+    pub fn find_soap_request(
+        &self,
+        host: &str,
+        instance: &str,
+        operation: &str,
+        request: &Value,
+    ) -> Result<Option<&'a SoapRule>, RenderError> {
         let host_value = self.host_or_fail(host)?;
         let call = Call::Soap {
             instance,
             operation,
+            request,
         };
         let rules: &'a Rules = self.rules;
         for rule in rules.soap.iter().filter(|r| r.operation == operation) {
@@ -261,7 +278,8 @@ impl<'a> World<'a> {
         }
     }
 
-    /// The response element of a SOAP rule, before the envelope.
+    /// The response element of a SOAP rule, before the envelope. The request has no fields:
+    /// see [`World::soap_request`].
     pub fn soap(
         &self,
         rule: &SoapRule,
@@ -269,10 +287,23 @@ impl<'a> World<'a> {
         instance: &str,
         operation: &str,
     ) -> Result<String, RenderError> {
+        self.soap_request(rule, host, instance, operation, &no_fields())
+    }
+
+    /// Like [`World::soap`], with the fields of the request as `extra.request`.
+    pub fn soap_request(
+        &self,
+        rule: &SoapRule,
+        host: &str,
+        instance: &str,
+        operation: &str,
+        request: &Value,
+    ) -> Result<String, RenderError> {
         let host_value = self.host_or_fail(host)?;
         let call = Call::Soap {
             instance,
             operation,
+            request,
         };
         let ctx = self.context(&host_value, call.args(), call.extra());
         self.renderer
@@ -457,6 +488,11 @@ impl<'a> World<'a> {
             )
         })
     }
+}
+
+/// The fields of a SOAP request that has none.
+fn no_fields() -> Value {
+    Value::Object(serde_json::Map::new())
 }
 
 fn apply_all(model: &mut Value, patches: &[Patch]) -> anyhow::Result<()> {

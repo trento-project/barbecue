@@ -908,11 +908,12 @@ impl Live {
 
     fn soap(&mut self, host: &str, instance: &str, xml: &str) -> Result<SoapOutcome, ApiError> {
         self.host_object(host)?;
-        let operation = soap::operation(xml).map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
+        let (operation, request) =
+            soap::request(xml).map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
         let summary = format!("{instance} {operation}");
         let found = self
             .world()
-            .find_soap(host, instance, &operation)
+            .find_soap_request(host, instance, &operation, &request)
             .map(|rule| rule.cloned());
         let rule = match found {
             Ok(rule) => rule,
@@ -925,7 +926,9 @@ impl Live {
             self.calls.push(host, CallKind::Soap, summary, None, None);
             return Ok(SoapOutcome::NoRule(operation));
         };
-        let rendered = self.world().soap(&rule, host, instance, &operation);
+        let rendered = self
+            .world()
+            .soap_request(&rule, host, instance, &operation, &request);
         let element = match rendered {
             Ok(element) => element,
             Err(e) => {
@@ -937,6 +940,7 @@ impl Live {
         let call = Call::Soap {
             instance,
             operation: &operation,
+            request: &request,
         };
         self.finish(host, &rule.id, &call, &rule.effects, &[])?;
         self.calls
