@@ -27,9 +27,9 @@ pub struct RenderContext<'a> {
 }
 
 impl Renderer {
-    /// Loads every file under `templates_dir`, then every file under
+    /// Loads every `.j2` file under `templates_dir`, then under
     /// `scenario_dir/templates` (a missing folder is fine there). Template names are the
-    /// relative paths with `/`. The `rules.yaml` at the root of `templates_dir` is not a template.
+    /// relative paths with `/`. Dotfiles, dot-folders and other extensions are ignored.
     pub fn new(templates_dir: &Path, scenario_dir: &Path) -> Result<Renderer> {
         let mut env = Environment::new();
         env.set_undefined_behavior(UndefinedBehavior::Strict);
@@ -37,10 +37,10 @@ impl Renderer {
         env.add_filter("b64", |s: &str| STANDARD.encode(s.as_bytes()));
         env.add_filter("hex", |s: &str| hex::encode(s.as_bytes()));
 
-        load_dir(&mut env, templates_dir, templates_dir, true)?;
+        load_dir(&mut env, templates_dir, templates_dir)?;
         let scenario_templates = scenario_dir.join("templates");
         if scenario_templates.is_dir() {
-            load_dir(&mut env, &scenario_templates, &scenario_templates, false)?;
+            load_dir(&mut env, &scenario_templates, &scenario_templates)?;
         }
         Ok(Renderer { env })
     }
@@ -65,24 +65,22 @@ fn ser<T: serde::Serialize>(value: T) -> Value {
     Value::from(Serde(value))
 }
 
-fn load_dir(
-    env: &mut Environment<'static>,
-    root: &Path,
-    dir: &Path,
-    skip_rules: bool,
-) -> Result<()> {
+fn load_dir(env: &mut Environment<'static>, root: &Path, dir: &Path) -> Result<()> {
     let mut entries = fs::read_dir(dir)
         .with_context(|| format!("reading {}", dir.display()))?
         .collect::<std::io::Result<Vec<_>>>()?;
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
         let path = entry.path();
         if path.is_dir() {
-            load_dir(env, root, &path, skip_rules)?;
+            load_dir(env, root, &path)?;
             continue;
         }
         let relative = path.strip_prefix(root)?;
-        if skip_rules && relative == Path::new("rules.yaml") {
+        if path.extension().is_none_or(|ext| ext != "j2") {
             continue;
         }
         let name = relative

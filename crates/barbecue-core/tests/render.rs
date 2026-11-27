@@ -79,3 +79,25 @@ fn render_unknown_template_fails() {
             .is_err()
     );
 }
+
+#[test]
+fn renderer_ignores_non_template_files() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("ok.j2"), "hi {{ host.name }}").unwrap();
+    std::fs::write(dir.path().join(".DS_Store"), [0xff, 0xfe, 0x00, 0x80]).unwrap();
+    std::fs::write(dir.path().join("README.md"), "{{ unclosed").unwrap();
+    std::fs::create_dir(dir.path().join(".git")).unwrap();
+    std::fs::write(dir.path().join(".git/notes.j2"), "{{ unclosed").unwrap();
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    std::fs::write(dir.path().join("sub/nested.j2"), "nested").unwrap();
+
+    let renderer = Renderer::new(dir.path(), Path::new("/nonexistent")).unwrap();
+    let model = json!({});
+    let host = json!({"name": "node01"});
+    let counters = BTreeMap::new();
+    let ctx = context(&model, &host, &[], &counters);
+    assert_eq!(renderer.render("ok.j2", &ctx).unwrap(), "hi node01");
+    assert_eq!(renderer.render("sub/nested.j2", &ctx).unwrap(), "nested");
+    assert!(renderer.render("README.md", &ctx).is_err());
+    assert!(renderer.render(".git/notes.j2", &ctx).is_err());
+}
