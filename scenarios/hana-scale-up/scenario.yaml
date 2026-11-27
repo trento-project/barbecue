@@ -4,14 +4,16 @@
 # Two nodes, one Pacemaker cluster, one HANA database with system replication.
 # Machine IDs and the corosync authkey are not pinned: they derive from the scenario
 # name (or from the spec name in a test run), so two specs never share a host.
+# The IPs sit in the lower half of the default stack subnet 172.31.0.0/24: `barbecue up`
+# gives each fake host its IP, and docker hands the upper half to the other services.
 name: hana-scale-up
 hosts:
   - name: node01
-    ip: 10.10.0.11
+    ip: 172.31.0.11
     site: Site1
     sap_instances: ["00"]
   - name: node02
-    ip: 10.10.0.12
+    ip: 172.31.0.12
     site: Site2
     sap_instances: ["00"]
 cluster:
@@ -19,7 +21,7 @@ cluster:
   nodes: [node01, node02]
   dc: node01
   maintenance: false
-  vip: 10.10.0.100
+  vip: 172.31.0.100
   corosync:
     token: 30000
     consensus: 36000

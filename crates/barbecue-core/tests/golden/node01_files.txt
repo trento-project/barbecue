@@ -1,6 +1,6 @@
 /etc/hostname 0644 7 c4932707c60fac8c28dda2cdd3a3663bd0c6c4f04e770fcd542036f13d88513e
 /etc/machine-id 0644 33 5de9fa577aaeb4450782b70ef55c7346ec95f251e083749f4e41eabb72207eff
-/etc/corosync/corosync.conf 0644 1025 7f0f3fc6e7700795b20a260dcef5911a78396dfc8bff70e246fc53cb9b0cfc33
+/etc/corosync/corosync.conf 0644 1027 439af3cf3c7c15383dac4d7821af20b7dbbfe08c4916993fed226aad8f690eba
 /etc/corosync/authkey 0400 32 4f7b4f3fe1a05d00efc259537d1b9f19e6bf4e48403a303fa9916bfabd37998f
 /etc/sysconfig/sbd 0644 1076 2ba48e2cc42d2ca2eecb40cc9330f571bb9fdb416e79948f28d73c18db8da67c
 /usr/sap/PRD/SYS/profile/DEFAULT.PFL 0644 119 aab4e11ba7d400b73b180db359427dcccc014edc816f18fa75a5721d9e5f04b6

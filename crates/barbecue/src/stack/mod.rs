@@ -1,0 +1,334 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The docker compose stack: compose generation, secrets, docker and the HTTP clients.
+
+pub mod compose;
+pub mod secrets;
+pub mod trento;
+
+use anyhow::{Context, Result, bail, ensure};
+use barbecue_core::api::{AgentSettings, CallRecord, HostInfo, StateView};
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::Write as _;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+/// The folder that holds the state of every stack, relative to the current directory.
+pub const STATE_ROOT: &str = ".barbecue";
+pub const DEFAULT_PROJECT: &str = "default";
+
+/// `.barbecue/<project>/`: the compose file, generated secrets and env files. Mode 0700.
+pub struct StackDir {
+    project: String,
+    dir: PathBuf,
+}
+
+impl StackDir {
+    /// Creates the folder if needed. A project name is a lowercase compose name.
+    pub fn new(root: &Path, project: &str) -> Result<StackDir> {
+        let valid = project
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && project
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'));
+        ensure!(
+            valid,
+            "project {project:?}: use lowercase letters, digits, - and _, starting with a letter or digit"
+        );
+        for dir in [root.to_path_buf(), root.join(project)] {
+            fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+                .with_context(|| format!("restricting {}", dir.display()))?;
+        }
+        let dir = root
+            .join(project)
+            .canonicalize()
+            .context("resolving the state folder")?;
+        Ok(StackDir {
+            project: project.to_string(),
+            dir,
+        })
+    }
+
+    /// The stack of a project below `.barbecue/` in the current directory.
+    pub fn open(project: &str) -> Result<StackDir> {
+        StackDir::new(Path::new(STATE_ROOT), project)
+    }
+
+    pub fn project(&self) -> &str {
+        &self.project
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    pub fn compose_file(&self) -> PathBuf {
+        self.path("compose.yaml")
+    }
+
+    pub fn read_info(&self) -> Result<StackInfo> {
+        let path = self.path("stack.json");
+        let text = fs::read_to_string(&path).with_context(|| {
+            format!(
+                "no stack for project {:?} here ({} is missing): run `barbecue up` first",
+                self.project,
+                path.display()
+            )
+        })?;
+        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    }
+
+    pub fn write_info(&self, info: &StackInfo) -> Result<()> {
+        write_private(
+            &self.path("stack.json"),
+            format!("{}\n", serde_json::to_string_pretty(info)?).as_bytes(),
+        )
+    }
+
+    pub fn controller_token(&self) -> Result<Option<String>> {
+        read_secret(&self.path(secrets::CONTROLLER_TOKEN))
+    }
+
+    /// The controller client of this stack, with its token.
+    pub fn controller(&self) -> Result<ControllerClient> {
+        let info = self.read_info()?;
+        ControllerClient::new(&info.controller_url, self.controller_token()?)
+    }
+}
+
+/// What a running stack looks like from the outside. Holds paths, never secrets.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StackInfo {
+    pub project: String,
+    pub compose_project: String,
+    pub scenario: PathBuf,
+    pub controller_url: String,
+    /// The Trento web URL the CLI uses, if a server is attached.
+    pub server_url: Option<String>,
+    pub admin_user: String,
+    pub admin_password_file: Option<PathBuf>,
+    pub with_server: bool,
+}
+
+impl StackInfo {
+    /// Logs in to the attached Trento server.
+    pub async fn trento(&self) -> Result<trento::Trento> {
+        let (Some(url), Some(file)) = (&self.server_url, &self.admin_password_file) else {
+            bail!("the stack has no Trento server");
+        };
+        let password = read_secret(file)?
+            .with_context(|| format!("{} is missing or empty", file.display()))?;
+        let mut client = trento::Trento::new(url)?;
+        client.login(&self.admin_user, &password).await?;
+        Ok(client)
+    }
+}
+
+/// Writes a file only the owner can read, replacing it atomically.
+pub fn write_private(path: &Path, content: &[u8]) -> Result<()> {
+    let tmp = path.with_extension("tmp");
+    let _ = fs::remove_file(&tmp);
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .with_context(|| format!("creating {}", tmp.display()))?;
+    file.write_all(content)?;
+    file.sync_all()?;
+    fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
+}
+
+/// Reads a secret file, trimmed. `None` when it does not exist or is empty.
+pub fn read_secret(path: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => {
+            let text = text.trim();
+            Ok((!text.is_empty()).then(|| text.to_string()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+/// Runs `docker compose -f <file> <args>`. Docker's output goes to stderr, so the
+/// command's stdout stays clean for `--json`.
+pub fn compose(file: &Path, args: &[&str]) -> Result<()> {
+    let status = Command::new("docker")
+        .arg("compose")
+        .arg("-f")
+        .arg(file)
+        .args(args)
+        .stdout(std::io::stderr())
+        .status()
+        .context("running docker compose (is docker installed?)")?;
+    ensure!(
+        status.success(),
+        "docker compose {} failed ({status})",
+        args.join(" ")
+    );
+    Ok(())
+}
+
+/// True when the docker host is arm64, so amd64 images run emulated.
+pub fn docker_is_arm64() -> Result<bool> {
+    let output = Command::new("docker")
+        .args(["info", "--format", "{{.Architecture}}"])
+        .output()
+        .context("running docker info (is docker running?)")?;
+    ensure!(
+        output.status.success(),
+        "docker info failed: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    let arch = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok(matches!(arch.as_str(), "aarch64" | "arm64"))
+}
+
+/// Filters for `GET /v1/calls`.
+#[derive(Debug, Default, Clone)]
+pub struct CallQuery {
+    pub after: Option<u64>,
+    pub host: Option<String>,
+    pub unmatched: bool,
+}
+
+/// The client of the controller API.
+pub struct ControllerClient {
+    base: String,
+    http: reqwest::Client,
+}
+
+impl ControllerClient {
+    pub fn new(base: &str, token: Option<String>) -> Result<ControllerClient> {
+        let mut headers = HeaderMap::new();
+        if let Some(token) = token.filter(|t| !t.is_empty()) {
+            let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
+                .context("the controller token is not a valid header value")?;
+            value.set_sensitive(true);
+            headers.insert(AUTHORIZATION, value);
+        }
+        let http = reqwest::Client::builder()
+            .default_headers(headers)
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(30))
+            .build()?;
+        Ok(ControllerClient {
+            base: base.trim_end_matches('/').to_string(),
+            http,
+        })
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    /// Polls `/healthz` until it answers or the time is up.
+    pub async fn wait_healthy(&self, timeout: Duration) -> Result<()> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let ok = self
+                .http
+                .get(self.url("/healthz"))
+                .send()
+                .await
+                .is_ok_and(|r| r.status().is_success());
+            if ok {
+                return Ok(());
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "the controller at {} did not answer within {}s",
+                self.base,
+                timeout.as_secs()
+            );
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    pub async fn put_settings(&self, settings: &AgentSettings) -> Result<()> {
+        let response = self
+            .http
+            .put(self.url("/v1/agent-settings"))
+            .json(settings)
+            .send()
+            .await?;
+        checked(response, "PUT /v1/agent-settings").await?;
+        Ok(())
+    }
+
+    pub async fn hosts(&self) -> Result<Vec<HostInfo>> {
+        self.get_json("/v1/hosts").await
+    }
+
+    pub async fn state(&self) -> Result<StateView> {
+        self.get_json("/v1/state").await
+    }
+
+    pub async fn action(&self, name: &str) -> Result<StateView> {
+        let path = format!("/v1/actions/{name}");
+        let response = self.http.post(self.url(&path)).send().await?;
+        Ok(checked(response, &format!("POST {path}"))
+            .await?
+            .json()
+            .await?)
+    }
+
+    pub async fn calls(&self, query: &CallQuery) -> Result<Vec<CallRecord>> {
+        let mut params: Vec<(&str, String)> = Vec::new();
+        if let Some(after) = query.after {
+            params.push(("after", after.to_string()));
+        }
+        if let Some(host) = &query.host {
+            params.push(("host", host.clone()));
+        }
+        if query.unmatched {
+            params.push(("unmatched", "true".into()));
+        }
+        let response = self
+            .http
+            .get(self.url("/v1/calls"))
+            .query(&params)
+            .send()
+            .await?;
+        Ok(checked(response, "GET /v1/calls").await?.json().await?)
+    }
+
+    async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
+        let response = self.http.get(self.url(path)).send().await?;
+        Ok(checked(response, &format!("GET {path}"))
+            .await?
+            .json()
+            .await?)
+    }
+}
+
+/// Turns an error status into an error that carries the status and the server's message.
+pub(crate) async fn checked(response: reqwest::Response, what: &str) -> Result<reqwest::Response> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let body = response.text().await.unwrap_or_default();
+    let message = serde_json::from_str::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|v| v.get("error").map(|e| e.to_string()))
+        .unwrap_or_else(|| body.chars().take(300).collect());
+    bail!("{what}: {status}: {message}")
+}

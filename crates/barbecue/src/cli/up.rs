@@ -1,0 +1,338 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! `barbecue up`: write the compose file, start the stack and register the fake hosts.
+
+use super::{ProjectArg, print_json, progress};
+use crate::stack::compose::{
+    self, AgentSource, CONTROLLER_PORT, ComposeSpec, DEFAULT_SUBNET, Subnet, WEB_PORT, WEB_URL,
+};
+use crate::stack::secrets::{self, Secrets};
+use crate::stack::trento::Trento;
+use crate::stack::{StackDir, StackInfo, compose as docker_compose, docker_is_arm64, read_secret};
+use anyhow::{Context, Result, bail, ensure};
+use barbecue_core::api::AgentSettings;
+use barbecue_core::model::Scenario;
+use clap::Args;
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+#[derive(Args, Debug)]
+pub struct UpArgs {
+    #[command(flatten)]
+    pub project: ProjectArg,
+    /// The scenario folder.
+    #[arg(long, default_value = "scenarios/hana-scale-up")]
+    pub scenario: PathBuf,
+    /// The shared template library. Defaults to `templates/` beside `scenarios/`.
+    #[arg(long)]
+    pub templates: Option<PathBuf>,
+    /// Also run a Trento Server 3.2.0 (web, wanda, PostgreSQL, RabbitMQ) in the stack.
+    #[arg(long, conflicts_with = "server_url")]
+    pub with_server: bool,
+    /// Use an existing Trento Server instead. The agents must reach it at this URL too.
+    #[arg(long, requires_all = ["admin_password_file", "facts_service_url"])]
+    pub server_url: Option<String>,
+    /// The Trento user that reads the API key.
+    #[arg(long, default_value = "admin")]
+    pub admin_user: String,
+    /// A file with the password of `--admin-user` on the existing server.
+    #[arg(long)]
+    pub admin_password_file: Option<PathBuf>,
+    /// The AMQP URL the agents use with `--server-url`. It holds a password, so prefer the
+    /// environment variable.
+    #[arg(long, env = "BARBECUE_FACTS_SERVICE_URL", hide_env_values = true)]
+    pub facts_service_url: Option<String>,
+    /// Where the fake-host image gets the agent: rpm, git:<ref> or file:<path>.
+    #[arg(long, default_value = "rpm")]
+    pub agent_source: AgentSource,
+    /// The network of the stack. Every host IP of the model must be in its lower half.
+    #[arg(long, default_value = DEFAULT_SUBNET)]
+    pub subnet: Subnet,
+    /// Build the images even when they exist.
+    #[arg(long)]
+    pub build: bool,
+    /// The agent log level.
+    #[arg(long, default_value = "info")]
+    pub log_level: String,
+    /// How long to wait for each phase (server ready, hosts registered), in seconds.
+    #[arg(long, default_value_t = 900)]
+    pub timeout: u64,
+    /// Print the result as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Serialize)]
+struct UpReport {
+    project: String,
+    compose_project: String,
+    compose_file: PathBuf,
+    controller_url: String,
+    server_url: Option<String>,
+    admin_user: String,
+    admin_password_file: Option<PathBuf>,
+    hosts: Vec<HostReport>,
+}
+
+#[derive(Serialize)]
+struct HostReport {
+    name: String,
+    ip: String,
+    agent_id: String,
+    registered: bool,
+}
+
+struct Paths {
+    scenario: PathBuf,
+    templates: PathBuf,
+    scenarios_root: PathBuf,
+    scenario_name: String,
+    repo: PathBuf,
+}
+
+fn resolve_paths(scenario: &Path, templates: Option<&Path>) -> Result<Paths> {
+    let scenario = scenario
+        .canonicalize()
+        .with_context(|| format!("scenario folder {}", scenario.display()))?;
+    let templates = match templates {
+        Some(dir) => dir.to_path_buf(),
+        None => scenario.join("../../templates"),
+    };
+    let templates = templates
+        .canonicalize()
+        .with_context(|| format!("template folder {}", templates.display()))?;
+    let scenarios_root = scenario
+        .parent()
+        .context("the scenario folder has no parent")?
+        .to_path_buf();
+    let scenario_name = scenario
+        .file_name()
+        .context("the scenario folder has no name")?
+        .to_string_lossy()
+        .into_owned();
+    // The images build from the checkout that holds the template library.
+    let repo = templates
+        .parent()
+        .context("the template folder has no parent")?
+        .to_path_buf();
+    ensure!(
+        repo.join("images/fakehost/Dockerfile").is_file(),
+        "{} is not a barbecue checkout (images/fakehost/Dockerfile is missing); pass --templates from one",
+        repo.display()
+    );
+    Ok(Paths {
+        scenario,
+        templates,
+        scenarios_root,
+        scenario_name,
+        repo,
+    })
+}
+
+/// Copies a local agent binary into the build context folder of the `file` source.
+fn stage_agent_file(stack: &StackDir, source: &AgentSource) -> Result<()> {
+    let dest = stack.path("agent/trento-agent");
+    let _ = fs::remove_file(&dest);
+    if let AgentSource::File(path) = source {
+        fs::copy(path, &dest)
+            .with_context(|| format!("copying the agent binary {}", path.display()))?;
+        fs::set_permissions(&dest, fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
+pub async fn run(args: UpArgs) -> Result<()> {
+    if !args.with_server && args.server_url.is_none() {
+        bail!("pass --with-server, or --server-url with --admin-password-file");
+    }
+    let stack = StackDir::open(&args.project.project)?;
+    let paths = resolve_paths(&args.scenario, args.templates.as_deref())?;
+    let scenario = Scenario::load(&paths.scenario, &paths.templates, None)?;
+    let hosts = compose::fake_hosts(&scenario.model)?;
+    let arm64 = docker_is_arm64()?;
+
+    let secrets = Secrets::load_or_create(&stack)?;
+    secrets::write_stack_files(&stack, &secrets)?;
+    stage_agent_file(&stack, &args.agent_source)?;
+
+    let spec = ComposeSpec {
+        project: stack.project().to_string(),
+        subnet: args.subnet,
+        hosts: hosts.clone(),
+        repo: paths.repo.clone(),
+        scenarios_root: paths.scenarios_root.clone(),
+        scenario: paths.scenario_name.clone(),
+        templates: paths.templates.clone(),
+        state_dir: stack.dir().to_path_buf(),
+        agent_source: args.agent_source.clone(),
+        with_server: args.with_server,
+        arm64,
+    };
+    let file = stack.compose_file();
+    crate::stack::write_private(&file, compose::render(&spec)?.as_bytes())?;
+    progress(format!("wrote {}", file.display()));
+
+    let (cli_server_url, agent_server_url, password_file, facts_service_url) = if args.with_server {
+        (
+            format!("http://127.0.0.1:{WEB_PORT}"),
+            WEB_URL.to_string(),
+            stack.path(secrets::ADMIN_PASSWORD),
+            secrets.facts_service_url(),
+        )
+    } else {
+        let url = args.server_url.clone().unwrap_or_default();
+        let password_file = args
+            .admin_password_file
+            .clone()
+            .context("--server-url needs --admin-password-file")?
+            .canonicalize()
+            .context("the admin password file")?;
+        let facts = args
+            .facts_service_url
+            .clone()
+            .context("--server-url needs --facts-service-url")?;
+        (url.clone(), url, password_file, facts)
+    };
+    let info = StackInfo {
+        project: stack.project().to_string(),
+        compose_project: compose::project_name(stack.project()),
+        scenario: paths.scenario.clone(),
+        controller_url: format!("http://127.0.0.1:{CONTROLLER_PORT}"),
+        server_url: Some(cli_server_url.clone()),
+        admin_user: args.admin_user.clone(),
+        admin_password_file: Some(password_file.clone()),
+        with_server: args.with_server,
+    };
+    stack.write_info(&info)?;
+
+    if args.build {
+        progress("building the images");
+        docker_compose(&file, &["build"])?;
+    }
+    let mut first = vec!["up", "-d", "--remove-orphans", "controller"];
+    if args.with_server {
+        first.extend(["postgres", "rabbitmq", "checks", "wanda", "web"]);
+    }
+    progress("starting the controller and the server");
+    docker_compose(&file, &first)?;
+
+    let controller = stack.controller()?;
+    controller.wait_healthy(Duration::from_secs(120)).await?;
+    let timeout = Duration::from_secs(args.timeout);
+
+    progress(format!("waiting for Trento at {cli_server_url}"));
+    let mut trento = Trento::new(&cli_server_url)?;
+    wait_ready(&trento, timeout).await?;
+    let password = read_secret(&password_file)?
+        .with_context(|| format!("{} is empty", password_file.display()))?;
+    trento.login(&args.admin_user, &password).await?;
+    let api_key = trento.api_key().await?;
+    controller
+        .put_settings(&AgentSettings {
+            server_url: agent_server_url,
+            api_key,
+            facts_service_url,
+            log_level: args.log_level.clone(),
+        })
+        .await?;
+    progress("pushed the agent settings to the controller");
+
+    let mut second = vec!["up", "-d"];
+    second.extend(hosts.iter().map(|h| h.name.as_str()));
+    progress("starting the fake hosts");
+    docker_compose(&file, &second)?;
+
+    let infos = controller.hosts().await?;
+    let wanted: BTreeSet<String> = infos.iter().map(|h| h.agent_id.clone()).collect();
+    progress(format!("waiting for {} hosts to register", wanted.len()));
+    let registered = wait_registered(&trento, &wanted, timeout).await?;
+
+    let report = UpReport {
+        project: info.project.clone(),
+        compose_project: info.compose_project.clone(),
+        compose_file: file.clone(),
+        controller_url: info.controller_url.clone(),
+        server_url: info.server_url.clone(),
+        admin_user: info.admin_user.clone(),
+        admin_password_file: info.admin_password_file.clone(),
+        hosts: infos
+            .iter()
+            .map(|h| HostReport {
+                name: h.name.clone(),
+                ip: h.ip.clone(),
+                agent_id: h.agent_id.clone(),
+                registered: registered.contains(&h.agent_id),
+            })
+            .collect(),
+    };
+    if args.json {
+        return print_json(&report);
+    }
+    println!("Stack {} is up.", report.compose_project);
+    if args.with_server {
+        println!(
+            "Trento web:  http://localhost:{WEB_PORT}  (user {}, password in {})",
+            report.admin_user,
+            password_file.display()
+        );
+    } else {
+        println!("Trento web:  {cli_server_url}");
+    }
+    println!("Controller:  {}", report.controller_url);
+    for host in &report.hosts {
+        println!(
+            "  {:<10} {:<15} {}  registered",
+            host.name, host.ip, host.agent_id
+        );
+    }
+    Ok(())
+}
+
+async fn wait_ready(trento: &Trento, timeout: Duration) -> Result<()> {
+    let deadline = Instant::now() + timeout;
+    while !trento.ready().await {
+        ensure!(
+            Instant::now() < deadline,
+            "Trento at {} was not ready within {}s; see `docker compose logs web`",
+            trento.base(),
+            timeout.as_secs()
+        );
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+    Ok(())
+}
+
+/// Polls `GET /api/v1/hosts` until every wanted agent ID is there.
+async fn wait_registered(
+    trento: &Trento,
+    wanted: &BTreeSet<String>,
+    timeout: Duration,
+) -> Result<BTreeSet<String>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let ids: BTreeSet<String> = trento
+            .hosts()
+            .await?
+            .iter()
+            .filter_map(|h| h.get("id").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        let found: BTreeSet<String> = wanted.intersection(&ids).cloned().collect();
+        if found.len() == wanted.len() {
+            return Ok(found);
+        }
+        if Instant::now() >= deadline {
+            let missing: Vec<&String> = wanted.difference(&found).collect();
+            bail!(
+                "hosts {missing:?} did not register within {}s; see `docker compose logs` of the fake hosts",
+                timeout.as_secs()
+            );
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+}

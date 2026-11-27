@@ -1,0 +1,651 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Generates the compose file of a stack.
+//!
+//! The file holds no secrets: passwords and tokens live in env files next to it, in the
+//! state folder `.barbecue/<project>/`, which `stack::secrets` writes with mode 0600.
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+pub const DEFAULT_SUBNET: &str = "172.31.0.0/24";
+pub const NETWORK: &str = "barbecue";
+pub const CONTROLLER_PORT: u16 = 24900;
+pub const WEB_PORT: u16 = 24000;
+pub const WANDA_PORT: u16 = 24001;
+/// The address of the controller inside the compose network.
+pub const CONTROLLER_URL: &str = "http://controller:24900";
+/// The address of web inside the compose network, as the agents and wanda see it.
+pub const WEB_URL: &str = "http://web:4000";
+
+const PLATFORM: &str = "linux/amd64";
+const WEB_IMAGE: &str = "registry.suse.com/trento/trento-web:3.2.0";
+const WANDA_IMAGE: &str = "registry.suse.com/trento/trento-wanda:2.2.0";
+const CHECKS_IMAGE: &str = "registry.suse.com/trento/trento-checks:1.4.0";
+const POSTGRES_IMAGE: &str = "registry.suse.com/suse/postgres:17.5";
+const RABBITMQ_IMAGE: &str = "docker.io/rabbitmq:3.12.6-management-alpine";
+const CONTROLLER_IMAGE: &str = "barbecue/controller:local";
+/// BEAM under amd64 emulation on arm64 runs stale JIT code unless it maps code once.
+const ERL_FLAGS: &str = "+JMsingle true";
+/// The folder the wanda image reads checks from. The checks image copies its catalog there.
+const CHECKS_DIR: &str = "/usr/share/trento/checks";
+
+/// Names the stack uses for its own services. A model host may not take one.
+const STACK_SERVICES: &[&str] = &[
+    "controller",
+    "postgres",
+    "rabbitmq",
+    "checks",
+    "wanda",
+    "web",
+];
+
+/// An IPv4 network such as `172.31.0.0/24`. The lower half holds the static host IPs of the
+/// model, the upper half is the range docker picks dynamic addresses from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Subnet {
+    network: Ipv4Addr,
+    prefix: u8,
+}
+
+impl Subnet {
+    fn base(self) -> u32 {
+        u32::from(self.network)
+    }
+
+    fn size(self) -> u32 {
+        1 << (32 - u32::from(self.prefix))
+    }
+
+    pub fn contains(self, ip: Ipv4Addr) -> bool {
+        u32::from(ip) & !(self.size() - 1) == self.base()
+    }
+
+    pub fn gateway(self) -> Ipv4Addr {
+        Ipv4Addr::from(self.base() + 1)
+    }
+
+    fn broadcast(self) -> Ipv4Addr {
+        Ipv4Addr::from(self.base() + self.size() - 1)
+    }
+
+    /// The upper half: services without a static IP get their address from here.
+    pub fn dynamic_range(self) -> Subnet {
+        Subnet {
+            network: Ipv4Addr::from(self.base() + self.size() / 2),
+            prefix: self.prefix + 1,
+        }
+    }
+}
+
+impl FromStr for Subnet {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Subnet> {
+        let (ip, prefix) = s
+            .split_once('/')
+            .with_context(|| format!("subnet {s:?} needs a prefix length, like 172.31.0.0/24"))?;
+        let network: Ipv4Addr = ip.parse().with_context(|| format!("subnet {s:?}"))?;
+        let prefix: u8 = prefix.parse().with_context(|| format!("subnet {s:?}"))?;
+        // A /28 leaves 6 static and 7 dynamic addresses: enough for the server stack.
+        ensure!(
+            (8..=28).contains(&prefix),
+            "subnet {s:?}: the prefix length must be between 8 and 28"
+        );
+        let subnet = Subnet { network, prefix };
+        ensure!(
+            u32::from(network) & (subnet.size() - 1) == 0,
+            "subnet {s:?} has host bits set"
+        );
+        Ok(subnet)
+    }
+}
+
+impl std::fmt::Display for Subnet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.network, self.prefix)
+    }
+}
+
+/// Where the fake-host image gets the agent from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentSource {
+    /// The released RPM from OBS `devel:sap:trento`, repository `SLES16.0`.
+    Rpm,
+    /// A branch, tag or commit of `trento-project/agent`, built in the image.
+    Git(String),
+    /// A local binary, copied into the image.
+    File(PathBuf),
+}
+
+impl AgentSource {
+    /// The `AGENT_SOURCE` build argument of `images/fakehost/Dockerfile`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            AgentSource::Rpm => "rpm",
+            AgentSource::Git(_) => "git",
+            AgentSource::File(_) => "file",
+        }
+    }
+
+    /// The image tag. A file source is local to one project, so its tag names the project.
+    pub fn image(&self, project: &str) -> String {
+        let tag = match self {
+            AgentSource::Rpm => "rpm".to_string(),
+            AgentSource::Git(reference) => format!("git-{}", tag_safe(reference)),
+            AgentSource::File(_) => format!("file-{}", tag_safe(project)),
+        };
+        format!("barbecue/fakehost:{tag}")
+    }
+}
+
+impl FromStr for AgentSource {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<AgentSource> {
+        match s.split_once(':') {
+            None if s == "rpm" => Ok(AgentSource::Rpm),
+            Some(("git", reference)) if !reference.is_empty() => {
+                Ok(AgentSource::Git(reference.to_string()))
+            }
+            Some(("file", path)) if !path.is_empty() => Ok(AgentSource::File(PathBuf::from(path))),
+            _ => bail!("agent source {s:?}: use rpm, git:<ref> or file:<path>"),
+        }
+    }
+}
+
+/// A docker tag allows `[A-Za-z0-9_.-]`, at most 128 characters, and no leading `.` or `-`.
+fn tag_safe(text: &str) -> String {
+    let tag: String = text
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(100)
+        .collect();
+    tag.trim_start_matches(['.', '-']).to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakeHost {
+    pub name: String,
+    pub ip: Ipv4Addr,
+}
+
+/// The hosts of a model with their static IPs.
+pub fn fake_hosts(model: &Value) -> Result<Vec<FakeHost>> {
+    let hosts = model
+        .get("hosts")
+        .and_then(Value::as_array)
+        .context("the model has no hosts")?;
+    hosts
+        .iter()
+        .map(|host| {
+            let name = host
+                .get("name")
+                .and_then(Value::as_str)
+                .context("a host has no name")?;
+            let ip = host
+                .get("ip")
+                .and_then(Value::as_str)
+                .with_context(|| format!("host {name} has no ip"))?
+                .parse()
+                .with_context(|| format!("host {name}: ip is not an IPv4 address"))?;
+            Ok(FakeHost {
+                name: name.to_string(),
+                ip,
+            })
+        })
+        .collect()
+}
+
+/// Everything the compose file depends on. Paths must be absolute: docker resolves
+/// relative paths against the folder of the compose file.
+pub struct ComposeSpec {
+    pub project: String,
+    pub subnet: Subnet,
+    pub hosts: Vec<FakeHost>,
+    /// The barbecue checkout: the build context of both images.
+    pub repo: PathBuf,
+    /// Mounted at `/scenarios`. A reset may load any scenario below it.
+    pub scenarios_root: PathBuf,
+    /// The folder name of the scenario below `scenarios_root`.
+    pub scenario: String,
+    pub templates: PathBuf,
+    /// `.barbecue/<project>/`: env files, the postgres init script, the agent build context.
+    pub state_dir: PathBuf,
+    pub agent_source: AgentSource,
+    pub with_server: bool,
+    /// The docker host is arm64, so the amd64 BEAM images need `ERL_FLAGS`.
+    pub arm64: bool,
+}
+
+impl ComposeSpec {
+    fn state_file(&self, name: &str) -> String {
+        path_text(&self.state_dir.join(name))
+    }
+}
+
+fn path_text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+/// The compose project name. Every stack's name starts with `barbecue-`.
+pub fn project_name(project: &str) -> String {
+    format!("barbecue-{project}")
+}
+
+/// Checks that the model hosts can run on the subnet: valid unique names, and unique
+/// static IPs in the lower half of the subnet, off the network, gateway and broadcast address.
+pub fn validate_hosts(subnet: Subnet, hosts: &[FakeHost]) -> Result<()> {
+    ensure!(!hosts.is_empty(), "the model has no hosts");
+    let dynamic = subnet.dynamic_range();
+    let mut names = BTreeSet::new();
+    let mut ips = BTreeSet::new();
+    for host in hosts {
+        let name = &host.name;
+        let valid_name = name.len() <= 63
+            && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        ensure!(
+            valid_name,
+            "host {name:?}: a host name must be a lowercase DNS label (a-z, 0-9, -)"
+        );
+        ensure!(
+            !STACK_SERVICES.contains(&name.as_str()),
+            "host {name:?}: the stack uses this name for a service"
+        );
+        ensure!(names.insert(name.clone()), "host {name:?} appears twice");
+        let ip = host.ip;
+        ensure!(
+            subnet.contains(ip),
+            "host {name}: {ip} is outside the subnet {subnet} (pass --subnet or change the IPs in scenario.yaml)"
+        );
+        ensure!(
+            ip != subnet.network && ip != subnet.gateway() && ip != subnet.broadcast(),
+            "host {name}: {ip} is the network, gateway or broadcast address of {subnet}"
+        );
+        ensure!(
+            !dynamic.contains(ip),
+            "host {name}: {ip} is in {dynamic}, the range docker gives to other services; use the lower half of {subnet}"
+        );
+        ensure!(ips.insert(ip), "host {name}: {ip} is taken by another host");
+    }
+    Ok(())
+}
+
+/// The compose file as YAML text.
+pub fn render(spec: &ComposeSpec) -> Result<String> {
+    validate_hosts(spec.subnet, &spec.hosts)?;
+    let mut services = BTreeMap::new();
+    services.insert("controller".to_string(), controller(spec));
+    for host in &spec.hosts {
+        services.insert(host.name.clone(), fake_host(spec, host));
+    }
+    let mut volumes = BTreeMap::new();
+    if spec.with_server {
+        services.insert("postgres".into(), postgres(spec));
+        services.insert("rabbitmq".into(), rabbitmq(spec));
+        services.insert("checks".into(), checks());
+        services.insert("wanda".into(), wanda(spec));
+        services.insert("web".into(), web(spec));
+        for name in ["postgres-data", "rabbitmq-data", "checks"] {
+            volumes.insert(name.to_string(), BTreeMap::new());
+        }
+    }
+    let compose = Compose {
+        name: project_name(&spec.project),
+        services,
+        networks: BTreeMap::from([(
+            NETWORK.to_string(),
+            Network {
+                ipam: Ipam {
+                    config: vec![IpamConfig {
+                        subnet: spec.subnet.to_string(),
+                        ip_range: spec.subnet.dynamic_range().to_string(),
+                        gateway: spec.subnet.gateway().to_string(),
+                    }],
+                },
+            },
+        )]),
+        volumes,
+    };
+    let header = "# Generated by `barbecue up`. Secrets live in the env files next to this file.\n";
+    Ok(format!("{header}{}", serde_yaml_ng::to_string(&compose)?))
+}
+
+fn on_network() -> BTreeMap<String, Attach> {
+    BTreeMap::from([(NETWORK.to_string(), Attach { ipv4_address: None })])
+}
+
+fn localhost_port(host: u16, container: u16) -> String {
+    format!("127.0.0.1:{host}:{container}")
+}
+
+fn depends(pairs: &[(&str, &'static str)]) -> BTreeMap<String, Depends> {
+    pairs
+        .iter()
+        .map(|(name, condition)| (name.to_string(), Depends { condition }))
+        .collect()
+}
+
+fn erl_flags(spec: &ComposeSpec, environment: &mut BTreeMap<String, String>) {
+    if spec.arm64 {
+        environment.insert("ERL_FLAGS".into(), ERL_FLAGS.into());
+    }
+}
+
+fn controller(spec: &ComposeSpec) -> Service {
+    let args = vec![
+        "--scenario".to_string(),
+        format!("/scenarios/{}", spec.scenario),
+        "--scenarios-root".into(),
+        "/scenarios".into(),
+        "--templates".into(),
+        "/templates".into(),
+        "--listen".into(),
+        format!("0.0.0.0:{CONTROLLER_PORT}"),
+    ];
+    Service {
+        image: CONTROLLER_IMAGE.into(),
+        build: Some(Build {
+            context: path_text(&spec.repo),
+            dockerfile: "images/controller/Dockerfile".into(),
+            args: BTreeMap::new(),
+            additional_contexts: BTreeMap::new(),
+        }),
+        platform: Some(PLATFORM),
+        command: Some(args),
+        env_file: vec![spec.state_file("barbecue.env")],
+        ports: vec![localhost_port(CONTROLLER_PORT, CONTROLLER_PORT)],
+        volumes: vec![
+            format!("{}:/scenarios:ro", path_text(&spec.scenarios_root)),
+            format!("{}:/templates:ro", path_text(&spec.templates)),
+        ],
+        networks: on_network(),
+        ..Service::default()
+    }
+}
+
+fn fake_host(spec: &ComposeSpec, host: &FakeHost) -> Service {
+    let source = &spec.agent_source;
+    let mut args = BTreeMap::from([("AGENT_SOURCE".to_string(), source.kind().to_string())]);
+    if let AgentSource::Git(reference) = source {
+        args.insert("AGENT_REF".into(), reference.clone());
+    }
+    Service {
+        image: source.image(&spec.project),
+        build: Some(Build {
+            context: path_text(&spec.repo),
+            dockerfile: "images/fakehost/Dockerfile".into(),
+            args,
+            // The `file` source copies the binary from here; the other sources ignore it.
+            additional_contexts: BTreeMap::from([("agent".to_string(), spec.state_file("agent"))]),
+        }),
+        platform: Some(PLATFORM),
+        // The agent reports os.Hostname(), and SAP discovery compares it with the model.
+        hostname: Some(host.name.clone()),
+        // fakehost would be PID 1 and would not reap the agent's grandchildren.
+        init: Some(true),
+        environment: BTreeMap::from([
+            (
+                "BARBECUE_CONTROLLER".to_string(),
+                CONTROLLER_URL.to_string(),
+            ),
+            ("BARBECUE_HOST".to_string(), host.name.clone()),
+        ]),
+        env_file: vec![spec.state_file("barbecue.env")],
+        networks: BTreeMap::from([(
+            NETWORK.to_string(),
+            Attach {
+                ipv4_address: Some(host.ip.to_string()),
+            },
+        )]),
+        // The agent resolves SAPDBHOST and peer names through DNS.
+        extra_hosts: spec
+            .hosts
+            .iter()
+            .map(|h| format!("{}:{}", h.name, h.ip))
+            .collect(),
+        depends_on: depends(&[("controller", "service_started")]),
+        ..Service::default()
+    }
+}
+
+fn postgres(spec: &ComposeSpec) -> Service {
+    Service {
+        image: POSTGRES_IMAGE.into(),
+        platform: Some(PLATFORM),
+        env_file: vec![spec.state_file("postgres.env")],
+        volumes: vec![
+            "postgres-data:/var/lib/pgsql/data".into(),
+            format!(
+                "{}:/docker-entrypoint-initdb.d/barbecue.sql:ro",
+                spec.state_file("postgres-init.sql")
+            ),
+        ],
+        networks: on_network(),
+        // Over TCP: the temporary server of the init phase listens on the socket only.
+        healthcheck: Some(Healthcheck {
+            test: vec![
+                "CMD-SHELL".into(),
+                "pg_isready -h 127.0.0.1 -U postgres -d postgres".into(),
+            ],
+            interval: "5s",
+            timeout: "5s",
+            retries: 60,
+            start_period: "10s",
+        }),
+        ..Service::default()
+    }
+}
+
+fn rabbitmq(spec: &ComposeSpec) -> Service {
+    // No ERL_FLAGS: this image runs OTP 25, which rejects +JMsingle, and boots fine emulated.
+    let environment = BTreeMap::from([("RABBITMQ_DEFAULT_USER".to_string(), "trento".to_string())]);
+    Service {
+        image: RABBITMQ_IMAGE.into(),
+        platform: Some(PLATFORM),
+        hostname: Some("rabbitmq".into()),
+        environment,
+        env_file: vec![spec.state_file("rabbitmq.env")],
+        volumes: vec!["rabbitmq-data:/var/lib/rabbitmq".into()],
+        networks: on_network(),
+        healthcheck: Some(Healthcheck {
+            test: vec![
+                "CMD".into(),
+                "rabbitmq-diagnostics".into(),
+                "-q".into(),
+                "check_port_connectivity".into(),
+            ],
+            interval: "10s",
+            timeout: "30s",
+            retries: 30,
+            start_period: "20s",
+        }),
+        ..Service::default()
+    }
+}
+
+/// Runs once: the image's entrypoint copies its catalog into the `checks` volume.
+fn checks() -> Service {
+    Service {
+        image: CHECKS_IMAGE.into(),
+        platform: Some(PLATFORM),
+        volumes: vec![format!("checks:{CHECKS_DIR}")],
+        networks: on_network(),
+        restart: Some("no"),
+        ..Service::default()
+    }
+}
+
+/// Runs the release's migrations, then starts it. The image's entrypoint is the binary.
+fn release_command(binary: &str, init: &str) -> (Vec<String>, Vec<String>) {
+    (
+        vec!["sh".into(), "-c".into()],
+        vec![format!("{binary} eval '{init}' && exec {binary} start")],
+    )
+}
+
+fn wanda(spec: &ComposeSpec) -> Service {
+    let (entrypoint, command) = release_command("/usr/lib/wanda/bin/wanda", "Wanda.Release.init()");
+    let mut environment = BTreeMap::from([
+        ("PORT".to_string(), "4000".to_string()),
+        ("AUTH_SERVER_URL".into(), WEB_URL.into()),
+        // The browser calls wanda from the web page, so the allowed origin is the web URL.
+        ("CORS_ORIGIN".into(), format!("http://localhost:{WEB_PORT}")),
+    ]);
+    erl_flags(spec, &mut environment);
+    Service {
+        image: WANDA_IMAGE.into(),
+        platform: Some(PLATFORM),
+        entrypoint: Some(entrypoint),
+        command: Some(command),
+        environment,
+        env_file: vec![spec.state_file("wanda.env")],
+        ports: vec![localhost_port(WANDA_PORT, 4000)],
+        volumes: vec![format!("checks:{CHECKS_DIR}:ro")],
+        networks: on_network(),
+        depends_on: depends(&[
+            ("postgres", "service_healthy"),
+            ("rabbitmq", "service_healthy"),
+            ("checks", "service_completed_successfully"),
+        ]),
+        ..Service::default()
+    }
+}
+
+fn web(spec: &ComposeSpec) -> Service {
+    let (entrypoint, command) =
+        release_command("/usr/lib/trento/bin/trento", "Trento.Release.init()");
+    let mut environment = BTreeMap::from([
+        ("PORT".to_string(), "4000".to_string()),
+        ("ADMIN_USER".into(), "admin".into()),
+        ("TRENTO_WEB_ORIGIN".into(), "localhost".into()),
+        // The browser reaches wanda here (web 3.2.0 config/runtime.exs, page_controller.ex).
+        (
+            "CHECKS_SERVICE_BASE_URL".into(),
+            format!("http://localhost:{WANDA_PORT}"),
+        ),
+        ("CHARTS_ENABLED".into(), "false".into()),
+        ("ENABLE_ALERTING".into(), "false".into()),
+    ]);
+    erl_flags(spec, &mut environment);
+    Service {
+        image: WEB_IMAGE.into(),
+        platform: Some(PLATFORM),
+        entrypoint: Some(entrypoint),
+        command: Some(command),
+        environment,
+        env_file: vec![spec.state_file("web.env")],
+        ports: vec![localhost_port(WEB_PORT, 4000)],
+        networks: on_network(),
+        depends_on: depends(&[
+            ("postgres", "service_healthy"),
+            ("rabbitmq", "service_healthy"),
+        ]),
+        ..Service::default()
+    }
+}
+
+#[derive(Serialize)]
+struct Compose {
+    name: String,
+    services: BTreeMap<String, Service>,
+    networks: BTreeMap<String, Network>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    volumes: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+#[derive(Serialize, Default)]
+struct Service {
+    image: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    build: Option<Build>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    platform: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hostname: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    init: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    entrypoint: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    environment: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    env_file: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ports: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    volumes: Vec<String>,
+    networks: BTreeMap<String, Attach>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    extra_hosts: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    depends_on: BTreeMap<String, Depends>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    healthcheck: Option<Healthcheck>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restart: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct Build {
+    context: String,
+    dockerfile: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    args: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    additional_contexts: BTreeMap<String, String>,
+}
+
+#[derive(Serialize)]
+struct Attach {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ipv4_address: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Depends {
+    condition: &'static str,
+}
+
+#[derive(Serialize)]
+struct Healthcheck {
+    test: Vec<String>,
+    interval: &'static str,
+    timeout: &'static str,
+    retries: u32,
+    start_period: &'static str,
+}
+
+#[derive(Serialize)]
+struct Network {
+    ipam: Ipam,
+}
+
+#[derive(Serialize)]
+struct Ipam {
+    config: Vec<IpamConfig>,
+}
+
+#[derive(Serialize)]
+struct IpamConfig {
+    subnet: String,
+    ip_range: String,
+    gateway: String,
+}

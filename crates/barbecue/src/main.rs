@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use anyhow::Result;
+use barbecue::cli;
 use barbecue::controller::{self, Config};
 use barbecue::render_cmd;
 use clap::{Args, Parser, Subcommand};
@@ -25,6 +26,16 @@ enum Command {
     Controller(ControllerArgs),
     /// Print what a host answers to a command, a file read or a SOAP call.
     Render(RenderCmdArgs),
+    /// Start a stack: the controller, the fake hosts and optionally a Trento Server.
+    Up(cli::up::UpArgs),
+    /// Stop and remove a stack.
+    Down(cli::down::DownArgs),
+    /// Show the hosts of a stack, as the controller and Trento see them.
+    Status(cli::status::StatusArgs),
+    /// Apply a named action of the scenario, for example `failover`.
+    Act(cli::act::ActArgs),
+    /// List the calls the agents made.
+    Calls(cli::calls::CallsArgs),
 }
 
 #[derive(Args)]
@@ -86,6 +97,7 @@ struct ControllerArgs {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
@@ -107,6 +119,11 @@ async fn main() -> Result<()> {
             })
             .await
         }
+        Command::Up(args) => cli::up::run(args).await,
+        Command::Down(args) => cli::down::run(args),
+        Command::Status(args) => cli::status::run(args).await,
+        Command::Act(args) => cli::act::run(args).await,
+        Command::Calls(args) => cli::calls::run(args).await,
         Command::Controller(args) => {
             controller::run(Config {
                 scenario: args.scenario,

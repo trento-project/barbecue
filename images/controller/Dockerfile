@@ -1,0 +1,22 @@
+# syntax=docker/dockerfile:1
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The barbecue controller. The build context is the repository root. The stack mounts the
+# scenarios at /scenarios and the template library at /templates, read-only.
+
+FROM --platform=linux/amd64 docker.io/library/rust:1.97-slim-bookworm AS build
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+# Without the `tls` feature: the controller serves and calls plain HTTP only.
+RUN --mount=type=cache,id=barbecue-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=barbecue-target-amd64,target=/src/target,sharing=locked \
+    cargo build --release --locked -p barbecue --no-default-features \
+    && cp target/release/barbecue /barbecue
+
+FROM --platform=linux/amd64 registry.suse.com/bci/bci-base:16.0
+COPY --from=build /barbecue /usr/local/bin/barbecue
+EXPOSE 24900
+ENTRYPOINT ["/usr/local/bin/barbecue", "controller"]
+CMD ["--scenario", "/scenarios/hana-scale-up", "--templates", "/templates", "--listen", "0.0.0.0:24900"]

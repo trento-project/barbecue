@@ -38,7 +38,7 @@
       </primitive>
       <primitive id="rsc_ip_PRD_HDB00" class="ocf" provider="heartbeat" type="IPaddr2">
         <instance_attributes id="rsc_ip_PRD_HDB00-instance_attributes">
-          <nvpair name="ip" value="10.10.0.100" id="rsc_ip_PRD_HDB00-instance_attributes-ip"/>
+          <nvpair name="ip" value="172.31.0.100" id="rsc_ip_PRD_HDB00-instance_attributes-ip"/>
         </instance_attributes>
         <operations>
           <op name="start" timeout="20" interval="0" id="rsc_ip_PRD_HDB00-start-0"/>
