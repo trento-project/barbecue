@@ -18,6 +18,8 @@ RUN --mount=type=cache,id=barbecue-cargo-registry,target=/usr/local/cargo/regist
 
 FROM registry.suse.com/bci/bci-base:16.0
 COPY --from=build /barbecue /usr/local/bin/barbecue
+# The controller only reads its read-only mounts and listens on an unprivileged port.
+USER nobody
 EXPOSE 24900
 ENTRYPOINT ["/usr/local/bin/barbecue", "controller"]
 CMD ["--scenario", "/scenarios/hana-scale-up", "--templates", "/templates", "--listen", "0.0.0.0:24900"]
