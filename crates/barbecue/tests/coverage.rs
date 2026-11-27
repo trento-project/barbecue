@@ -5,7 +5,8 @@
 //! executor in place of `docker compose exec`.
 
 use barbecue::cli::coverage::{
-    Check, Fact, Gatherer, Outcome, agent_outcome, gather_argv, load_catalog, matrix,
+    Check, Fact, Gatherer, Outcome, agent_outcome, gather_argv, image_catalog_source, load_catalog,
+    matrix,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -391,6 +392,17 @@ fn gather_runs_the_agent_through_compose_exec() {
     assert_eq!(
         without.last().map(String::as_str),
         Some("ascsers_cluster@v1")
+    );
+}
+
+#[test]
+fn the_catalog_of_a_checks_image_comes_from_its_virtual_root() {
+    // trento-checks 1.4.0 keeps the catalog in /virtualroot/usr/share/trento/checks. Its
+    // entrypoint, trento-install-checks, copies it to /usr/share/trento/checks, which does
+    // not exist in the image itself.
+    assert_eq!(
+        image_catalog_source("c0ffee"),
+        "c0ffee:/virtualroot/usr/share/trento/checks/."
     );
 }
 

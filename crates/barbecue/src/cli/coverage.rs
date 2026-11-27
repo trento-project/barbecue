@@ -25,8 +25,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Where the trento-checks image keeps the catalog.
-const IMAGE_CHECKS_DIR: &str = "/usr/share/trento/checks";
+/// Where the trento-checks image keeps the catalog. Its entrypoint copies it from here to
+/// /usr/share/trento/checks, the folder that wanda reads.
+const IMAGE_CHECKS_DIR: &str = "/virtualroot/usr/share/trento/checks";
 /// The text table cuts longer first errors. `--json` has them in full.
 const TEXT_ERROR_WIDTH: usize = 120;
 
@@ -41,7 +42,7 @@ pub struct CoverageArgs {
         conflicts_with = "checks_image"
     )]
     pub checks: Option<PathBuf>,
-    /// A trento-checks image. The catalog comes from its /usr/share/trento/checks.
+    /// A trento-checks image. The catalog comes from its /virtualroot/usr/share/trento/checks.
     #[arg(long)]
     pub checks_image: Option<String>,
     /// Print the matrix as JSON.
@@ -422,6 +423,11 @@ impl Gatherer for ComposeGatherer {
     }
 }
 
+/// The `docker cp` source of the catalog in a container of a checks image.
+pub fn image_catalog_source(container: &str) -> String {
+    format!("{container}:{IMAGE_CHECKS_DIR}/.")
+}
+
 /// Copies the catalog out of a checks image into `dest`.
 fn catalog_from_image(image: &str, dest: &Path) -> Result<()> {
     let docker = |args: &[&str]| -> Result<String> {
@@ -438,7 +444,7 @@ fn catalog_from_image(image: &str, dest: &Path) -> Result<()> {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     };
     let id = docker(&["create", "--platform", "linux/amd64", image])?;
-    let source = format!("{id}:{IMAGE_CHECKS_DIR}/.");
+    let source = image_catalog_source(&id);
     let copied = docker(&["cp", &source, &dest.to_string_lossy()]);
     let removed = docker(&["rm", &id]);
     copied?;
