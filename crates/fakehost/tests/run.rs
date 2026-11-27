@@ -192,3 +192,99 @@ fn soap_skips_invalid_instance() {
     assert_eq!(names, [".sapstream50013"]);
     assert!(!run.root.path().join("x13").exists());
 }
+
+/// A fake agent that logs its arguments and its `HOST_PROC`.
+fn start_logging_env(stub: &Stub) -> Run {
+    let root = tempfile::tempdir().unwrap();
+    let agent = root.path().join("fake-agent.sh");
+    std::fs::write(
+        &agent,
+        format!(
+            "#!/bin/sh\necho \"started $* HOST_PROC=${{HOST_PROC:-unset}}\" >> {root}/agent.log\nexec sleep 600\n",
+            root = root.path().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_fakehost"))
+        .arg("run")
+        .env("BARBECUE_CONTROLLER", &stub.url)
+        .env("BARBECUE_HOST", "node01")
+        .env("BARBECUE_ROOT", root.path())
+        .env("BARBECUE_AGENT_BIN", &agent)
+        .env_remove("HOST_PROC")
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    Run { child, root }
+}
+
+fn proc_files() -> Vec<(&'static str, &'static str, u32)> {
+    vec![
+        ("/var/lib/barbecue/proc/cpuinfo", "processor\t: 0\n", 0o644),
+        (
+            "/var/lib/barbecue/proc/meminfo",
+            "MemTotal: 1024 kB\n",
+            0o644,
+        ),
+        (
+            "/var/lib/barbecue/proc/stat",
+            "cpu0 0 0 0 0 0 0 0\nbtime 1\n",
+            0o644,
+        ),
+        ("/var/lib/barbecue/proc/uptime", "1.00 1.00\n", 0o644),
+    ]
+}
+
+#[test]
+fn the_agent_starts_with_the_forced_id_and_the_fake_proc() {
+    use barbecue_core::api::AgentLaunch;
+    let stub = Stub::start();
+    stub.set_files(1, 1, proc_files());
+    stub.set_agent(AgentLaunch {
+        force_id: Some("a18a203d-4f2f-4d21-b9a5-e300a9c5eeee".into()),
+        host_proc: Some("/var/lib/barbecue/proc".into()),
+        prometheus_target: Some("trento.home.com:9100".into()),
+        prometheus_exporter_name: Some("node_exporter".into()),
+    });
+    let run = start_logging_env(&stub);
+    let root = run.root.path();
+    wait_for("agent start", || starts(root) == 1);
+    let proc_dir = root.join("var/lib/barbecue/proc");
+    assert_eq!(
+        std::fs::read_to_string(root.join("agent.log")).unwrap(),
+        format!(
+            "started start --force-agent-id a18a203d-4f2f-4d21-b9a5-e300a9c5eeee \
+             --prometheus-node-exporter-target trento.home.com:9100 \
+             --prometheus-exporter-name node_exporter HOST_PROC={}\n",
+            proc_dir.display()
+        )
+    );
+
+    // A new identity (a reset) brings new launch settings: fakehost reads them again.
+    stub.set_agent(AgentLaunch::default());
+    stub.set_files(2, 2, vec![]);
+    wait_for("restart", || starts(root) == 2);
+    let log = std::fs::read_to_string(root.join("agent.log")).unwrap();
+    assert_eq!(log.lines().nth(1).unwrap(), "started start HOST_PROC=unset");
+}
+
+#[test]
+fn without_the_proc_files_the_agent_keeps_the_real_proc() {
+    use barbecue_core::api::AgentLaunch;
+    let stub = Stub::start();
+    stub.set_agent(AgentLaunch {
+        host_proc: Some("/var/lib/barbecue/proc".into()),
+        ..AgentLaunch::default()
+    });
+    let run = start_logging_env(&stub);
+    let root = run.root.path();
+    wait_for("agent start", || starts(root) == 1);
+    // gopsutil fails host.Info() without a stat file, and the agent dereferences the nil
+    // result (internal/discovery/host.go getOSVersion), so a folder without it is not used.
+    assert_eq!(
+        std::fs::read_to_string(root.join("agent.log")).unwrap(),
+        "started start HOST_PROC=unset\n"
+    );
+}

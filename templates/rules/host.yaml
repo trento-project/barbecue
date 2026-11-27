@@ -33,3 +33,23 @@ files:
   - id: machine-id
     path: /etc/machine-id
     template: files/machine_id.j2
+  # The fake /proc of `host.hardware` ({cpus, sockets, memory_mb, boot_time}). fakehost
+  # starts the agent with HOST_PROC pointing here, so gopsutil (agent v3.2.0) reads the
+  # cpu_count, socket_count, total_memory_mb and last_boot_timestamp of host discovery from
+  # these files (crates/fakehost/src/launch.rs).
+  - id: host-proc-cpuinfo
+    path: /var/lib/barbecue/proc/cpuinfo
+    template: files/proc_cpuinfo.j2
+    when: &hardware host.hardware is defined and host.hardware is mapping
+  - id: host-proc-meminfo
+    path: /var/lib/barbecue/proc/meminfo
+    template: files/proc_meminfo.j2
+    when: *hardware
+  - id: host-proc-stat
+    path: /var/lib/barbecue/proc/stat
+    template: files/proc_stat.j2
+    when: *hardware
+  - id: host-proc-uptime
+    path: /var/lib/barbecue/proc/uptime
+    template: files/proc_uptime.j2
+    when: *hardware

@@ -11,7 +11,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use barbecue_core::api::{ExecRequest, ExecResponse, HostFiles, HostInfo};
+use barbecue_core::api::{AgentLaunch, ExecRequest, ExecResponse, HostFiles, HostInfo};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,6 +24,8 @@ pub struct Inner {
     pub sap_instances: Vec<String>,
     pub soap_log: Vec<(String, String, Option<String>)>,
     pub auth_log: Vec<Option<String>>,
+    /// What the host info tells fakehost about the agent start.
+    pub agent: AgentLaunch,
 }
 
 #[derive(Clone)]
@@ -104,19 +106,25 @@ impl Stub {
         });
     }
 
+    pub fn set_agent(&self, agent: AgentLaunch) {
+        self.inner.lock().unwrap().agent = agent;
+    }
+
     pub fn exec_log(&self) -> Vec<ExecRequest> {
         self.inner.lock().unwrap().exec_log.clone()
     }
 }
 
 async fn info(State(s): State<Arc<Mutex<Inner>>>, Path(host): Path<String>) -> Json<HostInfo> {
+    let inner = s.lock().unwrap();
     Json(HostInfo {
         name: host,
         ip: "10.0.0.1".into(),
         machine_id: "a".repeat(32),
         agent_id: "b".into(),
-        sap_instances: s.lock().unwrap().sap_instances.clone(),
+        sap_instances: inner.sap_instances.clone(),
         synced_generation: None,
+        agent: inner.agent.clone(),
     })
 }
 

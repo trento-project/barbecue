@@ -33,6 +33,7 @@ fn stack_hosts() -> Vec<HostInfo> {
             agent_id: format!("00000000-0000-0000-0000-00000000000{i}"),
             sap_instances: vec![],
             synced_generation: None,
+            agent: Default::default(),
         })
         .collect()
 }

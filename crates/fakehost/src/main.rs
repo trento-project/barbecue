@@ -10,6 +10,7 @@
 mod ctl;
 mod dbus;
 mod install;
+mod launch;
 mod mask;
 mod metadata;
 mod net;
