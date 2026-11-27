@@ -5,10 +5,11 @@
 //! effects of the rules that answer. The controller, `barbecue render` and the library tests
 //! all call this, so they never disagree.
 
-use crate::actions::{self, ActionLibrary};
+use crate::actions::{self, ActionLibrary, UseAction};
 use crate::api::RenderedFile;
+use crate::deferred::{Deferred, Work};
 use crate::identity::agent_id;
-use crate::model::{CommandRule, Effect, FileEncoding, Rules, SoapRule};
+use crate::model::{Change, CommandRule, Effect, FileEncoding, Patch, Rules, SoapRule};
 use crate::patch;
 use crate::render::{self, RenderContext, Renderer};
 use anyhow::Context as _;
@@ -41,12 +42,21 @@ fn fail(template: &str, error: anyhow::Error) -> RenderError {
 }
 
 /// Everything a template can see, except the host and the request.
+#[derive(Clone, Copy)]
 pub struct World<'a> {
     pub rules: &'a Rules,
     pub renderer: &'a Renderer,
     pub library: &'a ActionLibrary,
     pub model: &'a Value,
     pub counters: &'a BTreeMap<String, u64>,
+}
+
+/// What effects did: the new model (`None` when nothing changed it), and the effects that
+/// wait (see [`crate::deferred`]).
+#[derive(Debug, Default)]
+pub struct Outcome {
+    pub model: Option<Value>,
+    pub deferred: Vec<Deferred>,
 }
 
 /// The request that a rule answers. Its template and its effects see the same context:
@@ -273,15 +283,38 @@ impl<'a> World<'a> {
     /// The model after the effects of a rule that answered `call` on `host`, or `None` when
     /// the rule has no effects. The effects apply in order, each on the result of the one
     /// before. A use of the library renders its `with` templates in the context of the call,
-    /// then expands against the model of that moment. Any failure leaves no change.
+    /// then expands against the model of that moment. Any failure leaves no change. A
+    /// deferred effect is an error here: the controller runs those (see
+    /// [`World::run_effects`]).
     pub fn apply_effects(
         &self,
         host: &str,
         call: &Call,
         effects: &[Effect],
     ) -> anyhow::Result<Option<Value>> {
+        let outcome = self.run_effects(host, "a rule", call, effects)?;
+        if let Some(first) = outcome.deferred.first() {
+            anyhow::bail!(
+                "the effects hold {} deferred change(s), first by {}: use World::run_effects",
+                outcome.deferred.len(),
+                first.source
+            );
+        }
+        Ok(outcome.model)
+    }
+
+    /// Like [`World::apply_effects`], and keeps the deferred effects (`after`) apart, with
+    /// `source` and the host, for [`crate::deferred::Pending`]. A deferred `use` renders its
+    /// `with` now; a library patch with `after` waits unrendered.
+    pub fn run_effects(
+        &self,
+        host: &str,
+        source: &str,
+        call: &Call,
+        effects: &[Effect],
+    ) -> anyhow::Result<Outcome> {
         if effects.is_empty() {
-            return Ok(None);
+            return Ok(Outcome::default());
         }
         let host_value = self
             .host(host)
@@ -289,31 +322,110 @@ impl<'a> World<'a> {
         let env = render::environment()?;
         let extra = call.extra();
         let mut model = self.model.clone();
+        let mut deferred = Vec::new();
+        // Only effects that apply now change the model: deferred ones alone do not.
+        let mut changed = false;
         for (i, effect) in effects.iter().enumerate() {
-            let patches = match effect {
-                Effect::Patch(patch) => vec![patch.clone()],
-                Effect::Use(use_action) => {
-                    let ctx = render::template_context(&RenderContext {
-                        model: &model,
-                        host: &host_value,
-                        args: call.args(),
-                        counters: self.counters,
-                        extra: extra.clone(),
-                    });
-                    let with = Value::from_iter(use_action.with.clone());
-                    let params = actions::render_tree(&env, &with, &ctx)
-                        .with_context(|| format!("effect {}: rendering `with`", i + 1))?;
-                    let params = serde_json::from_value(params)?;
-                    self.library
-                        .expand(&use_action.action, &params, &model)
-                        .with_context(|| format!("effect {}", i + 1))?
-                }
+            changed |= effect.after.is_none();
+            let where_ = || format!("effect {}", i + 1);
+            let render_with = |use_action: &UseAction, model: &Value| -> anyhow::Result<_> {
+                let ctx = render::template_context(&RenderContext {
+                    model,
+                    host: &host_value,
+                    args: call.args(),
+                    counters: self.counters,
+                    extra: extra.clone(),
+                });
+                let with = Value::from_iter(use_action.with.clone());
+                let params = actions::render_tree(&env, &with, &ctx)
+                    .with_context(|| format!("effect {}: rendering `with`", i + 1))?;
+                Ok::<BTreeMap<String, Value>, anyhow::Error>(serde_json::from_value(params)?)
             };
-            for patch in &patches {
-                patch::apply(&mut model, patch).with_context(|| format!("effect {}", i + 1))?;
+            let later = |work: Work, after, source: String| Deferred {
+                source,
+                host: Some(host.to_string()),
+                after,
+                work,
+            };
+            match (&effect.change, &effect.after) {
+                (Change::Patch(patch), Some(after)) => deferred.push(later(
+                    Work::Patches(vec![patch.clone()]),
+                    after.clone(),
+                    source.to_string(),
+                )),
+                (Change::Use(use_action), Some(after)) => {
+                    let with = render_with(use_action, &model)?;
+                    deferred.push(later(
+                        Work::Use(UseAction {
+                            action: use_action.action.clone(),
+                            with,
+                        }),
+                        after.clone(),
+                        source.to_string(),
+                    ));
+                }
+                (Change::Patch(patch), None) => {
+                    patch::apply(&mut model, patch).with_context(where_)?;
+                }
+                (Change::Use(use_action), None) => {
+                    let params = render_with(use_action, &model)?;
+                    let staged = self
+                        .library
+                        .expand_staged(&use_action.action, &params, &model)
+                        .with_context(where_)?;
+                    apply_all(&mut model, &staged.now).with_context(where_)?;
+                    let source = format!("{source}: library action {}", use_action.action);
+                    for (after, work) in staged.later {
+                        deferred.push(later(work, after, source.clone()));
+                    }
+                }
             }
         }
-        Ok(Some(model))
+        Ok(Outcome {
+            model: changed.then_some(model),
+            deferred,
+        })
+    }
+
+    /// Applies the work of a deferred effect to the model. A library action may defer more
+    /// patches: they come back in the outcome, with `host`.
+    pub fn apply_work(
+        &self,
+        host: Option<&str>,
+        source: &str,
+        work: &Work,
+    ) -> anyhow::Result<Outcome> {
+        let mut model = self.model.clone();
+        let mut deferred = Vec::new();
+        match work {
+            Work::Patches(patches) => apply_all(&mut model, patches)?,
+            Work::Use(use_action) => {
+                let staged =
+                    self.library
+                        .expand_staged(&use_action.action, &use_action.with, &model)?;
+                apply_all(&mut model, &staged.now)?;
+                for (after, work) in staged.later {
+                    deferred.push(Deferred {
+                        source: source.to_string(),
+                        host: host.map(str::to_string),
+                        after,
+                        work,
+                    });
+                }
+            }
+            Work::LibraryPatch {
+                action,
+                index,
+                with,
+            } => {
+                let patch = self.library.expand_patch(action, *index, with, &model)?;
+                patch::apply(&mut model, &patch)?;
+            }
+        }
+        Ok(Outcome {
+            model: Some(model),
+            deferred,
+        })
     }
 
     /// The exit code of a command rule: its `exit_code_expr` evaluated with the template
@@ -345,4 +457,11 @@ impl<'a> World<'a> {
             )
         })
     }
+}
+
+fn apply_all(model: &mut Value, patches: &[Patch]) -> anyhow::Result<()> {
+    for patch in patches {
+        patch::apply(model, patch)?;
+    }
+    Ok(())
 }

@@ -21,8 +21,14 @@
 //! answers a call. Loading checks everything that can be checked without the model: the
 //! shape of every patch of every library action, the syntax of every template, and that
 //! each use names a library action and gives exactly its parameters.
+//!
+//! A patch can carry `after` (see [`crate::deferred`]): `- set: {..}` then `after: { seconds:
+//! 10 }` on the next line of the same item. That patch does not apply with the others: it
+//! waits, and it is rendered with `params` and the model of the moment it applies. `after`
+//! itself is not a template.
 
-use crate::model::Patch;
+use crate::deferred::Work;
+use crate::model::{After, Patch};
 use crate::render;
 use crate::scenario::{read_yaml, yaml_files};
 use anyhow::{Context, Result, bail};
@@ -81,10 +87,20 @@ impl<'de> Deserialize<'de> for ActionDef {
 #[derive(Debug, Clone)]
 struct LibraryAction {
     file: PathBuf,
-    /// The patches before rendering.
+    /// The patches before rendering, without their `after`.
     patches: Vec<Value>,
+    /// The `after` of each patch, `None` for a patch that applies with the action.
+    afters: Vec<Option<After>>,
     /// The `params.<name>` that the templates read.
     params: BTreeSet<String>,
+}
+
+/// A library action rendered against the model: the patches that apply now, and the
+/// patches with `after`, to render when they apply.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Staged {
+    pub now: Vec<Patch>,
+    pub later: Vec<(After, Work)>,
 }
 
 /// The parameterized actions of `actions/library/*.yaml`.
@@ -110,9 +126,16 @@ impl ActionLibrary {
                     );
                 }
                 let mut params = BTreeSet::new();
-                for (i, patch) in patches.iter().enumerate() {
-                    check_shape(patch)
-                        .and_then(|()| params_of(patch, &mut params))
+                let mut afters = Vec::new();
+                let mut bodies = Vec::new();
+                for (i, mut patch) in patches.into_iter().enumerate() {
+                    split_after(&mut patch)
+                        .and_then(|after| {
+                            check_shape(&patch)?;
+                            params_of(&patch, &mut params)?;
+                            afters.push(after);
+                            Ok(())
+                        })
                         .with_context(|| {
                             format!(
                                 "library action {name:?} ({}), patch {}",
@@ -120,13 +143,15 @@ impl ActionLibrary {
                                 i + 1
                             )
                         })?;
+                    bodies.push(patch);
                 }
                 let file = file.clone();
                 library.actions.insert(
                     name,
                     LibraryAction {
                         file,
-                        patches,
+                        patches: bodies,
+                        afters,
                         params,
                     },
                 );
@@ -172,23 +197,100 @@ impl ActionLibrary {
     }
 
     /// Renders the library action `name` with `params` and `model` into patches. The checks
-    /// of [`ActionLibrary::check_use`] apply.
+    /// of [`ActionLibrary::check_use`] apply. An action with a deferred patch (`after`) is an
+    /// error here: use [`ActionLibrary::expand_staged`].
     pub fn expand(
         &self,
         name: &str,
         params: &BTreeMap<String, Value>,
         model: &Value,
     ) -> Result<Vec<Patch>> {
+        let staged = self.expand_staged(name, params, model)?;
+        if !staged.later.is_empty() {
+            bail!(
+                "library action {name:?} has deferred patches (`after`): only the controller runs it"
+            );
+        }
+        Ok(staged.now)
+    }
+
+    /// Renders the patches of `name` that apply now, and keeps each deferred patch with its
+    /// `after` and `params`, to render when it applies (see [`ActionLibrary::expand_patch`]).
+    pub fn expand_staged(
+        &self,
+        name: &str,
+        params: &BTreeMap<String, Value>,
+        model: &Value,
+    ) -> Result<Staged> {
         self.check_use(&UseAction {
             action: name.to_string(),
             with: params.clone(),
         })?;
         let action = &self.actions[name];
-        let where_ = |i: usize| {
+        let mut staged = Staged {
+            now: Vec::new(),
+            later: Vec::new(),
+        };
+        for (index, after) in action.afters.iter().enumerate() {
+            match after {
+                None => staged
+                    .now
+                    .push(self.render_patch(name, action, index, params, model)?),
+                Some(after) => staged.later.push((
+                    after.clone(),
+                    Work::LibraryPatch {
+                        action: name.to_string(),
+                        index,
+                        with: params.clone(),
+                    },
+                )),
+            }
+        }
+        Ok(staged)
+    }
+
+    /// Renders patch `index` (counting from 0) of `name` with `params` and `model`.
+    pub fn expand_patch(
+        &self,
+        name: &str,
+        index: usize,
+        params: &BTreeMap<String, Value>,
+        model: &Value,
+    ) -> Result<Patch> {
+        self.check_use(&UseAction {
+            action: name.to_string(),
+            with: params.clone(),
+        })?;
+        let action = &self.actions[name];
+        if index >= action.patches.len() {
+            bail!("library action {name:?} has no patch {}", index + 1);
+        }
+        self.render_patch(name, action, index, params, model)
+    }
+
+    /// The rule ids that the `after` of the library patches wait for, with their action.
+    pub fn after_rules(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.actions.iter().flat_map(|(name, action)| {
+            action.afters.iter().filter_map(move |after| match after {
+                Some(After::Calls { rule, .. }) => Some((name.as_str(), rule.as_str())),
+                _ => None,
+            })
+        })
+    }
+
+    fn render_patch(
+        &self,
+        name: &str,
+        action: &LibraryAction,
+        index: usize,
+        params: &BTreeMap<String, Value>,
+        model: &Value,
+    ) -> Result<Patch> {
+        let where_ = || {
             format!(
                 "library action {name:?} ({}), patch {}",
                 action.file.display(),
-                i + 1
+                index + 1
             )
         };
         let env = render::environment()?;
@@ -196,13 +298,21 @@ impl ActionLibrary {
             model => JinjaValue::from(Serde(model)),
             params => JinjaValue::from(Serde(params)),
         };
-        let mut patches = Vec::new();
-        for (i, raw) in action.patches.iter().enumerate() {
-            let rendered = render_tree(&env, raw, &ctx).with_context(|| where_(i))?;
-            let patch = serde_json::from_value(rendered).with_context(|| where_(i))?;
-            patches.push(patch);
-        }
-        Ok(patches)
+        let rendered = render_tree(&env, &action.patches[index], &ctx).with_context(where_)?;
+        serde_json::from_value(rendered).with_context(where_)
+    }
+}
+
+/// Takes `after` out of a library patch, and reads it. It is not a template.
+fn split_after(raw: &mut Value) -> Result<Option<After>> {
+    let Some(map) = raw.as_object_mut() else {
+        return Ok(None);
+    };
+    match map.remove("after") {
+        None => Ok(None),
+        Some(after) => serde_json::from_value(after)
+            .map(Some)
+            .map_err(|e| anyhow::anyhow!("after: {e}")),
     }
 }
 

@@ -5,6 +5,7 @@
 
 pub mod actions;
 pub mod api;
+pub mod deferred;
 pub mod identity;
 pub mod model;
 pub mod patch;

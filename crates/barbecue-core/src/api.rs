@@ -3,6 +3,8 @@
 
 //! Wire types shared by the controller, the CLI and `fakehost`.
 
+use crate::deferred::Work;
+use crate::model::After;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -73,6 +75,26 @@ pub struct StateView {
     pub salt: String,
     pub generation: u64,
     pub model: Value,
+    /// The deferred effects that wait, in the order they were deferred.
+    #[serde(default)]
+    pub pending: Vec<PendingEffect>,
+}
+
+/// A deferred effect that waits (see `barbecue_core::deferred`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PendingEffect {
+    /// What deferred it: `rule <id>` or `action <name>`, plus the library action.
+    pub source: String,
+    /// The host whose calls count. `None` counts calls on any host.
+    pub host: Option<String>,
+    /// The condition as written: `{"calls": 2, "rule": "<id>"}` or `{"seconds": 20}`.
+    pub after: After,
+    /// Calls still to come, for a condition on calls.
+    pub calls_left: Option<u64>,
+    /// Milliseconds still to wait, for a condition on time.
+    pub due_in_ms: Option<u64>,
+    /// What applies: patches, a use of a library action, or one patch of a library action.
+    pub effect: Work,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

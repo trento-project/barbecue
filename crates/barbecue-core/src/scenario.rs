@@ -3,9 +3,9 @@
 
 //! Loading a scenario folder.
 
-use crate::actions::{self, ActionDef, ActionLibrary};
+use crate::actions::{self, ActionDef, ActionLibrary, Staged};
 use crate::identity::{authkey, landscape_id, machine_id};
-use crate::model::{Effect, Patch, Rules, Scenario};
+use crate::model::{After, Change, Patch, Rules, Scenario};
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -65,6 +65,22 @@ impl Scenario {
         })
     }
 
+    /// Like [`Scenario::action_patches`], and keeps the library patches with `after` for
+    /// later (see [`crate::deferred`]).
+    pub fn action_staged(&self, name: &str, model: &Value) -> Result<Option<Staged>> {
+        match self.actions.get(name) {
+            None => Ok(None),
+            Some(ActionDef::Patches(patches)) => Ok(Some(Staged {
+                now: patches.clone(),
+                later: Vec::new(),
+            })),
+            Some(ActionDef::Use(use_action)) => self
+                .library
+                .expand_staged(&use_action.action, &use_action.with, model)
+                .map(Some),
+        }
+    }
+
     /// The patches of the named action, expanded against `model` when it uses the library.
     /// `None` when the scenario has no action with that name.
     pub fn action_patches(&self, name: &str, model: &Value) -> Result<Option<Vec<Patch>>> {
@@ -80,13 +96,17 @@ impl Scenario {
 }
 
 /// The uses of the library in rule effects: each names a library action, gives exactly its
-/// parameters, and has `with` templates that compile.
+/// parameters, and has `with` templates that compile. Every `after` that waits for calls,
+/// in a rule effect or a library patch, names a command or SOAP rule.
 fn check_effects(rules: &Rules, library: &ActionLibrary) -> Result<()> {
     let commands = rules.commands.iter().map(|r| (&r.id, &r.effects));
     let soap = rules.soap.iter().map(|r| (&r.id, &r.effects));
+    let known = |rule: &str| {
+        rules.commands.iter().any(|r| r.id == rule) || rules.soap.iter().any(|r| r.id == rule)
+    };
     for (id, effects) in commands.chain(soap) {
         for effect in effects {
-            if let Effect::Use(use_action) = effect {
+            if let Change::Use(use_action) = &effect.change {
                 library
                     .check_use(use_action)
                     .and_then(|()| {
@@ -97,6 +117,20 @@ fn check_effects(rules: &Rules, library: &ActionLibrary) -> Result<()> {
                     })
                     .with_context(|| format!("rule {id:?}: an effect"))?;
             }
+            if let Some(After::Calls { rule, .. }) = &effect.after
+                && !known(rule)
+            {
+                bail!(
+                    "rule {id:?}: an effect waits for calls of {rule:?}, which is no command or SOAP rule"
+                );
+            }
+        }
+    }
+    for (action, rule) in library.after_rules() {
+        if !known(rule) {
+            bail!(
+                "library action {action:?}: a patch waits for calls of {rule:?}, which is no command or SOAP rule"
+            );
         }
     }
     Ok(())

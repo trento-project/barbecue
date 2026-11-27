@@ -64,7 +64,9 @@ fn app(config: &Config) -> Result<axum::Router> {
     if config.token.is_none() {
         tracing::warn!("the API is unauthenticated: set --token or BARBECUE_TOKEN");
     }
-    Ok(routes::router(Arc::new(controller), config.token.clone()))
+    let controller = Arc::new(controller);
+    tokio::spawn(controller.clone().run_timers());
+    Ok(routes::router(controller, config.token.clone()))
 }
 
 /// Resolves on Ctrl-C or SIGTERM.
