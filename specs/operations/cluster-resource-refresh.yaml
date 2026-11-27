@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Operations phase 1: refresh one resource on one node through web
+# (clusterresourcerefresh@v1). Web runs the operator on one node that it picks itself, so
+# `agent_called` names no host. The operator always reports `updated`, and a refresh changes
+# nothing in the model: the cluster details stay the same.
+name: Operations cluster resource refresh
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  - cluster:
+      name: hana_cluster
+      details.resources: { contains: { id: rsc_ip_PRD_HDB00, managed: true } }
+      within: 120s
+when:
+  - request_operation:
+      operation: cluster_resource_refresh
+      target: { cluster: hana_cluster }
+      params: { resource_id: rsc_ip_PRD_HDB00, node_id: node01 }
+then:
+  - operation: { target: { cluster: hana_cluster }, result: updated, within: 120s }
+  - agent_called: { command: crm, args_contain: ["resource refresh rsc_ip_PRD_HDB00 node01"] }
+  - cluster:
+      name: hana_cluster
+      details.resources: { contains: { id: rsc_ip_PRD_HDB00, managed: true } }
+  - no_unmatched_calls: true
