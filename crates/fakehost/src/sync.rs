@@ -7,6 +7,7 @@ use crate::ctl::{Ctl, under};
 use anyhow::{Context, Result};
 use barbecue_core::api::{HostFiles, RenderedFile};
 use base64::Engine;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -26,13 +27,25 @@ pub async fn fetch(ctl: &Ctl, after: u64) -> Result<HostFiles> {
     Ok(response.json().await?)
 }
 
-/// Writes every file that changed. A failing file is reported and the rest still get written.
-pub fn write_all(root: &Path, files: &[RenderedFile]) {
+/// Writes every file that changed, and removes the files of `listed` that `files` no longer
+/// has. Then `listed` holds the paths of `files`. Files that the controller never listed stay.
+/// A failing file is reported and the rest still get written. A file that cannot be removed,
+/// for example a bind mount, is reported and stays.
+pub fn write_all(root: &Path, files: &[RenderedFile], listed: &mut BTreeSet<String>) {
+    let now: BTreeSet<String> = files.iter().map(|f| f.path.clone()).collect();
+    for gone in listed.difference(&now) {
+        match fs::remove_file(under(root, gone)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => eprintln!("fakehost: cannot remove {gone}: {e}"),
+        }
+    }
     for file in files {
         if let Err(e) = write_rendered(root, file) {
             eprintln!("fakehost: cannot write {}: {e:#}", file.path);
         }
     }
+    *listed = now;
 }
 
 fn write_rendered(root: &Path, file: &RenderedFile) -> Result<()> {

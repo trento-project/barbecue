@@ -8,6 +8,7 @@ use crate::supervise::Supervisor;
 use crate::{dbus, metadata, net, shim, soap, sync};
 use anyhow::Result;
 use barbecue_core::api::HostInfo;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::signal::unix::{SignalKind, signal};
@@ -53,7 +54,8 @@ async fn main_loop() -> Result<()> {
 
     // `u64::MAX` is never a generation, so the controller answers at once.
     let first = retry("files", || sync::fetch(&ctl, u64::MAX)).await;
-    sync::write_all(&root, &first.files);
+    let mut listed = BTreeSet::new();
+    sync::write_all(&root, &first.files, &mut listed);
     let mut generation = first.generation;
     let mut identity = first.identity_generation;
     println!(
@@ -96,7 +98,7 @@ async fn main_loop() -> Result<()> {
                 Ok(files) => {
                     failures = 0;
                     // Any returned generation is current, also a lower one after a controller restart.
-                    sync::write_all(&root, &files.files);
+                    sync::write_all(&root, &files.files, &mut listed);
                     generation = files.generation;
                     net::sync(&ctl, &mut addresses, &mut network_error).await;
                     agent.set_running(files.agent_running);
