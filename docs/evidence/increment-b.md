@@ -280,3 +280,75 @@ run 5 exit=0 1 specs: 1 passed, 0 failed, 0 broken (4.4s)
 - After the action, the fake host gets the new corosync.conf through a long poll, within
   milliseconds. The spec starts the next execution after the action returns. No run showed
   the old token after the action, but the runner has no step that waits for the file sync.
+
+## Determinism hardening
+
+Three fixes make specs repeatable and keep the stack password out of the logs. The output
+below is real and holds no secrets.
+
+Date: 2026-11-27. I rebuilt the images and restarted the stack with `barbecue down` and
+`barbecue up --with-server --build` (51 s). The project is still `barbecue-default`.
+
+### The specs still pass
+
+```text
+$ barbecue test specs/increment-a specs/increment-b
+PASS Increment A failover (specs/increment-a/failover.yaml, 12.4s)
+PASS Increment A registration (specs/increment-a/registration.yaml, 2.1s)
+PASS Increment A sr broken (specs/increment-a/sr-broken.yaml, 12.3s)
+PASS Increment B baseline checks (specs/increment-b/baseline.yaml, 4.6s)
+PASS Increment B corosync token drift (specs/increment-b/drift.yaml, 6.4s)
+5 specs: 5 passed, 0 failed, 0 broken (37.9s)
+```
+
+(The step lines are left out. The exit code was 0.)
+
+### Wait for the file sync after `act` (Part A)
+
+The runner waits until both hosts report the generation that the step returned. The `act`
+step now takes 0.1 s, not 0.0 s: that is the wait. After the spec, the controller and both
+hosts agree. A small throwaway program printed the numbers through the same client code that
+the CLI uses:
+
+```text
+$ barbecue test --filter "Increment A failover" specs/increment-a
+PASS Increment A failover (specs/increment-a/failover.yaml, 12.3s)
+  ok      when  act: failover (0.1s)
+1 specs: 1 passed, 0 failed, 0 broken (12.3s)
+$ <GET /v1/state and GET /v1/hosts>
+controller generation 12
+node01 synced_generation Some(12)
+node02 synced_generation Some(12)
+```
+
+### Deselect the checks at the end (Part B)
+
+The baseline spec selects 10 checks on its cluster. After the run, web shows no selected
+checks on any cluster, so web starts no execution in the background. The same program read
+`GET /api/v1/clusters` with the admin login that the stack stores:
+
+```text
+$ barbecue test --filter baseline specs/increment-b
+PASS Increment B baseline checks (specs/increment-b/baseline.yaml, 4.3s)
+  ok      when  select_checks: {"checks":["156F64","A1244C", ... ,"3AD734"],"cluster":"hana_cluster"} (0.0s)
+$ <GET /api/v1/clusters, field selected_checks>
+cluster id="17a7ffc5-..." name="hana_cluster" selected_checks=[]
+cluster id="20e09af6-..." name="hana_cluster" selected_checks=[]
+cluster id="387be79a-..." name="hana_cluster" selected_checks=[]
+cluster id="3b0f9ae5-..." name="hana_cluster" selected_checks=[]
+cluster id="56e41828-..." name="hana_cluster" selected_checks=[]
+cluster id="7e791833-..." name="hana_cluster" selected_checks=[]
+cluster id="7efc0992-..." name="hana_cluster" selected_checks=[]
+cluster id="99b1454b-..." name="hana_cluster" selected_checks=[]
+```
+
+### Mask the URL password in the agent log (Part C)
+
+```text
+$ docker compose -p barbecue-default logs node01 | grep -E 'amqp://' | head -3
+node01-1  | [agent] ... INFO Subscribing agent to the facts gathering reception service agentID=a4514521-... factsEngineService=amqp://trento:***@rabbitmq:5672
+node01-1  | [agent] ... INFO Subscription to the facts engine by agent done agentID=a4514521-... factsEngineService=amqp://trento:***@rabbitmq:5672
+node01-1  | [agent] ... INFO Subscribing agent to the operations reception service agent_id=a4514521-... amqp_service_url=amqp://trento:***@rabbitmq:5672
+$ docker compose -p barbecue-default logs node01 node02 | grep -cE 'amqp://[^ ]*:[^*/ ][^@ ]*@'
+0
+```
