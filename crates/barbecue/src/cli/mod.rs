@@ -8,6 +8,7 @@
 
 pub mod act;
 pub mod calls;
+pub mod coverage;
 pub mod down;
 pub mod status;
 pub mod test;

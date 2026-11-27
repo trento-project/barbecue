@@ -38,6 +38,8 @@ enum Command {
     Calls(cli::calls::CallsArgs),
     /// Run Given/When/Then specs against the stack and a Trento Server.
     Test(cli::test::TestArgs),
+    /// Gather the facts of every check on every host and print the coverage matrix.
+    Coverage(cli::coverage::CoverageArgs),
 }
 
 #[derive(Args)]
@@ -134,6 +136,7 @@ async fn main() -> Result<()> {
                 std::process::exit(2);
             }
         },
+        Command::Coverage(args) => std::process::exit(cli::coverage::run(args).await),
         Command::Controller(args) => {
             controller::run(Config {
                 scenario: args.scenario,
