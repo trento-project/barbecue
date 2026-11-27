@@ -36,6 +36,11 @@ struct Inner {
     /// The first N cluster reads answer with this health.
     health_before: Option<(u32, String)>,
     last_execution: Option<Value>,
+    /// Becomes the last execution when the runner requests a checks execution.
+    execution_after_start: Option<Value>,
+    /// Calls an agent makes once the runner applies an action.
+    pending_act_calls: Vec<CallRecord>,
+    fail_clusters: bool,
     operation_result: String,
     web_posts: Vec<(String, Value)>,
     calls: Vec<CallRecord>,
@@ -132,6 +137,25 @@ impl Mock {
     }
     pub fn set_last_execution(&self, value: Value) {
         self.with(|i| i.last_execution = Some(value));
+    }
+    pub fn set_execution_after_start(&self, value: Value) {
+        self.with(|i| i.execution_after_start = Some(value));
+    }
+    pub fn fail_clusters(&self, on: bool) {
+        self.with(|i| i.fail_clusters = on);
+    }
+    pub fn add_call_on_act(&self, host: &str, summary: &str) {
+        self.with(|i| {
+            i.pending_act_calls.push(CallRecord {
+                seq: 0,
+                at: String::new(),
+                host: host.into(),
+                kind: CallKind::Exec,
+                summary: summary.into(),
+                rule: Some("rule".into()),
+                exit_code: None,
+            });
+        });
     }
     pub fn set_operation_result(&self, result: &str) {
         self.with(|i| i.operation_result = result.into());
@@ -237,6 +261,9 @@ async fn web_clusters(State(i): Shared, headers: HeaderMap) -> Response {
         return unauthorized();
     }
     let mut i = i.lock().unwrap();
+    if i.fail_clusters {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     i.cluster_polls += 1;
     let polls = i.cluster_polls;
     let early = i
@@ -292,10 +319,14 @@ async fn web_post(
     if !authorized(&headers) {
         return unauthorized();
     }
-    i.lock()
-        .unwrap()
-        .web_posts
+    let mut i = i.lock().unwrap();
+    i.web_posts
         .push((uri.path().to_string(), body.map_or(json!({}), |b| b.0)));
+    if uri.path().ends_with("/request_execution")
+        && let Some(next) = i.execution_after_start.take()
+    {
+        i.last_execution = Some(next);
+    }
     (StatusCode::ACCEPTED, Json(json!({}))).into_response()
 }
 
@@ -376,6 +407,10 @@ async fn controller_hosts(State(i): Shared) -> Json<Vec<HostInfo>> {
 async fn act(State(i): Shared, Path(name): Path<String>) -> Json<StateView> {
     let mut i = i.lock().unwrap();
     i.acts.push(name);
+    for mut call in std::mem::take(&mut i.pending_act_calls) {
+        call.seq = i.calls.len() as u64 + 1;
+        i.calls.push(call);
+    }
     Json(StateView {
         scenario: "hana-scale-up".into(),
         salt: String::new(),

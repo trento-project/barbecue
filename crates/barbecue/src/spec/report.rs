@@ -78,6 +78,9 @@ pub struct Summary {
 pub struct Report {
     pub summary: Summary,
     pub specs: Vec<SpecResult>,
+    /// Why the run is not a result, for example when no spec matched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 impl Report {
@@ -92,13 +95,14 @@ impl Report {
                 duration_ms,
             },
             specs,
+            error: None,
         }
     }
 
     /// 0 when every spec passed, 1 when a `then` failed, 2 when a spec is broken.
     /// Broken wins over failed: the run could not be trusted.
     pub fn exit_code(&self) -> i32 {
-        if self.summary.broken > 0 {
+        if self.summary.broken > 0 || self.error.is_some() {
             2
         } else if self.summary.failed > 0 {
             1
@@ -152,6 +156,9 @@ impl Report {
                     }
                 }
             }
+        }
+        if let Some(error) = &self.error {
+            let _ = writeln!(out, "{}", paint("33", error));
         }
         let s = &self.summary;
         let _ = writeln!(

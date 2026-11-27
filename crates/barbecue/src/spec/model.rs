@@ -258,6 +258,14 @@ fn parse_step(phase: Phase, value: &Value) -> Result<PlannedStep> {
             | "operation"
             | "agent_called"
     );
+    if phase == Phase::When
+        && let Value::Object(fields) = &body
+        && let Some(name) = ["within", "every"]
+            .into_iter()
+            .find(|n| fields.contains_key(*n))
+    {
+        bail!("`{name}` is not allowed in a `when` step: only `given` and `then` steps wait");
+    }
     if is_assertion
         && phase != Phase::When
         && let Value::Object(fields) = &mut body

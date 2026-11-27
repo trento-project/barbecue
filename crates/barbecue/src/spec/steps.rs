@@ -20,12 +20,15 @@ pub enum Fail {
     Retry(String),
     /// Trying again cannot help, for example a name that is not in the scenario.
     Fatal(String),
+    /// Trento or the controller did not answer as expected. Retried like `Retry`, but at the
+    /// deadline the spec is broken, not failed: the run cannot be trusted.
+    Infra(String),
 }
 
 impl Fail {
     pub fn message(&self) -> &str {
         match self {
-            Fail::Retry(m) | Fail::Fatal(m) => m,
+            Fail::Retry(m) | Fail::Fatal(m) | Fail::Infra(m) => m,
         }
     }
 }
@@ -44,8 +47,12 @@ pub struct Scope {
     pub hosts: Vec<HostInfo>,
     /// The controller's model after the reset.
     pub model: Value,
-    /// The calls up to this number were made before the reset.
-    pub call_baseline: u64,
+    /// Only calls after this number count. It starts after the reset and moves to the start
+    /// of each `when` step, so a `then` sees what the event caused.
+    call_baseline: Mutex<u64>,
+    /// The id of the last execution of a cluster when `start_checks` ran (`None`: no execution
+    /// yet), by cluster name. A newer execution is the one `start_checks` started.
+    executions: Mutex<HashMap<String, Option<String>>>,
     /// The last operation requested on a target, by `cluster:<name>` or `host:<name>`.
     operations: Mutex<HashMap<String, String>>,
 }
@@ -56,7 +63,8 @@ impl Scope {
             salt,
             hosts,
             model,
-            call_baseline,
+            call_baseline: Mutex::new(call_baseline),
+            executions: Mutex::new(HashMap::new()),
             operations: Mutex::new(HashMap::new()),
         }
     }
@@ -113,6 +121,26 @@ impl Scope {
         }
     }
 
+    pub fn call_baseline(&self) -> u64 {
+        *self
+            .call_baseline
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn set_call_baseline(&self, seq: u64) {
+        *self
+            .call_baseline
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = seq;
+    }
+
+    fn executions(&self) -> std::sync::MutexGuard<'_, HashMap<String, Option<String>>> {
+        self.executions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn operations(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
         self.operations
             .lock()
@@ -135,8 +163,20 @@ pub struct Env<'a> {
     pub trento: &'a Trento,
 }
 
+/// A failed call to Trento or the controller.
 fn io<T>(result: anyhow::Result<T>) -> Result<T, Fail> {
-    result.map_err(|e| retry(format!("{e:#}")))
+    result.map_err(|e| Fail::Infra(format!("{e:#}")))
+}
+
+/// The highest call number the controller has recorded.
+pub async fn max_call_seq(controller: &ControllerClient) -> anyhow::Result<u64> {
+    Ok(controller
+        .calls(&CallQuery::default())
+        .await?
+        .iter()
+        .map(|c| c.seq)
+        .max()
+        .unwrap_or(0))
 }
 
 /// One attempt at a step.
@@ -220,10 +260,13 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
             Ok(())
         }
         Step::StartChecks { cluster } => {
-            io(env
-                .trento
-                .request_checks_execution(&scope.cluster_id(cluster))
-                .await)?;
+            let id = scope.cluster_id(cluster);
+            // The execution that exists now is the one a later read must not accept.
+            let before = io(env.trento.last_execution(&id).await)?
+                .as_ref()
+                .and_then(execution_id);
+            io(env.trento.request_checks_execution(&id).await)?;
+            scope.executions().insert(cluster.clone(), before);
             Ok(())
         }
         Step::CheckResult {
@@ -231,7 +274,12 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
             check,
             result,
         } => {
-            let execution = last_execution(env, scope, cluster).await?;
+            let execution = new_execution(env, scope, cluster).await?;
+            if execution.get("status").and_then(Value::as_str) != Some("completed") {
+                return Err(retry(format!(
+                    "the new execution of {cluster} is still running"
+                )));
+            }
             let results = execution
                 .get("check_results")
                 .and_then(Value::as_array)
@@ -259,7 +307,7 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
             }
         }
         Step::Execution { cluster, status } => {
-            let execution = last_execution(env, scope, cluster).await?;
+            let execution = new_execution(env, scope, cluster).await?;
             let actual = execution
                 .get("status")
                 .and_then(Value::as_str)
@@ -314,7 +362,7 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
             let calls = io(env
                 .controller
                 .calls(&CallQuery {
-                    after: Some(scope.call_baseline),
+                    after: Some(scope.call_baseline()),
                     host: Some(host.clone()),
                     unmatched: false,
                 })
@@ -340,7 +388,7 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
             let calls = io(env
                 .controller
                 .calls(&CallQuery {
-                    after: Some(scope.call_baseline),
+                    after: Some(scope.call_baseline()),
                     host: None,
                     unmatched: true,
                 })
@@ -376,13 +424,35 @@ pub async fn registered_hosts(env: &Env<'_>, scope: &Scope) -> Result<Vec<Value>
         .collect())
 }
 
-async fn last_execution(env: &Env<'_>, scope: &Scope, cluster: &str) -> Result<Value, Fail> {
+fn execution_id(execution: &Value) -> Option<String> {
+    execution
+        .get("execution_id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+/// The execution that `start_checks` started: the last one of the cluster, once its id differs
+/// from the one before the start. Without a `start_checks` in this spec there is nothing to
+/// wait for, and an old execution from an earlier run must never count.
+async fn new_execution(env: &Env<'_>, scope: &Scope, cluster: &str) -> Result<Value, Fail> {
+    let before = scope.executions().get(cluster).cloned().ok_or_else(|| {
+        fatal(format!(
+            "no start_checks for cluster {cluster} in this spec"
+        ))
+    })?;
     let id = scope.cluster_id(cluster);
-    io(env.trento.last_execution(&id).await)?.ok_or_else(|| {
+    let last = io(env.trento.last_execution(&id).await)?.ok_or_else(|| {
         retry(format!(
             "wanda has no execution for cluster {cluster} ({id}) yet"
         ))
-    })
+    })?;
+    if before.is_some() && execution_id(&last) == before {
+        return Err(retry(format!(
+            "the last execution of {cluster} is still the earlier execution {}",
+            before.unwrap_or_default()
+        )));
+    }
+    Ok(last)
 }
 
 fn instances(database: &Value) -> impl Iterator<Item = &Value> {

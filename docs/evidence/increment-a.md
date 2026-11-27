@@ -329,3 +329,73 @@ exit code 1
 
 The stack ended at the `hana-scale-up` baseline: a spec with `salt: hana-scale-up` reset it,
 and both hosts are registered with a passing heartbeat.
+
+## 10. Fix round 1: re-runs and stale data
+
+The runner now remembers the last wanda execution when `start_checks` runs, and accepts only
+a newer, completed one. It counts agent calls from the start of the `when` step. A failed
+call to Trento or the controller in `then` makes the spec broken (exit code 2), and a filter
+that matches no spec exits with 2. `within` and `every` are an error in `when` steps.
+
+The three increment A specs ran twice in a row. The salts are fixed, so the second run uses
+the same host identities and the same cluster as the first. Both runs passed, exit code 0.
+
+```text
+$ barbecue test specs/increment-a --junit junit.xml    # run 1
+PASS Increment A failover (specs/increment-a/failover.yaml, 12.3s)
+  ok      given setup: reset to hana-scale-up with salt increment-a-failover, wait for the hosts (2.1s)
+  ok      given hosts_registered: {"count":2,"heartbeat":"passing"} (0.0s)
+  ok      given cluster: {"health":"passing","name":"hana_cluster"} (0.0s)
+  ok      given cluster: {"details.nodes":{"contains":{"hana_status":"Primary","name":"node01"}},"name":"hana_cluster"} (0.0s)
+  ok      when  act: failover (0.0s)
+  ok      then  cluster: {"details.nodes":{"contains":{"hana_status":"Primary","name":"node02"}},"name":"hana_cluster"} (10.1s)
+  ok      then  cluster: {"details.nodes":{"contains":{"hana_status":"Secondary","name":"node01"}},"name":"hana_cluster"} (0.0s)
+  ok      then  no_unmatched_calls: true (0.0s)
+PASS Increment A registration (specs/increment-a/registration.yaml, 2.2s)
+  ok      given setup: reset to hana-scale-up with salt increment-a-registration, wait for the hosts (2.1s)
+  ok      given hosts_registered: {"count":2,"heartbeat":"passing"} (0.0s)
+  ok      then  host: {"agent_version":"3.2.0","heartbeat":"passing","hostname":"node01","name":"node01"} (0.0s)
+  ok      then  host: {"agent_version":"3.2.0","heartbeat":"passing","hostname":"node02","name":"node02"} (0.0s)
+  ok      then  cluster: {"health":"passing","name":"hana_cluster","sid":"PRD","type":"hana_scale_up"} (0.0s)
+  ok      then  database: {"health":"passing","sid":"PRD"} (0.0s)
+  ok      then  no_unmatched_calls: true (0.0s)
+PASS Increment A sr broken (specs/increment-a/sr-broken.yaml, 12.3s)
+  ok      given setup: reset to hana-scale-up with salt increment-a-sr-broken, wait for the hosts (2.1s)
+  ok      given hosts_registered: {"count":2,"heartbeat":"passing"} (0.0s)
+  ok      given cluster: {"details.secondary_sync_state":"SOK","name":"hana_cluster"} (0.0s)
+  ok      when  act: sr-broken (0.1s)
+  ok      then  cluster: {"details.secondary_sync_state":"SFAIL","name":"hana_cluster"} (10.1s)
+  ok      then  no_unmatched_calls: true (0.0s)
+3 specs: 3 passed, 0 failed, 0 broken (26.7s)
+```
+
+```text
+$ barbecue test specs/increment-a --junit junit.xml    # run 2, same salts
+PASS Increment A failover (specs/increment-a/failover.yaml, 12.2s)
+  ok      given setup: reset to hana-scale-up with salt increment-a-failover, wait for the hosts (2.1s)
+  ok      given hosts_registered: {"count":2,"heartbeat":"passing"} (0.0s)
+  ok      given cluster: {"health":"passing","name":"hana_cluster"} (0.0s)
+  ok      given cluster: {"details.nodes":{"contains":{"hana_status":"Primary","name":"node01"}},"name":"hana_cluster"} (0.0s)
+  ok      when  act: failover (0.0s)
+  ok      then  cluster: {"details.nodes":{"contains":{"hana_status":"Primary","name":"node02"}},"name":"hana_cluster"} (10.1s)
+  ok      then  cluster: {"details.nodes":{"contains":{"hana_status":"Secondary","name":"node01"}},"name":"hana_cluster"} (0.0s)
+  ok      then  no_unmatched_calls: true (0.0s)
+PASS Increment A registration (specs/increment-a/registration.yaml, 2.2s)
+  ok      given setup: reset to hana-scale-up with salt increment-a-registration, wait for the hosts (2.1s)
+  ok      given hosts_registered: {"count":2,"heartbeat":"passing"} (0.0s)
+  ok      then  host: {"agent_version":"3.2.0","heartbeat":"passing","hostname":"node01","name":"node01"} (0.0s)
+  ok      then  host: {"agent_version":"3.2.0","heartbeat":"passing","hostname":"node02","name":"node02"} (0.0s)
+  ok      then  cluster: {"health":"passing","name":"hana_cluster","sid":"PRD","type":"hana_scale_up"} (0.0s)
+  ok      then  database: {"health":"passing","sid":"PRD"} (0.0s)
+  ok      then  no_unmatched_calls: true (0.0s)
+PASS Increment A sr broken (specs/increment-a/sr-broken.yaml, 12.3s)
+  ok      given setup: reset to hana-scale-up with salt increment-a-sr-broken, wait for the hosts (2.1s)
+  ok      given hosts_registered: {"count":2,"heartbeat":"passing"} (0.0s)
+  ok      given cluster: {"details.secondary_sync_state":"SOK","name":"hana_cluster"} (0.0s)
+  ok      when  act: sr-broken (0.1s)
+  ok      then  cluster: {"details.secondary_sync_state":"SFAIL","name":"hana_cluster"} (10.1s)
+  ok      then  no_unmatched_calls: true (0.0s)
+3 specs: 3 passed, 0 failed, 0 broken (26.7s)
+```
+
+The `given` steps of `failover` and `sr-broken` wait for the model of the new reset (node01 primary, sync state SOK), so a leftover from run 1 cannot satisfy them. The stack ended at the baseline again: both hosts registered, heartbeat passing.

@@ -189,7 +189,8 @@ async fn matchers_equal_contains_and_in() {
 #[tokio::test]
 async fn checks_and_executions_use_the_web_and_wanda_routes() {
     let mock = Mock::start().await;
-    mock.set_last_execution(json!({
+    mock.set_execution_after_start(json!({
+        "execution_id": "exec-new",
         "status": "completed",
         "result": "critical",
         "check_results": [
@@ -224,10 +225,154 @@ async fn checks_and_executions_use_the_web_and_wanda_routes() {
         "Checks spec",
         TWO_HOSTS_UP,
         "",
-        "  - check_result: { cluster: hana_cluster, check: 156F64, result: passing, within: 100ms }\n",
+        "  - check_result: { cluster: hana_cluster, check: 156F64, result: critical, within: 100ms }\n",
     );
     let report = run_specs(&mock, &[&wrong]).await;
     assert_eq!(report.exit_code(), 1);
+    let message = report.specs[0]
+        .steps
+        .last()
+        .unwrap()
+        .message
+        .clone()
+        .unwrap();
+    assert!(
+        message.contains("no start_checks for cluster hana_cluster in this spec"),
+        "{message}"
+    );
+}
+
+fn old_execution() -> Value {
+    json!({
+        "execution_id": "exec-old",
+        "status": "completed",
+        "result": "critical",
+        "check_results": [{ "check_id": "156F64", "result": "critical" }]
+    })
+}
+
+#[tokio::test]
+async fn check_result_ignores_stale_execution() {
+    let mock = Mock::start().await;
+    mock.set_last_execution(old_execution());
+    // The new run never lands: the old, completed run must not satisfy the assertion.
+    let text = spec(
+        "Stale",
+        TWO_HOSTS_UP,
+        "  - start_checks: { cluster: hana_cluster }\n",
+        "  - check_result: { cluster: hana_cluster, check: 156F64, result: critical, within: 200ms, every: 20ms }\n  - execution: { cluster: hana_cluster, status: completed, within: 200ms, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 1, "{report:#?}");
+    let message = report.specs[0]
+        .steps
+        .iter()
+        .find_map(|s| s.message.clone())
+        .unwrap();
+    assert!(message.contains("earlier execution"), "{message}");
+
+    // A new, still running run does not satisfy it either; a new completed run does.
+    mock.set_execution_after_start(json!({
+        "execution_id": "exec-new", "status": "completed", "result": "passing",
+        "check_results": [{ "check_id": "156F64", "result": "passing" }]
+    }));
+    let ok = spec(
+        "Stale",
+        TWO_HOSTS_UP,
+        "  - start_checks: { cluster: hana_cluster }\n",
+        "  - check_result: { cluster: hana_cluster, check: 156F64, result: passing, within: 1s, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&ok]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+}
+
+#[tokio::test]
+async fn running_new_execution_has_no_check_results_yet() {
+    let mock = Mock::start().await;
+    mock.set_last_execution(old_execution());
+    mock.set_execution_after_start(json!({
+        "execution_id": "exec-new", "status": "running", "check_results": null
+    }));
+    let text = spec(
+        "Running",
+        TWO_HOSTS_UP,
+        "  - start_checks: { cluster: hana_cluster }\n",
+        "  - check_result: { cluster: hana_cluster, check: 156F64, result: critical, within: 200ms, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 1, "{report:#?}");
+}
+
+#[tokio::test]
+async fn infrastructure_error_in_then_is_broken_exit_2() {
+    let mock = Mock::start().await;
+    mock.fail_clusters(true);
+    let text = spec(
+        "Web down",
+        TWO_HOSTS_UP,
+        "",
+        "  - cluster: { name: hana_cluster, health: passing, within: 200ms, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 2, "{report:#?}");
+    assert_eq!(report.specs[0].status, Status::Broken);
+    let message = report.specs[0]
+        .steps
+        .last()
+        .unwrap()
+        .message
+        .clone()
+        .unwrap();
+    assert!(message.contains("500"), "{message}");
+}
+
+#[tokio::test]
+async fn a_filter_that_matches_nothing_exits_2() {
+    let mock = Mock::start().await;
+    let text = spec("Something", TWO_HOSTS_UP, "", "");
+    let report = common_spec::run_specs_with(&mock, &[&text], false, Some("nothing like it")).await;
+    assert_eq!(report.exit_code(), 2);
+    assert!(report.text(false).contains("no spec matched"));
+    assert_eq!(
+        serde_json::to_value(&report).unwrap()["error"],
+        "no spec matched"
+    );
+    let report = run_specs(&mock, &[]).await;
+    assert_eq!(report.exit_code(), 2);
+}
+
+#[tokio::test]
+async fn calls_before_the_when_step_do_not_satisfy_a_then() {
+    let mock = Mock::start().await;
+    // An agent call made during discovery, before `act`.
+    mock.add_call("node01", "/usr/sbin/crm_mon -X", Some("crm-mon"));
+    let early = spec(
+        "Early call",
+        TWO_HOSTS_UP,
+        "  - act: failover\n",
+        "  - agent_called: { host: node01, command: crm_mon, within: 200ms, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&early]).await;
+    assert_eq!(report.exit_code(), 1, "{report:#?}");
+
+    // A call made after the action does.
+    mock.add_call_on_act("node01", "/usr/sbin/crm_mon -X");
+    let report = run_specs(&mock, &[&early]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+}
+
+#[test]
+fn within_and_every_are_rejected_in_when_steps() {
+    let err = Spec::parse("name: x\nscenario: s\nwhen:\n  - host: { name: node01, within: 5s }\n")
+        .unwrap_err();
+    let text = format!("{err:#}");
+    assert!(
+        text.contains("when step 1") && text.contains("within") && text.contains("`when`"),
+        "{text}"
+    );
+    let err = Spec::parse("name: x\nscenario: s\nwhen:\n  - cluster: { name: c, every: 1s }\n")
+        .unwrap_err();
+    assert!(format!("{err:#}").contains("every"));
 }
 
 #[tokio::test]

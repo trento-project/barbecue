@@ -6,7 +6,7 @@
 use super::model::{Phase, PlannedStep, Spec};
 use super::report::{Report, SpecResult, Status, StepResult, StepStatus};
 use super::steps::{self, Env, Fail, Scope};
-use crate::stack::{CallQuery, ControllerClient};
+use crate::stack::ControllerClient;
 use crate::trento::Trento;
 use serde_json::Value;
 use std::future::Future;
@@ -42,27 +42,43 @@ pub struct Runner<'a> {
     options: Options,
 }
 
+/// Why a step did not pass. `infra` marks a call to Trento or the controller that failed.
+#[derive(Debug)]
+pub struct StepError {
+    pub message: String,
+    pub infra: bool,
+}
+
 /// Repeats `attempt` until it passes, fails for good, or `within` is over. There is no fixed
 /// sleep: a passing attempt returns at once. The error is the last reason.
 pub async fn eventually<F, Fut>(
     within: Duration,
     every: Duration,
     mut attempt: F,
-) -> Result<(), String>
+) -> Result<(), StepError>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<(), Fail>>,
 {
     let start = Instant::now();
     loop {
-        let reason = match attempt().await {
+        let (reason, infra) = match attempt().await {
             Ok(()) => return Ok(()),
-            Err(Fail::Fatal(message)) => return Err(message),
-            Err(Fail::Retry(message)) => message,
+            Err(Fail::Fatal(message)) => {
+                return Err(StepError {
+                    message,
+                    infra: false,
+                });
+            }
+            Err(Fail::Retry(message)) => (message, false),
+            Err(Fail::Infra(message)) => (message, true),
         };
         let elapsed = start.elapsed();
         if elapsed >= within {
-            return Err(format!("{reason} (after {})", human(elapsed)));
+            return Err(StepError {
+                message: format!("{reason} (after {})", human(elapsed)),
+                infra,
+            });
         }
         tokio::time::sleep(every.min(within - elapsed)).await;
     }
@@ -118,7 +134,11 @@ impl<'a> Runner<'a> {
                 break;
             }
         }
-        Report::new(results, millis(start.elapsed()))
+        let mut report = Report::new(results, millis(start.elapsed()));
+        if report.specs.is_empty() {
+            report.error = Some("no spec matched".into());
+        }
+        report
     }
 
     pub async fn run_spec(&self, file: &str, spec: &Spec) -> SpecResult {
@@ -178,13 +198,13 @@ impl<'a> Runner<'a> {
             let outcome = self.execute(&env, scope, planned_step).await;
             let (step_status, message) = match outcome {
                 Ok(()) => (StepStatus::Passed, None),
-                Err(message) if planned_step.phase == Phase::Then => {
+                Err(e) if planned_step.phase == Phase::Then && !e.infra => {
                     status = Status::Failed;
-                    (StepStatus::Failed, Some(message))
+                    (StepStatus::Failed, Some(e.message))
                 }
-                Err(message) => {
+                Err(e) => {
                     status = Status::Broken;
-                    (StepStatus::Broken, Some(message))
+                    (StepStatus::Broken, Some(e.message))
                 }
             };
             steps.push(result(
@@ -234,15 +254,9 @@ impl<'a> Runner<'a> {
             .await
             .map_err(|e| format!("reading the hosts from the controller: {e:#}"))?;
         // The agents of the new identities start after the reset: count their calls only.
-        let baseline = self
-            .controller
-            .calls(&CallQuery::default())
+        let baseline = steps::max_call_seq(self.controller)
             .await
-            .map_err(|e| format!("reading the calls from the controller: {e:#}"))?
-            .iter()
-            .map(|c| c.seq)
-            .max()
-            .unwrap_or(0);
+            .map_err(|e| format!("reading the calls from the controller: {e:#}"))?;
         let scope = Scope::new(salt.to_string(), hosts, state.model, baseline);
         eventually(self.options.setup_timeout, self.options.setup_every, || async {
             let found = steps::registered_hosts(env, &scope).await?;
@@ -261,7 +275,7 @@ impl<'a> Runner<'a> {
             }
         })
         .await
-        .map_err(|e| format!("waiting for the hosts of the spec: {e}"))?;
+        .map_err(|e| format!("waiting for the hosts of the spec: {}", e.message))?;
         Ok(scope)
     }
 
@@ -271,7 +285,17 @@ impl<'a> Runner<'a> {
         env: &Env<'_>,
         scope: &Scope,
         planned: &PlannedStep,
-    ) -> Result<(), String> {
+    ) -> Result<(), StepError> {
+        if planned.phase == Phase::When {
+            // Count only the calls the event causes.
+            let seq = steps::max_call_seq(self.controller)
+                .await
+                .map_err(|e| StepError {
+                    message: format!("reading the calls from the controller: {e:#}"),
+                    infra: true,
+                })?;
+            scope.set_call_baseline(seq);
+        }
         let (within, every) = if planned.step.is_assertion() {
             (planned.within, planned.every)
         } else {
