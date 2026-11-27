@@ -251,7 +251,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let infos = controller.hosts().await?;
     let wanted: BTreeSet<String> = infos.iter().map(|h| h.agent_id.clone()).collect();
     progress(format!("waiting for {} hosts to register", wanted.len()));
-    let registered = wait_registered(&trento, &wanted, timeout).await?;
+    let registered = wait_registered(&trento, &wanted, timeout, Duration::from_secs(3)).await?;
 
     let report = UpReport {
         project: info.project.clone(),
@@ -308,32 +308,42 @@ async fn wait_ready(trento: &Trento, timeout: Duration) -> Result<()> {
     Ok(())
 }
 
-/// Polls `GET /api/v1/hosts` until every wanted agent ID is there.
+/// Polls `GET /api/v1/hosts` until every wanted agent ID is there. A failed request counts
+/// as "not yet"; the last error goes into the timeout message.
 async fn wait_registered(
     trento: &Trento,
     wanted: &BTreeSet<String>,
     timeout: Duration,
+    every: Duration,
 ) -> Result<BTreeSet<String>> {
     let deadline = Instant::now() + timeout;
+    let mut found = BTreeSet::new();
     loop {
-        let ids: BTreeSet<String> = trento
-            .hosts()
-            .await?
-            .iter()
-            .filter_map(|h| h.get("id").and_then(Value::as_str).map(str::to_string))
-            .collect();
-        let found: BTreeSet<String> = wanted.intersection(&ids).cloned().collect();
-        if found.len() == wanted.len() {
-            return Ok(found);
-        }
+        let last_error = match trento.hosts().await {
+            Ok(hosts) => {
+                let ids: BTreeSet<String> = hosts
+                    .iter()
+                    .filter_map(|h| h.get("id").and_then(Value::as_str).map(str::to_string))
+                    .collect();
+                found = wanted.intersection(&ids).cloned().collect();
+                if found.len() == wanted.len() {
+                    return Ok(found);
+                }
+                None
+            }
+            Err(e) => Some(e),
+        };
         if Instant::now() >= deadline {
             let missing: Vec<&String> = wanted.difference(&found).collect();
+            let cause = last_error
+                .map(|e| format!(" (last error: {e:#})"))
+                .unwrap_or_default();
             bail!(
-                "hosts {missing:?} did not register within {}s; see `docker compose logs` of the fake hosts",
+                "hosts {missing:?} did not register within {}s{cause}; see `docker compose logs` of the fake hosts",
                 timeout.as_secs()
             );
         }
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        tokio::time::sleep(every).await;
     }
 }
 
@@ -360,6 +370,89 @@ mod tests {
         // A later rpm stack must not ship a stale binary in its build context.
         stage_agent_file(&stack, &AgentSource::Rpm).unwrap();
         assert!(!staged.exists());
+    }
+
+    /// One failed `GET /api/v1/hosts` must not end the wait: web may restart or hiccup.
+    #[tokio::test]
+    async fn wait_registered_tolerates_transient_errors() {
+        use axum::Json;
+        use axum::http::StatusCode;
+        use axum::routing::{get, post};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let router = axum::Router::new()
+            .route(
+                "/api/session",
+                post(|| async { Json(serde_json::json!({ "access_token": "tok" })) }),
+            )
+            .route(
+                "/api/v1/hosts",
+                get(move || {
+                    let n = seen.fetch_add(1, Ordering::SeqCst);
+                    async move {
+                        if n == 0 {
+                            Err(StatusCode::BAD_GATEWAY)
+                        } else {
+                            Ok(Json(serde_json::json!([{ "id": "a1" }, { "id": "b2" }])))
+                        }
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        let mut trento = Trento::new(&base).unwrap();
+        trento.login("admin", "Pa55wOrdX").await.unwrap();
+        let wanted = BTreeSet::from(["a1".to_string(), "b2".to_string()]);
+        let found = wait_registered(
+            &trento,
+            &wanted,
+            Duration::from_secs(5),
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap();
+        assert_eq!(found, wanted);
+        assert!(calls.load(Ordering::SeqCst) >= 2);
+    }
+
+    #[tokio::test]
+    async fn wait_registered_names_the_last_error_at_the_deadline() {
+        use axum::Json;
+        use axum::http::StatusCode;
+        use axum::routing::{get, post};
+
+        let router = axum::Router::new()
+            .route(
+                "/api/session",
+                post(|| async { Json(serde_json::json!({ "access_token": "tok" })) }),
+            )
+            .route(
+                "/api/v1/hosts",
+                get(|| async { Err::<Json<serde_json::Value>, _>(StatusCode::BAD_GATEWAY) }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        let mut trento = Trento::new(&base).unwrap();
+        trento.login("admin", "Pa55wOrdX").await.unwrap();
+        let wanted = BTreeSet::from(["a1".to_string()]);
+        let error = wait_registered(
+            &trento,
+            &wanted,
+            Duration::from_millis(300),
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("a1"), "{error}");
+        assert!(error.contains("502"), "{error}");
     }
 
     #[test]
