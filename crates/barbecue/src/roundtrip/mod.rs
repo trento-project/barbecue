@@ -541,6 +541,15 @@ fn present(value: Option<&Value>) -> Option<&Value> {
     value.filter(|v| !v.is_null())
 }
 
+/// An empty list or map.
+fn is_empty(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.is_empty(),
+        Value::Object(map) => map.is_empty(),
+        _ => false,
+    }
+}
+
 /// The text a scalar compares as, for the `text` rules.
 fn as_text(value: &Value) -> String {
     match value {
@@ -577,6 +586,8 @@ impl Comparison<'_> {
         let (fixture, collected) = (present(fixture), present(collected));
         match (fixture, collected) {
             (None, None) => {}
+            // Go writes a nil slice or map as null; an older agent may send [] or {}.
+            (None, Some(value)) | (Some(value), None) if is_empty(value) => {}
             (Some(Value::Object(f)), Some(Value::Object(c))) => {
                 // Keys that only the collected payload has are newer agent fields.
                 for (key, value) in f {
@@ -594,14 +605,14 @@ impl Comparison<'_> {
                 for i in 0..f.len().max(c.len()) {
                     path.push(Segment::Index(i));
                     match (f.get(i), c.get(i)) {
-                        (Some(a), b) => self.diff(path, Some(a), b),
-                        // An item that only the collected list has.
-                        (None, Some(b)) => {
+                        (Some(a), Some(b)) => self.diff(path, Some(a), Some(b)),
+                        // An item that only one list has: the lengths differ, whatever the
+                        // item is.
+                        (a, b) => {
                             if !Rules::matches(&self.rules.ignore, self.discovery_type, path) {
-                                self.push(path, None, Some(b));
+                                self.push(path, a, b);
                             }
                         }
-                        (None, None) => {}
                     }
                     path.pop();
                 }

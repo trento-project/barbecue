@@ -335,3 +335,77 @@ fn the_json_report_carries_both_values() {
     assert_eq!(payload["differences"][0]["fixture"], "15-SP5");
     assert_eq!(payload["differences"][0]["collected"], "16.0");
 }
+
+/// Go writes a nil slice or map as null, and older agents may send `[]` or `{}` for the same
+/// "nothing". An empty list or map equals null or a missing key, both ways.
+#[test]
+fn an_empty_list_or_map_equals_null_or_a_missing_key() {
+    let mut collected = collected_as_fixtures();
+    let cluster = payload_mut(&mut collected, "vmangi02", "ha_cluster_discovery");
+    // The fixture has null here.
+    cluster["Crmmon"]["Groups"] = json!([]);
+    cluster["Cib"]["Configuration"]["Constraints"]["RscLocations"] = json!([]);
+    let saptune = payload_mut(&mut collected, "vmangi02", "saptune_discovery");
+    // The fixture has [] here.
+    saptune["status"]["result"]
+        .as_object_mut()
+        .unwrap()
+        .remove("Notes enabled additionally");
+    let cloud = payload_mut(&mut collected, "vmangi02", "cloud_discovery");
+    // The fixture has {} for both.
+    cloud["Metadata"]["compute"]["plan"] = Value::Null;
+    cloud["Metadata"]["network"]["interface"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("ipv6");
+    let report = compare(&collected);
+    assert_eq!(report.exit_code(), 0, "{}", report.text());
+}
+
+/// The rule covers empty values only: a full list against null still differs, and an
+/// empty fixture map against a full one still ignores the new keys.
+#[test]
+fn only_empty_values_equal_null() {
+    let mut collected = collected_as_fixtures();
+    payload_mut(&mut collected, "vmangi02", "ha_cluster_discovery")["Crmmon"]["Clones"] =
+        Value::Null;
+    let report = compare(&collected);
+    let paths: Vec<&str> = report
+        .payloads
+        .iter()
+        .flat_map(|p| p.differences.iter().map(|d| d.path.as_str()))
+        .collect();
+    assert_eq!(paths, ["$.Crmmon.Clones"]);
+
+    let mut collected = collected_as_fixtures();
+    payload_mut(&mut collected, "vmangi02", "cloud_discovery")["Metadata"]["compute"]["plan"] =
+        json!({ "name": "sles-sap" });
+    assert_eq!(compare(&collected).exit_code(), 0);
+}
+
+/// A list that is one item shorter differs, also when the missing item is empty.
+#[test]
+fn a_missing_empty_list_item_is_a_difference() {
+    let mut fixtures = fixtures();
+    let host = fixtures
+        .iter_mut()
+        .find(|f| f.agent_id == VMANGI02 && f.discovery_type == "host_discovery")
+        .unwrap();
+    host.payload["systemd_units"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([]));
+    let report = roundtrip::compare(
+        &Rules::shipped(),
+        &fixtures,
+        &stack_hosts(),
+        &collected_as_fixtures(),
+    )
+    .unwrap();
+    let paths: Vec<&str> = report
+        .payloads
+        .iter()
+        .flat_map(|p| p.differences.iter().map(|d| d.path.as_str()))
+        .collect();
+    assert_eq!(paths, ["$.systemd_units[1]"]);
+}

@@ -15,6 +15,10 @@
 #   that the older agents of the fixtures did not send (for example prometheus_targets).
 # - A null value and a missing key are equal. Go writes nil as null, or leaves the key out
 #   when the field has `omitempty`.
+# - An empty list or map equals null or a missing key, both ways. Go writes a nil slice or
+#   map as null, and an older agent may send [] or {} for the same empty value. This holds
+#   for empty values only: a full list against null is a difference, and a list item that
+#   only one side has is a difference, empty or not.
 
 # Values the comparison skips, with everything below them.
 ignore:
