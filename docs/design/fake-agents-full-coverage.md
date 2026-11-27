@@ -44,9 +44,11 @@ Nelson chose A.
 - The round-trip ignores these fields. The docs give the reason for each one.
   - `arch`. The agent reads it with the uname syscall.
   - The container's own eth0 address and the loopback entries.
+  - IPv6 link-local addresses (the kernel derives them from the MAC) and fixture values that are not IP addresses.
   - IDs that the agent derives with md5 from data that a fixture does not carry.
   - Timestamps and `agent_version`.
   - Fields that agent 3.2.0 sends and an older fixture agent did not send, and the reverse.
+- Specs can assert the round-trip. A spec with `stack: collector` runs on a stack from `barbecue up --collector`. Its setup waits for one host payload of every host instead of the Trento registration. The `then` step `payloads_match: { fixture: <dir>, types: [<discovery types>], within: <duration> }` compares the collected payloads with the fixture folder, with the same rules as `barbecue roundtrip`. A relative folder is relative to the spec file. Steps that ask Trento are not allowed in such a spec, and `barbecue test` needs no Trento login on a collector stack. A spec on the other kind of stack is broken. `barbecue roundtrip --types` limits the comparison in the same way.
 - Host names and FQDNs come from compose. IP addresses, cluster virtual IPs included, come from fakehost, which adds them inside the container network namespace (capability `NET_ADMIN`, container scope only).
 - Cloud metadata: fakehost binds `169.254.169.254` inside the container and forwards the requests to the controller.
 

@@ -3,10 +3,12 @@
 
 //! Runs `trento-agent start` and keeps it running.
 
+use crate::launch::Launch;
 use crate::mask::mask_url_passwords;
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
@@ -27,15 +29,30 @@ enum Msg {
 pub struct Supervisor {
     tx: mpsc::UnboundedSender<Msg>,
     task: JoinHandle<()>,
+    launch: Arc<Mutex<Launch>>,
 }
 
 impl Supervisor {
+    /// Runs `<bin> start`.
+    #[cfg(test)]
     pub fn spawn(bin: String) -> Supervisor {
+        Supervisor::spawn_with(bin, Launch::default())
+    }
+
+    /// Runs `<bin>` with the arguments and the environment of `launch`.
+    pub fn spawn_with(bin: String, launch: Launch) -> Supervisor {
         let (tx, rx) = mpsc::unbounded_channel();
+        let launch = Arc::new(Mutex::new(launch));
         Supervisor {
             tx,
-            task: tokio::spawn(supervise(bin, rx)),
+            task: tokio::spawn(supervise(bin, launch.clone(), rx)),
+            launch,
         }
+    }
+
+    /// The launch of the next start. It does not restart the agent.
+    pub fn set_launch(&self, launch: Launch) {
+        *self.launch.lock().unwrap_or_else(|e| e.into_inner()) = launch;
     }
 
     /// Restarts the agent so it reads its files again.
@@ -50,7 +67,7 @@ impl Supervisor {
     }
 }
 
-async fn supervise(bin: String, mut rx: mpsc::UnboundedReceiver<Msg>) {
+async fn supervise(bin: String, launch: Arc<Mutex<Launch>>, mut rx: mpsc::UnboundedReceiver<Msg>) {
     loop {
         // A restart that arrived before this start is moot: the new process reads fresh files.
         // A stop is never moot.
@@ -59,8 +76,10 @@ async fn supervise(bin: String, mut rx: mpsc::UnboundedReceiver<Msg>) {
                 return;
             }
         }
+        let Launch { args, env } = launch.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let spawned = Command::new(&bin)
-            .arg("start")
+            .args(args)
+            .envs(env)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -143,6 +162,7 @@ async fn forward(stream: impl AsyncRead + Unpin) {
 #[cfg(test)]
 mod tests {
     use super::{Supervisor, forwarded};
+    use crate::launch::Launch;
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
@@ -153,6 +173,59 @@ mod tests {
             "[agent] factsEngineService=amqp://trento:***@rabbitmq:5672/vhost"
         );
         assert_eq!(forwarded(b"plain line\r\n"), "[agent] plain line");
+    }
+
+    fn lines(path: &std::path::Path) -> Vec<String> {
+        std::fs::read_to_string(path)
+            .map(|s| s.lines().map(str::to_string).collect())
+            .unwrap_or_default()
+    }
+
+    async fn wait_lines(path: &std::path::Path, n: usize) -> Vec<String> {
+        for _ in 0..100 {
+            if lines(path).len() >= n {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        lines(path)
+    }
+
+    #[tokio::test]
+    async fn each_start_uses_the_current_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("agent.log");
+        let agent = dir.path().join("agent.sh");
+        std::fs::write(
+            &agent,
+            format!(
+                "#!/bin/sh\necho \"$* HOST_PROC=${{HOST_PROC:-unset}}\" >> {}\nexec sleep 600\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let first = Launch {
+            args: vec!["start".into(), "--force-agent-id".into(), "id-1".into()],
+            env: vec![("HOST_PROC".into(), "/p".into())],
+        };
+        let sup = Supervisor::spawn_with(agent.to_string_lossy().into_owned(), first);
+        assert_eq!(
+            wait_lines(&log, 1).await,
+            ["start --force-agent-id id-1 HOST_PROC=/p"]
+        );
+        sup.set_launch(Launch::default());
+        sup.restart();
+        assert_eq!(
+            wait_lines(&log, 2).await,
+            [
+                "start --force-agent-id id-1 HOST_PROC=/p",
+                "start HOST_PROC=unset"
+            ]
+        );
+        tokio::time::timeout(Duration::from_secs(15), sup.stop())
+            .await
+            .expect("stop() never completed");
     }
 
     #[tokio::test]

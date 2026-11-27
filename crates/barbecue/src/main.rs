@@ -44,6 +44,8 @@ enum Command {
     Coverage(cli::coverage::CoverageArgs),
     /// Compare the payloads the agents sent (collector mode) with a fixture folder.
     Roundtrip(cli::roundtrip::RoundtripArgs),
+    /// Turn a photofinish fixture folder into a scenario folder.
+    Import(cli::import::ImportArgs),
     /// Query the Trento web API of the stack with its admin credentials.
     Trento(cli::trento::TrentoArgs),
 }
@@ -139,6 +141,7 @@ async fn main() -> Result<()> {
         Command::Calls(args) => cli::calls::run(args).await,
         Command::Tui(args) => barbecue::tui::run(args).await,
         Command::Trento(args) => cli::trento::run(args).await,
+        Command::Import(args) => cli::import::run(args),
         Command::Test(args) => match cli::test::run(args).await {
             Ok(code) => std::process::exit(code),
             Err(e) => {

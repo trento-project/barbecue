@@ -1,0 +1,315 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! `barbecue import`: photofinish fixtures (discovery payloads of web 3.2.0) back to a
+//! scenario whose agent inputs make the real agent 3.2.0 send the same payloads again.
+//!
+//! Each mapping follows `.superpowers/sdd/fake-agents/research-payload-map.md`, checked
+//! against the agent sources. Where the agent transforms a value, the model holds an input
+//! that gives the same output. A value that no input can give is a [`Note`].
+
+mod cloud;
+mod host;
+mod packages;
+
+pub use cloud::{NO_PROVIDER, cloud_discovery};
+pub use host::host_discovery;
+pub use packages::{saptune_discovery, subscription_discovery};
+
+use crate::roundtrip::{self, Fixture};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Map, Value, json};
+use serde_yaml_ng::Mapping;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// A payload value that no input of the model reproduces, with the reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    /// The path in the payload, as the round-trip report writes it.
+    pub path: String,
+    pub reason: String,
+}
+
+/// What one payload adds to its host model.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Mapped {
+    /// Top-level keys of the host.
+    pub host: Map<String, Value>,
+    pub notes: Vec<Note>,
+}
+
+/// The first host IP: hosts take the lower half of the default stack subnet in file order,
+/// as in `scenarios/hana-scale-up`. The controller moves them into the subnet of the stack.
+const FIRST_HOST_IP: [u8; 4] = [172, 31, 0, 11];
+
+/// The order of the keys of an imported host.
+const HOST_KEYS: &[&str] = &[
+    "name",
+    "ip",
+    "agent",
+    "hardware",
+    "os",
+    "network",
+    "units",
+    "cloud",
+    "subscription",
+    "packages",
+    "saptune",
+];
+
+const SPDX: &str =
+    "# SPDX-FileCopyrightText: SUSE LLC\n# SPDX-License-Identifier: GPL-3.0-or-later\n";
+
+/// The three files of an imported scenario folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Imported {
+    pub scenario: String,
+    pub actions: String,
+    pub tui: String,
+}
+
+/// A fixture that this import does not map yet.
+struct Skipped {
+    file: String,
+    discovery_type: String,
+}
+
+fn file_name(fixture: &Fixture) -> String {
+    fixture
+        .file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Imports every fixture of `dir`. The scenario name is `name`, or else the folder name.
+pub fn import_dir(dir: &Path, name: Option<&str>) -> Result<Imported> {
+    let fixtures = roundtrip::load_fixtures(dir)?;
+    let folder = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = name.map_or_else(|| folder.clone(), str::to_string);
+    ensure!(!name.is_empty(), "the scenario needs a name: use --name");
+    import_fixtures(&fixtures, &folder, &name)
+}
+
+/// Imports the host-level payloads of `fixtures`, one host per agent with a host payload, in
+/// file order. `source` names the fixture folder in the header.
+pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result<Imported> {
+    let mut hosts: Vec<Map<String, Value>> = Vec::new();
+    let mut host_of_agent: BTreeMap<&str, (usize, String)> = BTreeMap::new();
+    let mut notes: Vec<String> = Vec::new();
+    let mut skipped: Vec<Skipped> = Vec::new();
+
+    for fixture in fixtures
+        .iter()
+        .filter(|f| f.discovery_type == "host_discovery")
+    {
+        let mapped = host_discovery(&fixture.payload)
+            .with_context(|| format!("importing {}", fixture.file.display()))?;
+        let hostname = mapped.host["name"].as_str().unwrap_or_default().to_string();
+        if let Some((_, other)) = host_of_agent.values().find(|(_, h)| *h == hostname) {
+            bail!(
+                "{} names host {hostname:?}, which another agent of the folder has too ({other}); \
+                 one container cannot have two agents",
+                fixture.file.display()
+            );
+        }
+        let index = hosts.len();
+        let last = u8::try_from(usize::from(FIRST_HOST_IP[3]) + index)
+            .ok()
+            .filter(|n| *n < 128)
+            .context("too many hosts for the lower half of the stack subnet")?;
+        let ip = format!(
+            "{}.{}.{}.{last}",
+            FIRST_HOST_IP[0], FIRST_HOST_IP[1], FIRST_HOST_IP[2]
+        );
+        let mut host = mapped.host;
+        host.insert("ip".into(), json!(ip));
+        let agent = host
+            .entry("agent")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .context("agent is a map")?;
+        agent.insert("force_id".into(), json!(fixture.agent_id));
+        notes.extend(note_lines(
+            &hostname,
+            &fixture.discovery_type,
+            &mapped.notes,
+        ));
+        hosts.push(host);
+        host_of_agent.insert(&fixture.agent_id, (index, hostname));
+    }
+
+    for fixture in fixtures
+        .iter()
+        .filter(|f| f.discovery_type != "host_discovery")
+    {
+        let mapping: Option<fn(&Value) -> Result<Mapped>> = match fixture.discovery_type.as_str() {
+            "cloud_discovery" => Some(cloud_discovery),
+            "subscription_discovery" => Some(subscription_discovery),
+            "saptune_discovery" => Some(saptune_discovery),
+            _ => None,
+        };
+        let Some((index, hostname)) = host_of_agent.get(fixture.agent_id.as_str()) else {
+            bail!(
+                "agent {} ({}) has no host_discovery file: the import takes the host name from it",
+                fixture.agent_id,
+                fixture.file.display()
+            );
+        };
+        let Some(mapping) = mapping else {
+            skipped.push(Skipped {
+                file: file_name(fixture),
+                discovery_type: fixture.discovery_type.clone(),
+            });
+            continue;
+        };
+        let mapped = mapping(&fixture.payload)
+            .with_context(|| format!("importing {}", fixture.file.display()))?;
+        notes.extend(note_lines(hostname, &fixture.discovery_type, &mapped.notes));
+        hosts[*index].extend(mapped.host);
+    }
+
+    let mut model = Mapping::new();
+    model.insert("name".into(), name.into());
+    let ordered_hosts = hosts
+        .iter()
+        .cloned()
+        .map(|h| ordered(h).map(serde_yaml_ng::Value::Mapping))
+        .collect::<Result<Vec<_>>>()?;
+    model.insert(
+        "hosts".into(),
+        serde_yaml_ng::Value::Sequence(ordered_hosts),
+    );
+    let scenario = format!(
+        "{}{}",
+        header(source, &skipped, &notes),
+        serde_yaml_ng::to_string(&model)?
+    );
+    Ok(Imported {
+        scenario,
+        actions: format!(
+            "{SPDX}\n# Named patches of this scenario (see scenarios/hana-scale-up/actions.yaml).\n\
+             # `barbecue import` writes none yet.\n"
+        ),
+        tui: tui_rows(&hosts)?,
+    })
+}
+
+/// The host keys in `HOST_KEYS` order, then any other key in name order.
+fn ordered(mut host: Map<String, Value>) -> Result<Mapping> {
+    let mut out = Mapping::new();
+    for key in HOST_KEYS {
+        if let Some(value) = host.remove(*key) {
+            out.insert((*key).into(), serde_yaml_ng::to_value(&value)?);
+        }
+    }
+    for (key, value) in host {
+        out.insert(key.into(), serde_yaml_ng::to_value(&value)?);
+    }
+    Ok(out)
+}
+
+fn note_lines(host: &str, discovery_type: &str, notes: &[Note]) -> Vec<String> {
+    notes
+        .iter()
+        .map(|n| format!("{host} {discovery_type} {}: {}", n.path, n.reason))
+        .collect()
+}
+
+/// Comment lines of at most about 96 columns: `first` starts the first line, `rest` the
+/// others.
+fn comment(text: &str, first: &str, rest: &str) -> String {
+    let mut out = String::new();
+    let mut line = first.to_string();
+    for word in text.split_whitespace() {
+        if line.len() + word.len() + 1 > 96 && line.trim_end().len() > rest.trim_end().len() {
+            out.push_str(line.trim_end());
+            out.push('\n');
+            line = rest.to_string();
+        }
+        if !line.ends_with(' ') {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    out.push_str(line.trim_end());
+    out.push('\n');
+    out
+}
+
+fn header(source: &str, skipped: &[Skipped], notes: &[String]) -> String {
+    let mut out = format!("{SPDX}\n");
+    out.push_str(&comment(
+        &format!(
+            "Imported by `barbecue import` from the photofinish fixture folder {source}. \
+             Import it again rather than edit it by hand."
+        ),
+        "#",
+        "#",
+    ));
+    out.push_str("#\n");
+    out.push_str(&comment(
+        "Each host keeps the agent ID of its fixture (agent.force_id) and holds the inputs \
+         that agent 3.2.0 reads. `barbecue roundtrip --fixture <folder>` compares the payloads \
+         of the real agent with the fixtures.",
+        "#",
+        "#",
+    ));
+    if !skipped.is_empty() {
+        out.push_str("#\n# TODO (import phase 2b): payloads that this import does not map yet:\n");
+        for s in skipped {
+            out.push_str(&format!("# - {} ({})\n", s.file, s.discovery_type));
+        }
+    }
+    if !notes.is_empty() {
+        out.push_str("#\n# Not reproducible, so the round-trip shows these differences:\n");
+        for note in notes {
+            out.push_str(&comment(note, "# -", "#  "));
+        }
+    }
+    out.push('\n');
+    out
+}
+
+/// The key state rows of `barbecue tui`: the provider and the saptune version of each host.
+fn tui_rows(hosts: &[Map<String, Value>]) -> Result<String> {
+    let mut rows = Vec::new();
+    for host in hosts {
+        let name = host.get("name").and_then(Value::as_str).unwrap_or_default();
+        if host.contains_key("cloud") {
+            rows.push(json!({ "label": format!("{name} provider"), "path": format!("hosts[name={name}].cloud.provider") }));
+        }
+        let saptune = host
+            .get("packages")
+            .and_then(|p| p.get("saptune"))
+            .is_some();
+        if saptune {
+            rows.push(json!({ "label": format!("{name} saptune"), "path": format!("hosts[name={name}].packages.saptune.version") }));
+        }
+    }
+    let mut out = format!(
+        "{SPDX}\n# The rows of the key state panel of `barbecue tui`: a label and a path into the model.\n"
+    );
+    if !rows.is_empty() {
+        out.push_str(&serde_yaml_ng::to_string(&rows)?);
+    }
+    Ok(out)
+}
+
+/// Writes the three files into `out`, which may exist.
+pub fn write(out: &Path, imported: &Imported) -> Result<()> {
+    std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
+    for (file, text) in [
+        ("scenario.yaml", &imported.scenario),
+        ("actions.yaml", &imported.actions),
+        ("tui.yaml", &imported.tui),
+    ] {
+        let path = out.join(file);
+        std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+    }
+    Ok(())
+}

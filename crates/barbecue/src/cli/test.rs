@@ -6,6 +6,9 @@
 //! Progress goes to stderr. The report goes to stdout: text for people, or one JSON
 //! document with `--json`. Exit code 0: every spec passed. 1: a `then` failed. 2: a spec is
 //! broken (its `given` failed) or the run could not start.
+//!
+//! On a collector stack (`barbecue up --collector`) there is no Trento server to log in to:
+//! the specs need `stack: collector`, and the others are broken.
 
 use super::{ProjectArg, progress};
 use crate::spec::model::Spec;
@@ -59,6 +62,22 @@ pub async fn run(args: TestArgs) -> Result<i32> {
     let stack = StackDir::open(&args.project.project)?;
     let info = stack.read_info()?;
     let controller = stack.controller()?;
+    let options = Options {
+        setup_timeout: Duration::from_secs(args.setup_timeout),
+        fail_fast: args.fail_fast,
+        filter: args.filter.clone(),
+        progress: true,
+        ..Options::default()
+    };
+    if info.collector && args.server_url.is_none() {
+        progress(format!(
+            "running {} specs on the collector stack {}",
+            specs.len(),
+            args.project.project
+        ));
+        let report = Runner::collector(&controller, options).run(specs).await;
+        return finish(&args, &report);
+    }
     let server_url = args
         .server_url
         .clone()
@@ -82,21 +101,18 @@ pub async fn run(args: TestArgs) -> Result<i32> {
         "running {} specs against {server_url}",
         specs.len()
     ));
-    let options = Options {
-        setup_timeout: Duration::from_secs(args.setup_timeout),
-        fail_fast: args.fail_fast,
-        filter: args.filter.clone(),
-        progress: true,
-        ..Options::default()
-    };
     let report = Runner::new(&controller, &trento, options).run(specs).await;
+    finish(&args, &report)
+}
 
+/// Writes the reports and gives the exit code.
+fn finish(args: &TestArgs, report: &crate::spec::report::Report) -> Result<i32> {
     if let Some(path) = &args.junit {
         std::fs::write(path, report.junit())
             .with_context(|| format!("writing {}", path.display()))?;
     }
     if args.json {
-        super::print_json(&report)?;
+        super::print_json(report)?;
     } else {
         let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
         print!("{}", report.text(color));

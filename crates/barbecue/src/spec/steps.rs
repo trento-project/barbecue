@@ -5,6 +5,7 @@
 //! hold yet; the runner repeats the attempt until `within` runs out.
 
 use super::model::{Fields, Matcher, Step, Target};
+use crate::roundtrip;
 use crate::stack::{CallQuery, ControllerClient, StatusError};
 use crate::trento::{OperationTarget, Trento};
 use barbecue_core::api::{CallRecord, HostInfo};
@@ -24,12 +25,15 @@ pub enum Fail {
     /// Trento or the controller did not answer as expected. Retried like `Retry`, but at the
     /// deadline the spec is broken, not failed: the run cannot be trusted.
     Infra(String),
+    /// The setup of the run is wrong, for example a fixture folder that the stack cannot
+    /// match. Not retried, and the spec is broken.
+    Broken(String),
 }
 
 impl Fail {
     pub fn message(&self) -> &str {
         match self {
-            Fail::Retry(m) | Fail::Fatal(m) | Fail::Infra(m) => m,
+            Fail::Retry(m) | Fail::Fatal(m) | Fail::Infra(m) | Fail::Broken(m) => m,
         }
     }
 }
@@ -186,7 +190,8 @@ fn decode_hex(text: &str) -> Option<Vec<u8>> {
 
 pub struct Env<'a> {
     pub controller: &'a ControllerClient,
-    pub trento: &'a Trento,
+    /// `None` on a collector stack, which has no Trento server.
+    pub trento: Option<&'a Trento>,
     /// How long `act` and `patch` wait for the hosts to apply the new files, and how often
     /// they look.
     pub sync_timeout: Duration,
@@ -195,6 +200,14 @@ pub struct Env<'a> {
     /// `start_checks` retries web's "no checks selected" answer, and how often they look.
     pub checks_timeout: Duration,
     pub checks_every: Duration,
+}
+
+impl<'a> Env<'a> {
+    fn trento(&self) -> Result<&'a Trento, Fail> {
+        self.trento.ok_or_else(|| {
+            Fail::Broken("this step asks Trento, and the stack has no Trento server".into())
+        })
+    }
 }
 
 /// A failed call to Trento or the controller.
@@ -242,7 +255,7 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
         }
         Step::Host { name, fields } => {
             let id = scope.host_id(name)?;
-            let hosts = io(env.trento.hosts().await)?;
+            let hosts = io(env.trento()?.hosts().await)?;
             let host = hosts
                 .iter()
                 .find(|h| h.get("id").and_then(Value::as_str) == Some(id))
@@ -251,7 +264,7 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
         }
         Step::Cluster { name, fields } => {
             let id = scope.cluster_id(name);
-            let clusters = io(env.trento.clusters().await)?;
+            let clusters = io(env.trento()?.clusters().await)?;
             let cluster = clusters
                 .iter()
                 .find(|c| c.get("id").and_then(Value::as_str) == Some(id.as_str()))
@@ -260,7 +273,7 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
         }
         Step::Database { sid, fields } => {
             let ours = scope.host_ids();
-            let databases = io(env.trento.databases().await)?;
+            let databases = io(env.trento()?.databases().await)?;
             let database = databases
                 .iter()
                 .find(|d| {
@@ -288,14 +301,14 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
         }
         Step::SelectChecks { cluster, checks } => {
             let id = scope.cluster_id(cluster);
-            io(env.trento.select_checks(&id, checks).await)?;
+            io(env.trento()?.select_checks(&id, checks).await)?;
             scope.remember_selected(cluster);
             wait_selected(env, cluster, &id, checks).await
         }
         Step::StartChecks { cluster } => {
             let id = scope.cluster_id(cluster);
             // The execution that exists now is the one a later read must not accept.
-            let before = io(env.trento.last_execution(&id).await)?
+            let before = io(env.trento()?.last_execution(&id).await)?
                 .as_ref()
                 .and_then(execution_id);
             start_selected(env, &id).await?;
@@ -360,7 +373,7 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
         } => {
             let (kind, id, key) = scope.target_id(target)?;
             let operation_id = io(env
-                .trento
+                .trento()?
                 .request_operation(kind, &id, operation, params)
                 .await)?;
             scope.operations().insert(key, operation_id);
@@ -373,7 +386,7 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
                 .get(&key)
                 .cloned()
                 .ok_or_else(|| fatal(format!("no operation was requested on {key}")))?;
-            let operation = io(env.trento.operation(&id).await)?
+            let operation = io(env.trento()?.operation(&id).await)?
                 .ok_or_else(|| retry(format!("wanda does not know operation {id} yet")))?;
             let actual = operation.get("result").and_then(Value::as_str);
             if actual == Some(result.as_str()) {
@@ -421,6 +434,7 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
                 )))
             }
         }
+        Step::PayloadsMatch { fixture, types } => payloads_match(env, scope, fixture, types).await,
         Step::NoUnmatchedCalls(expect) => {
             if !expect {
                 return Ok(());
@@ -455,12 +469,11 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
 /// running them in the background. Returns one message per cluster that failed.
 pub async fn deselect_checks(env: &Env<'_>, scope: &Scope) -> Vec<String> {
     let mut errors = Vec::new();
+    let Some(trento) = env.trento else {
+        return errors;
+    };
     for cluster in scope.selected() {
-        if let Err(e) = env
-            .trento
-            .select_checks(&scope.cluster_id(&cluster), &[])
-            .await
-        {
+        if let Err(e) = trento.select_checks(&scope.cluster_id(&cluster), &[]).await {
             errors.push(format!(
                 "deselecting the checks of cluster {cluster}: {e:#}"
             ));
@@ -475,7 +488,7 @@ async fn wait_selected(env: &Env<'_>, name: &str, id: &str, checks: &[String]) -
     let want: BTreeSet<&str> = checks.iter().map(String::as_str).collect();
     let start = Instant::now();
     loop {
-        let clusters = io(env.trento.clusters().await)?;
+        let clusters = io(env.trento()?.clusters().await)?;
         let reported = clusters
             .iter()
             .find(|c| c.get("id").and_then(Value::as_str) == Some(id))
@@ -506,7 +519,7 @@ async fn wait_selected(env: &Env<'_>, name: &str, id: &str, checks: &[String]) -
 async fn start_selected(env: &Env<'_>, id: &str) -> Result<(), Fail> {
     let start = Instant::now();
     loop {
-        match env.trento.request_checks_execution(id).await {
+        match env.trento()?.request_checks_execution(id).await {
             Ok(()) => return Ok(()),
             Err(e) if no_checks_selected(&e) && start.elapsed() < env.checks_timeout => {
                 tokio::time::sleep(env.checks_every).await;
@@ -522,6 +535,49 @@ fn no_checks_selected(error: &anyhow::Error) -> bool {
         e.status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
             && e.message.contains("No checks were selected")
     })
+}
+
+/// The payloads of the spec's hosts that the controller collected, against the fixtures of
+/// `types` in the folder (the comparison of `barbecue roundtrip`). Missing payloads and
+/// differences are retried: the agents send again on their next discovery.
+async fn payloads_match(
+    env: &Env<'_>,
+    scope: &Scope,
+    fixture: &std::path::Path,
+    types: &[String],
+) -> Result<(), Fail> {
+    if env.trento.is_some() {
+        return Err(Fail::Broken(
+            "payloads_match needs a collector stack (`barbecue up --collector`): on a stack with \
+             a Trento server the payloads go to web"
+                .into(),
+        ));
+    }
+    let broken = |e: anyhow::Error| Fail::Broken(format!("{e:#}"));
+    let fixtures = roundtrip::load_fixtures(fixture).map_err(broken)?;
+    let mapping = roundtrip::map_types_to_hosts(&fixtures, &scope.hosts, types).map_err(broken)?;
+    let collected = io(env.controller.collected().await)?;
+    let missing = roundtrip::missing(&roundtrip::wanted(&mapping), &collected);
+    if !missing.is_empty() {
+        let names: Vec<String> = missing
+            .iter()
+            .map(|(host, kind)| format!("{host} {kind}"))
+            .collect();
+        return Err(retry(format!("no payload yet for: {}", names.join(", "))));
+    }
+    let report = roundtrip::compare_types(
+        &roundtrip::Rules::shipped(),
+        &fixtures,
+        types,
+        &scope.hosts,
+        &collected,
+    )
+    .map_err(broken)?;
+    if report.differences == 0 {
+        Ok(())
+    } else {
+        Err(retry(report.text().trim_end().to_string()))
+    }
 }
 
 /// Waits until every host of the scenario has applied the files of `generation`. The hosts
@@ -552,7 +608,7 @@ async fn wait_synced(env: &Env<'_>, generation: u64) -> Result<(), Fail> {
 /// Trento's hosts that belong to this spec, by agent ID.
 pub async fn registered_hosts(env: &Env<'_>, scope: &Scope) -> Result<Vec<Value>, Fail> {
     let ours = scope.host_ids();
-    Ok(io(env.trento.hosts().await)?
+    Ok(io(env.trento()?.hosts().await)?
         .into_iter()
         .filter(|h| {
             h.get("id")
@@ -579,7 +635,7 @@ async fn new_execution(env: &Env<'_>, scope: &Scope, cluster: &str) -> Result<Va
         ))
     })?;
     let id = scope.cluster_id(cluster);
-    let last = io(env.trento.last_execution(&id).await)?.ok_or_else(|| {
+    let last = io(env.trento()?.last_execution(&id).await)?.ok_or_else(|| {
         retry(format!(
             "wanda has no execution for cluster {cluster} ({id}) yet"
         ))

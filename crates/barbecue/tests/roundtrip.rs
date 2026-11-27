@@ -33,6 +33,7 @@ fn stack_hosts() -> Vec<HostInfo> {
             agent_id: format!("00000000-0000-0000-0000-00000000000{i}"),
             sap_instances: vec![],
             synced_generation: None,
+            agent: Default::default(),
         })
         .collect()
 }
@@ -168,9 +169,6 @@ fn ignored_fields_give_exit_0() {
     let mut collected = collected_as_fixtures();
     let host = payload_mut(&mut collected, "vmangi01", "host_discovery");
     host["agent_version"] = json!("3.2.0");
-    host["cpu_count"] = json!(10);
-    host["socket_count"] = json!(2);
-    host["total_memory_mb"] = json!(7837);
     let cluster = payload_mut(&mut collected, "vmangi02", "ha_cluster_discovery");
     cluster["Id"] = json!("5f0d6e5e2ab1c8f43c3a8ef0b5e3e4a1");
     cluster["Crmmon"]["Summary"]["LastChange"]["Time"] = json!("Fri Nov 27 18:00:00 2026");
@@ -204,7 +202,9 @@ fn netmasks_compare_as_text() {
     host["netmasks"] = json!([8, 128, 16, 64]);
     let report = compare(&collected);
     assert_eq!(report.exit_code(), 1);
-    assert!(report.text().contains("$.netmasks[2]"), "{}", report.text());
+    // Loopback and invalid entries leave both sides first, so the kept 10.70.1.5/24 is
+    // item 0.
+    assert!(report.text().contains("$.netmasks[0]"), "{}", report.text());
 }
 
 /// The compose network gives each fake host one address. A fixture host never had it.
@@ -225,12 +225,20 @@ fn the_stack_address_of_a_host_is_not_a_difference() {
     assert_eq!(report.exit_code(), 0, "{}", report.text());
 }
 
+/// The crm_mon nodes of vmangi02 in reverse order.
+fn swap_crm_mon_nodes(collected: &mut [CollectedPayload]) {
+    let cluster = payload_mut(collected, "vmangi02", "ha_cluster_discovery");
+    cluster["Crmmon"]["Nodes"]
+        .as_array_mut()
+        .unwrap()
+        .swap(0, 1);
+}
+
 /// No list of agent 3.2.0 comes from a Go map, so every list keeps its order.
 #[test]
 fn list_order_counts() {
     let mut collected = collected_as_fixtures();
-    let host = payload_mut(&mut collected, "vmangi02", "host_discovery");
-    host["ip_addresses"] = json!(["::1", "127.0.0.1", "10.70.1.5", "82ef:e867:1dcc:8e1a:50a6"]);
+    swap_crm_mon_nodes(&mut collected);
     let report = compare(&collected);
     assert_eq!(report.exit_code(), 1);
     let paths: Vec<&str> = report
@@ -238,21 +246,65 @@ fn list_order_counts() {
         .iter()
         .flat_map(|p| p.differences.iter().map(|d| d.path.as_str()))
         .collect();
-    assert_eq!(paths, ["$.ip_addresses[0]", "$.ip_addresses[1]"]);
+    assert!(
+        paths.contains(&"$.Crmmon.Nodes[0].Name") && paths.contains(&"$.Crmmon.Nodes[1].Name"),
+        "{paths:?}"
+    );
 }
 
 /// A list the rules mark unordered compares as a set of items.
 #[test]
 fn an_unordered_list_ignores_the_order() {
     let rules = Rules::from_yaml(
-        "unordered:\n  - discovery_type: host_discovery\n    path: $.ip_addresses\n    reason: test\n",
+        "unordered:\n  - discovery_type: ha_cluster_discovery\n    path: $.Crmmon.Nodes\n    reason: test\n",
     )
     .unwrap();
     let mut collected = collected_as_fixtures();
-    let host = payload_mut(&mut collected, "vmangi02", "host_discovery");
-    host["ip_addresses"] = json!(["::1", "127.0.0.1", "10.70.1.5", "82ef:e867:1dcc:8e1a:50a6"]);
+    swap_crm_mon_nodes(&mut collected);
     let report = roundtrip::compare(&rules, &fixtures(), &stack_hosts(), &collected).unwrap();
     assert_eq!(report.exit_code(), 0, "{}", report.text());
+}
+
+/// fakehost fakes the hardware through HOST_PROC, so it counts.
+#[test]
+fn hardware_values_count() {
+    for key in ["cpu_count", "socket_count", "total_memory_mb"] {
+        let mut collected = collected_as_fixtures();
+        payload_mut(&mut collected, "vmangi01", "host_discovery")[key] = json!(64);
+        let report = compare(&collected);
+        assert_eq!(report.exit_code(), 1, "{key}");
+        assert!(
+            report.text().contains(&format!("$.{key}")),
+            "{}",
+            report.text()
+        );
+    }
+}
+
+/// Loopback addresses depend on the IPv6 setup of the container, link-local addresses on the
+/// MAC, and some fixtures hold an address that is not an IP (vmangi02). Both sides lose
+/// them, with the netmask at the same index.
+#[test]
+fn loopback_link_local_and_invalid_addresses_are_dropped_on_both_sides() {
+    let mut collected = collected_as_fixtures();
+    let host = payload_mut(&mut collected, "vmangi02", "host_discovery");
+    // The fixture: ["127.0.0.1", "::1", "10.70.1.5", "82ef:e867:1dcc:8e1a:50a6"].
+    host["ip_addresses"] = json!([
+        "127.0.0.1",
+        "172.31.8.12",
+        "10.70.1.5",
+        "fe80::42:acff:fe1f:80c"
+    ]);
+    host["netmasks"] = json!([8, 24, 24, 64]);
+    let report = compare(&collected);
+    assert_eq!(report.exit_code(), 0, "{}", report.text());
+
+    // The netmask of a kept address still counts.
+    let host = payload_mut(&mut collected, "vmangi02", "host_discovery");
+    host["netmasks"] = json!([8, 24, 16, 64]);
+    let report = compare(&collected);
+    assert_eq!(report.exit_code(), 1);
+    assert!(report.text().contains("$.netmasks[0]"), "{}", report.text());
 }
 
 #[test]
@@ -314,6 +366,9 @@ fn every_entry_of_the_shipped_rules_has_a_reason() {
     for entry in &rules.stack_address {
         assert!(!entry.reason.trim().is_empty(), "{entry:?}");
     }
+    for entry in &rules.drop_address {
+        assert!(!entry.reason.trim().is_empty(), "{entry:?}");
+    }
 }
 
 #[test]
@@ -360,6 +415,36 @@ fn an_empty_list_or_map_equals_null_or_a_missing_key() {
         .remove("ipv6");
     let report = compare(&collected);
     assert_eq!(report.exit_code(), 0, "{}", report.text());
+}
+
+/// An empty string is no value either. Agent 3.2.0 leaves out an empty Azure `tags`
+/// (`json:"tags,omitempty"`, internal/core/cloud/azure.go), and the hand-edited fixture of
+/// vmangi02 holds `"tags": ""`. The reverse holds too: a string field without omitempty
+/// sends "" where an older fixture has no key.
+#[test]
+fn an_empty_string_equals_null_or_a_missing_key() {
+    let mut collected = collected_as_fixtures();
+    let cloud = payload_mut(&mut collected, "vmangi02", "cloud_discovery");
+    assert_eq!(cloud["Metadata"]["compute"]["tags"], "");
+    cloud["Metadata"]["compute"]
+        .as_object_mut()
+        .unwrap()
+        .remove("tags");
+    // The fixture has no zone.
+    cloud["Metadata"]["compute"]["zone"] = json!("");
+    let report = compare(&collected);
+    assert_eq!(report.exit_code(), 0, "{}", report.text());
+
+    // A text against an empty string still differs.
+    let cloud = payload_mut(&mut collected, "vmangi02", "cloud_discovery");
+    cloud["Metadata"]["compute"]["tags"] = json!("env:prod");
+    let report = compare(&collected);
+    assert_eq!(report.exit_code(), 1);
+    assert!(
+        report.text().contains("$.Metadata.compute.tags"),
+        "{}",
+        report.text()
+    );
 }
 
 /// The rule covers empty values only: a full list against null still differs, and an

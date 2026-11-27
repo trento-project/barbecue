@@ -4,4 +4,4 @@
 {# The number at the end of a site name: Site1 -> 1. #}
 {% macro site_nr(site) %}{{ site | replace("Site", "") }}{% endmacro %}
 {# What `systemd-detect-virt` prints on a provider. saptune reports the same word. #}
-{% set virt = {"kvm": "kvm", "vmware": "vmware", "nutanix": "kvm", "aws": "amazon", "gcp": "google", "azure": "microsoft"} %}
+{% set virt = {"kvm": "kvm", "vmware": "vmware", "nutanix": "kvm", "aws": "amazon", "gcp": "google", "azure": "microsoft", "xen": "xen"} %}

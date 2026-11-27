@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The rows of the key state panel of `barbecue tui`: a label and a path into the model.
+- label: vmnwjava01 provider
+  path: hosts[name=vmnwjava01].cloud.provider
+- label: vmnwjava01 saptune
+  path: hosts[name=vmnwjava01].packages.saptune.version

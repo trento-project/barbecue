@@ -1,0 +1,16 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{# The fake /proc/stat of `host.hardware`. gopsutil v3.21.11 host.BootTime reads `btime`
+   (seconds since the epoch) when it does not see a container guest, and host.Info() fails
+   without this file. `boot_time` has a fixed default, so the answer stays deterministic. #}
+{% set cpus = host.hardware.cpus | default(1) %}
+cpu  0 0 0 0 0 0 0 0 0 0
+{% for i in range(cpus) %}
+cpu{{ i }} 0 0 0 0 0 0 0 0 0 0
+{% endfor %}
+intr 0
+ctxt 0
+btime {{ host.hardware.boot_time | default(1767225600) }}
+processes 1
+procs_running 1
+procs_blocked 0

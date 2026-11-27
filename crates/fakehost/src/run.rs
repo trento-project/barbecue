@@ -5,7 +5,7 @@
 
 use crate::ctl::{self, Ctl};
 use crate::supervise::Supervisor;
-use crate::{dbus, metadata, net, shim, soap, sync};
+use crate::{dbus, launch, metadata, net, shim, soap, sync};
 use anyhow::Result;
 use barbecue_core::api::HostInfo;
 use std::sync::Arc;
@@ -34,16 +34,7 @@ async fn main_loop() -> Result<()> {
     )?;
     println!("[fakehost] wrote /etc/trento/agent.yaml");
 
-    let info: HostInfo = retry("host info", || async {
-        let resp = ctl
-            .http
-            .get(ctl.host_url(""))
-            .send()
-            .await?
-            .error_for_status()?;
-        Ok(resp.json().await?)
-    })
-    .await;
+    let mut info: HostInfo = retry("host info", || host_info(&ctl)).await;
     for instance in &info.sap_instances {
         match soap::serve(&root, ctl.clone(), instance) {
             Ok(()) => println!("[fakehost] SAPControl socket for instance {instance}"),
@@ -81,7 +72,8 @@ async fn main_loop() -> Result<()> {
         }
     }
 
-    let agent = Supervisor::spawn(agent_bin);
+    // The fake /proc files come with the first sync, so the launch follows it.
+    let agent = Supervisor::spawn_with(agent_bin, agent_launch(&info, &root));
     let mut term = signal(SignalKind::terminate())?;
     let mut failures = 0u32;
     loop {
@@ -97,6 +89,12 @@ async fn main_loop() -> Result<()> {
                     net::sync(&ctl, &mut addresses, &mut network_error).await;
                     if files.identity_generation != identity {
                         identity = files.identity_generation;
+                        // A reset can bring other launch settings, such as another agent ID.
+                        match host_info(&ctl).await {
+                            Ok(new) => info = new,
+                            Err(e) => eprintln!("fakehost: host info: {e:#} (keeping the last launch settings)"),
+                        }
+                        agent.set_launch(agent_launch(&info, &root));
                         println!("[fakehost] identity changed, restarting the agent");
                         agent.restart();
                     }
@@ -115,6 +113,26 @@ async fn main_loop() -> Result<()> {
     }
     agent.stop().await;
     Ok(())
+}
+
+async fn host_info(ctl: &Ctl) -> Result<HostInfo> {
+    let resp = ctl
+        .http
+        .get(ctl.host_url(""))
+        .send()
+        .await?
+        .error_for_status()?;
+    Ok(resp.json().await?)
+}
+
+/// The launch of the agent from the host info, with a warning when the fake /proc folder is
+/// not complete on disk.
+fn agent_launch(info: &HostInfo, root: &std::path::Path) -> launch::Launch {
+    let (launch, warning) = launch::launch(&info.agent, root);
+    if let Some(warning) = warning {
+        eprintln!("fakehost: {warning}");
+    }
+    launch
 }
 
 fn backoff(failures: u32) -> Duration {
