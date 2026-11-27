@@ -8,7 +8,7 @@ use barbecue_core::identity::{authkey, cluster_id};
 use barbecue_core::model::{Patch, Scenario};
 use barbecue_core::patch::apply;
 use barbecue_core::render::Renderer;
-use barbecue_core::surface::World;
+use barbecue_core::surface::{Call, World};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
@@ -46,8 +46,13 @@ impl Fixture {
         }
     }
 
+    /// Applies a named action, expanded against the model of now, like the controller.
     fn act(mut self, action: &str) -> Fixture {
-        let patches: Vec<Patch> = self.scenario.actions[action].clone();
+        let patches = self
+            .scenario
+            .action_patches(action, &self.model)
+            .unwrap()
+            .unwrap_or_else(|| panic!("no action {action:?}"));
         for p in &patches {
             apply(&mut self.model, p).unwrap();
         }
@@ -58,6 +63,7 @@ impl Fixture {
         World {
             rules: &self.scenario.rules,
             renderer: &self.renderer,
+            library: &self.scenario.library,
             model: &self.model,
             counters: &self.counters,
         }
@@ -68,26 +74,31 @@ impl Fixture {
         let argv: Vec<String> = argv.iter().map(ToString::to_string).collect();
         let world = self.world();
         let rule = world
-            .rules
-            .match_command(host, &argv, user)
+            .find_command(host, &argv, user, None)
+            .unwrap()
             .unwrap_or_else(|| panic!("no rule for {argv:?} as {user:?}"));
         world.command(rule, host, &argv, user, None).unwrap()
     }
 
-    /// Like `run`, then applies the effects of the rule to the model, as the controller does
+    /// Like `run`, then applies the effects of the rule with the controller's own function
     /// before it answers. The next command sees the change.
     fn exec(&mut self, host: &str, argv: &[&str]) -> String {
         let argv_owned: Vec<String> = argv.iter().map(ToString::to_string).collect();
         let effects = self
-            .scenario
-            .rules
-            .match_command(host, &argv_owned, None)
+            .world()
+            .find_command(host, &argv_owned, None, None)
+            .unwrap()
             .unwrap_or_else(|| panic!("no rule for {argv:?}"))
             .effects
             .clone();
         let out = self.run(host, argv, None);
-        for effect in &effects {
-            apply(&mut self.model, effect).unwrap();
+        let call = Call::Exec {
+            argv: &argv_owned,
+            user: None,
+            stdin: None,
+        };
+        if let Some(model) = self.world().apply_effects(host, &call, &effects).unwrap() {
+            self.model = model;
         }
         out
     }
@@ -102,11 +113,9 @@ impl Fixture {
     fn soap(&self, host: &str, operation: &str) -> String {
         let world = self.world();
         let rule = world
-            .rules
-            .soap
-            .iter()
-            .find(|r| r.operation == operation)
-            .unwrap();
+            .find_soap(host, "00", operation)
+            .unwrap()
+            .unwrap_or_else(|| panic!("no rule for {operation}"));
         world.soap(rule, host, "00", operation).unwrap()
     }
 }
@@ -316,7 +325,7 @@ fn xml_answers_are_well_formed() {
     use quick_xml::Reader;
     use quick_xml::events::Event;
     let f = Fixture::new();
-    let stopped = Fixture::new().patch(&[set("hana.stopped_on", serde_json::json!(["node01"]))]);
+    let stopped = Fixture::new().act("hana-stop-node01");
     let docs = [
         f.run("node01", &["crm_mon", "-X", "--inactive"], None),
         f.run("node01", &["cibadmin", "--query", "--local"], None),
@@ -372,6 +381,7 @@ fn a_hex_file_that_is_not_hex_names_its_template() {
     let world = World {
         rules: &rules,
         renderer: &fixture.renderer,
+        library: &fixture.scenario.library,
         model: &fixture.model,
         counters: &fixture.counters,
     };
@@ -425,7 +435,7 @@ fn hdbnsutil_lists_the_primary_mapping_last() {
 fn saptune_virtualization_follows_the_provider() {
     for (provider, expected) in [("kvm", "kvm"), ("vmware", "vmware"), ("azure", "microsoft")] {
         let mut f = Fixture::new();
-        f.model["provider"] = serde_json::Value::from(provider);
+        f.model["hosts"][0]["cloud"]["provider"] = serde_json::Value::from(provider);
         let out = f.run("node01", &["saptune", "--format", "json", "status"], None);
         let json: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(json["result"]["virtualization"], expected, "{provider}");
@@ -564,7 +574,7 @@ fn corosync_cmapctl_parses_like_the_agent() {
 #[test]
 fn corosync_cmapctl_follows_the_model() {
     let f = Fixture::new();
-    let corosync = &f.model["cluster"]["corosync"];
+    let corosync = &f.model["clusters"][0]["corosync"];
     for (host, pos) in [("node01", "0"), ("node02", "1")] {
         let map = cmapctl(&f, host);
         for key in [
@@ -871,7 +881,10 @@ fn cluster_maintenance_on_and_off_pass_the_operator_checks() {
 /// Web allows saptune_solution_apply only when no solution is applied.
 #[test]
 fn saptune_apply_passes_the_operator_checks() {
-    let mut f = Fixture::new().patch(&[set("saptune.solution", serde_json::Value::Null)]);
+    let mut f = Fixture::new().patch(&[set(
+        "hosts[name=node01].saptune.solution",
+        serde_json::Value::Null,
+    )]);
     assert_eq!(status_solution_applied(&f, "node01"), serde_json::json!([]));
     // PLAN: saptune is 3.1.0 or newer, and no solution is applied.
     let version = f.run(
@@ -928,7 +941,7 @@ fn saptune_change_passes_the_operator_checks() {
 /// GetProcessList is GRAY" (sapinstancestop_v1.go).
 #[test]
 fn a_stopped_hana_instance_is_gray_on_its_host_only() {
-    let f = Fixture::new().patch(&[set("hana.stopped_on", serde_json::json!(["node01"]))]);
+    let f = Fixture::new().act("hana-stop-node01");
     let sapcontrol_file = |host: &str| -> String {
         f.world()
             .files(host)
@@ -951,4 +964,178 @@ fn a_stopped_hana_instance_is_gray_on_its_host_only() {
     let instances = f.soap("node02", "GetSystemInstanceList");
     assert!(instances.contains("<dispstatus>SAPControl-GREEN</dispstatus>"));
     assert!(sapcontrol_file("node02").ends_with("_HDB|HDB_WORKER_2_00_node02"));
+}
+
+/// The saptune solution is per host: an operation on node01 leaves node02 as it was.
+#[test]
+fn a_saptune_operation_on_one_host_leaves_the_other() {
+    let mut f = Fixture::new();
+    f.exec(
+        "node01",
+        &[
+            "saptune",
+            "solution",
+            "change",
+            "--force",
+            "S4HANA-DBSERVER",
+        ],
+    );
+    assert_eq!(applied_solution(&f, "node01"), "S4HANA-DBSERVER");
+    assert_eq!(applied_solution(&f, "node02"), "HANA");
+    f.exec(
+        "node01",
+        &["saptune", "solution", "revert", "S4HANA-DBSERVER"],
+    );
+    assert_eq!(applied_solution(&f, "node01"), "");
+    assert_eq!(
+        status_solution_applied(&f, "node02")[0]["Solution ID"],
+        "HANA"
+    );
+    // Any solution name works, from the command line.
+    f.exec(
+        "node02",
+        &["saptune", "solution", "apply", "NETWEAVER+HANA"],
+    );
+    assert_eq!(applied_solution(&f, "node02"), "NETWEAVER+HANA");
+    assert_eq!(applied_solution(&f, "node01"), "");
+}
+
+/// A stopped HANA instance stops answering as running everywhere the agent looks on its
+/// host: SAPControl, the python scripts, hdbnsutil and the cluster. The other host keeps
+/// running.
+#[test]
+fn a_stopped_hana_stops_answering_as_running() {
+    let f = Fixture::new().act("hana-stop-node01");
+    let sap = |host: &str, argv: &[&str]| f.run(host, argv, Some("prdadm"));
+    let python = |host: &str, script: &str| {
+        sap(
+            host,
+            &[
+                "python",
+                &format!("/usr/sap/PRD/HDB00/exe/python_support/{script}"),
+                "--sapcontrol=1",
+            ],
+        )
+    };
+    let hdbnsutil = |host: &str| {
+        sap(
+            host,
+            &[
+                "/usr/sap/PRD/HDB00/exe/hdbnsutil",
+                "-sr_state",
+                "-sapcontrol=1",
+            ],
+        )
+    };
+    let landscape = |host: &str| pairs(&python(host, "landscapeHostConfiguration.py"), "=");
+    let roles = |host: &str| {
+        let crm = f.run("node02", &["crm_mon", "-X", "--inactive"], None);
+        let tree = barbecue_core::xml::tree_from_xml(&crm).unwrap();
+        barbecue_core::patch::get(
+            &tree,
+            &format!("node_attributes.node[name={host}].attribute[name=hana_prd_roles].@value"),
+        )
+        .unwrap()
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_string()
+    };
+
+    assert!(hdbnsutil("node01").contains("\nonline=false\n"));
+    assert_eq!(landscape("node01")["hostActive"], "no");
+    assert_eq!(landscape("node01")["hostStatus"], "error");
+    let status = python("node01", "systemReplicationStatus.py");
+    assert!(
+        status.starts_with("this system is either not running"),
+        "{status}"
+    );
+    assert!(!status.contains("overall_replication_status"), "{status}");
+    assert!(roles("node01").starts_with("1:P:"), "{}", roles("node01"));
+
+    assert!(hdbnsutil("node02").contains("\nonline=true\n"));
+    assert_eq!(landscape("node02")["hostActive"], "yes");
+    assert!(roles("node02").starts_with("4:S:"), "{}", roles("node02"));
+}
+
+/// A host without SAP and outside every cluster still gets its own files: the SAP and
+/// cluster file rules only apply where the model has their data.
+#[test]
+fn a_host_without_sap_or_cluster_gets_only_its_own_files() {
+    let mut f = Fixture::new();
+    f.model["hosts"][1].as_object_mut().unwrap().remove("sap");
+    f.model["clusters"][0]["nodes"] = serde_json::json!(["node01"]);
+    let paths: Vec<String> = f
+        .world()
+        .files("node02")
+        .unwrap()
+        .into_iter()
+        .map(|file| file.path)
+        .collect();
+    assert_eq!(paths, ["/etc/hostname", "/etc/machine-id"]);
+}
+
+/// The agent finds its instance through the file name, whose status code must match the
+/// dispstatus of GetSystemInstanceList: GRAY 1, GREEN 2, YELLOW 3, RED 4 (agent v3.2.0
+/// `DispstatusCodeFromStr`). An instance that SAPControl does not list has no file.
+#[test]
+fn the_sapcontrol_file_covers_every_dispstatus() {
+    let sapcontrol_file = |f: &Fixture| -> Option<String> {
+        f.world()
+            .files("node01")
+            .unwrap()
+            .into_iter()
+            .map(|file| file.path)
+            .find(|path| path.starts_with("/usr/sap/PRD/SYS/global/sapcontrol/"))
+    };
+    for (dispstatus, code) in [
+        ("SAPControl-GRAY", 1),
+        ("SAPControl-GREEN", 2),
+        ("SAPControl-YELLOW", 3),
+        ("SAPControl-RED", 4),
+    ] {
+        let f = Fixture::new().patch(&[set(
+            "hosts[name=node01].sap.instances[number=00].dispstatus",
+            serde_json::json!(dispstatus),
+        )]);
+        let file = sapcontrol_file(&f).unwrap();
+        assert!(
+            file.ends_with(&format!("_HDB|HDB_WORKER_{code}_00_node01")),
+            "{file}"
+        );
+        assert!(
+            f.soap("node01", "GetSystemInstanceList")
+                .contains(&format!("<dispstatus>{dispstatus}</dispstatus>"))
+        );
+    }
+    let f = Fixture::new().patch(&[set(
+        "hosts[name=node01].sap.instances",
+        serde_json::json!([]),
+    )]);
+    assert_eq!(sapcontrol_file(&f), None);
+    // The database of an instance that SAPControl does not list does not run.
+    let state = f.run(
+        "node01",
+        &[
+            "/usr/sap/PRD/HDB00/exe/hdbnsutil",
+            "-sr_state",
+            "-sapcontrol=1",
+        ],
+        Some("prdadm"),
+    );
+    assert!(state.contains("\nonline=false\n"), "{state}");
+}
+
+/// Agent v3.2.0 host discovery asks systemd over D-Bus for pacemaker.service on every host
+/// (internal/discovery/host.go). fakehost turns that into `@systemd GetAll`.
+#[test]
+fn every_cluster_node_reports_pacemaker_running_and_enabled() {
+    let f = Fixture::new();
+    for host in ["node01", "node02"] {
+        let out = f.run(host, &["@systemd", "GetAll", "pacemaker.service"], None);
+        let props = pairs(&out, "=");
+        assert_eq!(props["LoadState"], "loaded", "{host}: {out}");
+        assert_eq!(props["ActiveState"], "active", "{host}: {out}");
+        assert_eq!(props["UnitFileState"], "enabled", "{host}: {out}");
+    }
 }

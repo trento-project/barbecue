@@ -3,22 +3,26 @@
 
 //! Loading a scenario folder.
 
+use crate::actions::{self, ActionDef, ActionLibrary};
 use crate::identity::{authkey, landscape_id, machine_id};
-use crate::model::{Patch, Rules, Scenario};
+use crate::model::{Effect, Patch, Rules, Scenario};
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 impl Scenario {
     /// Reads `scenario.yaml`, the optional `actions.yaml`, and the rules of the library
-    /// (`templates_dir/rules.yaml`) merged with the rules of the scenario. The salt for the
-    /// generated identities defaults to the scenario name.
+    /// merged with the rules of the scenario. The library rules are `templates_dir/rules.yaml`
+    /// followed by `templates_dir/rules/*.yaml` in file name order; two rules with the same
+    /// id there are an error. Library actions (`templates_dir/actions/library/*.yaml`) used
+    /// by `actions.yaml` are expanded here. The salt for the generated identities defaults
+    /// to the scenario name.
     pub fn load(scenario_dir: &Path, templates_dir: &Path, salt: Option<&str>) -> Result<Scenario> {
-        let mut model: Value =
-            read_yaml(&scenario_dir.join("scenario.yaml"))?.context("scenario.yaml is missing")?;
+        let mut model: Value = read_yaml(&scenario_dir.join("scenario.yaml"))?
+            .context("scenario.yaml is missing or empty")?;
         let name = model
             .get("name")
             .and_then(Value::as_str)
@@ -29,10 +33,12 @@ impl Scenario {
                     .map(|n| n.to_string_lossy().into_owned())
             })
             .context("the scenario has no name")?;
-        let actions: BTreeMap<String, Vec<Patch>> =
-            read_yaml(&scenario_dir.join("actions.yaml"))?.unwrap_or_default();
+        let actions_file = scenario_dir.join("actions.yaml");
+        let definitions: BTreeMap<String, ActionDef> =
+            read_yaml(&actions_file)?.unwrap_or_default();
+        let action_library = ActionLibrary::load(templates_dir)?;
 
-        let library: Rules = read_yaml(&templates_dir.join("rules.yaml"))?.unwrap_or_default();
+        let library = library_rules(templates_dir)?;
         let own: Rules = read_yaml(&scenario_dir.join("rules.yaml"))?.unwrap_or_default();
         let rules = merge_rules(library, own);
         rules.validate()?;
@@ -40,24 +46,131 @@ impl Scenario {
         validate_sap_instances(&model)?;
         fill_identities(&mut model, salt.unwrap_or(&name))?;
 
+        for (action, definition) in &definitions {
+            if let ActionDef::Use(use_action) = definition {
+                action_library
+                    .check_use(use_action)
+                    .with_context(|| format!("action {action:?} in {}", actions_file.display()))?;
+            }
+        }
+        check_effects(&rules, &action_library)?;
+
         Ok(Scenario {
             name,
             dir: scenario_dir.to_path_buf(),
+            library: action_library,
+            actions: definitions,
             model,
-            actions,
             rules,
         })
     }
+
+    /// The patches of the named action, expanded against `model` when it uses the library.
+    /// `None` when the scenario has no action with that name.
+    pub fn action_patches(&self, name: &str, model: &Value) -> Result<Option<Vec<Patch>>> {
+        match self.actions.get(name) {
+            None => Ok(None),
+            Some(ActionDef::Patches(patches)) => Ok(Some(patches.clone())),
+            Some(ActionDef::Use(use_action)) => self
+                .library
+                .expand(&use_action.action, &use_action.with, model)
+                .map(Some),
+        }
+    }
 }
 
-fn read_yaml<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+/// The uses of the library in rule effects: each names a library action, gives exactly its
+/// parameters, and has `with` templates that compile.
+fn check_effects(rules: &Rules, library: &ActionLibrary) -> Result<()> {
+    let commands = rules.commands.iter().map(|r| (&r.id, &r.effects));
+    let soap = rules.soap.iter().map(|r| (&r.id, &r.effects));
+    for (id, effects) in commands.chain(soap) {
+        for effect in effects {
+            if let Effect::Use(use_action) = effect {
+                library
+                    .check_use(use_action)
+                    .and_then(|()| {
+                        use_action
+                            .with
+                            .values()
+                            .try_for_each(actions::check_templates)
+                    })
+                    .with_context(|| format!("rule {id:?}: an effect"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `None` for a missing file, and for an empty one (comments only), so that a new rules
+/// file can start with just its header.
+pub(crate) fn read_yaml<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     if !path.exists() {
         return Ok(None);
     }
     let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let value =
-        serde_yaml_ng::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
-    Ok(Some(value))
+    serde_yaml_ng::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+}
+
+/// The `*.yaml` files of `dir` in file name order, without dotfiles. A missing folder has
+/// none.
+pub(crate) fn yaml_files(dir: &Path) -> Result<Vec<PathBuf>> {
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+        let entry = entry?;
+        let path = entry.path();
+        let visible = !entry.file_name().to_string_lossy().starts_with('.');
+        if visible && path.is_file() && path.extension().is_some_and(|ext| ext == "yaml") {
+            files.push(path);
+        }
+    }
+    files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    Ok(files)
+}
+
+/// `templates_dir/rules.yaml` if it exists, then `templates_dir/rules/*.yaml` in file name
+/// order. A rule id is unique across all of them, whatever the kind of rule (commands,
+/// files, SOAP and metadata).
+fn library_rules(templates_dir: &Path) -> Result<Rules> {
+    let mut files = Vec::new();
+    let single = templates_dir.join("rules.yaml");
+    if single.exists() {
+        files.push(single);
+    }
+    files.extend(yaml_files(&templates_dir.join("rules"))?);
+
+    let mut merged = Rules::default();
+    let mut seen: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for file in files {
+        let rules: Rules = read_yaml(&file)?.unwrap_or_default();
+        let ids = rules
+            .commands
+            .iter()
+            .map(|r| &r.id)
+            .chain(rules.files.iter().map(|r| &r.id))
+            .chain(rules.soap.iter().map(|r| &r.id))
+            .chain(rules.metadata.iter().map(|r| &r.id));
+        for id in ids {
+            if let Some(first) = seen.insert(id.clone(), file.clone()) {
+                if first == file {
+                    bail!("rule id {id:?} appears twice in {}", file.display());
+                }
+                bail!(
+                    "rule id {id:?} is in both {} and {}",
+                    first.display(),
+                    file.display()
+                );
+            }
+        }
+        merged.commands.extend(rules.commands);
+        merged.files.extend(rules.files);
+        merged.soap.extend(rules.soap);
+        merged.metadata.extend(rules.metadata);
+    }
+    Ok(merged)
 }
 
 /// A scenario rule replaces the library rule with the same id, in place. Other scenario
@@ -91,6 +204,8 @@ fn merge_rules(library: Rules, own: Rules) -> Rules {
     }
 }
 
+/// Fills what the scenario does not pin: each host's `machine_id`, each cluster's
+/// `authkey_hex`, and the `landscape_id` of each host's HANA database (`sap.hana`).
 fn fill_identities(model: &mut Value, salt: &str) -> Result<()> {
     if let Some(hosts) = model.get_mut("hosts").and_then(Value::as_array_mut) {
         for host in hosts {
@@ -102,35 +217,40 @@ fn fill_identities(model: &mut Value, salt: &str) -> Result<()> {
             if host.get("machine_id").is_none() {
                 host["machine_id"] = Value::from(machine_id(salt, &name));
             }
+            // Web keys a HANA database by its landscape id. Without a pinned one, every salt
+            // gets its own database, so a spec that stops an instance does not change another
+            // spec's database health. The hosts of one database share the id through the sid.
+            if let Some(hana) = host.get_mut("sap").and_then(|sap| sap.get_mut("hana")) {
+                if !hana.is_object() {
+                    bail!("host {name}: sap.hana must be a map");
+                }
+                if hana.get("landscape_id").is_none() {
+                    let sid = hana
+                        .get("sid")
+                        .and_then(Value::as_str)
+                        .with_context(|| {
+                            format!("host {name}: sap.hana has no sid and no landscape_id")
+                        })?
+                        .to_string();
+                    hana["landscape_id"] = Value::from(landscape_id(salt, &sid));
+                }
+            }
         }
     }
-    if let Some(cluster) = model.get_mut("cluster") {
-        if !cluster.is_object() {
-            bail!("cluster must be a map");
-        }
-        if cluster.get("authkey_hex").is_none() {
-            let name = cluster
-                .get("name")
-                .and_then(Value::as_str)
-                .context("the cluster has no name")?
-                .to_string();
-            cluster["authkey_hex"] = Value::from(hex::encode(authkey(salt, &name)));
-        }
-    }
-    // Web keys a HANA database by its landscape id. Without a pinned one, every salt gets
-    // its own database, so a spec that stops an instance does not change another spec's
-    // database health.
-    if let Some(hana) = model.get_mut("hana") {
-        if !hana.is_object() {
-            bail!("hana must be a map");
-        }
-        if hana.get("landscape_id").is_none() {
-            let sid = hana
-                .get("sid")
-                .and_then(Value::as_str)
-                .context("hana has no sid")?
-                .to_string();
-            hana["landscape_id"] = Value::from(landscape_id(salt, &sid));
+    if let Some(clusters) = model.get_mut("clusters") {
+        let clusters = clusters.as_array_mut().context("clusters must be a list")?;
+        for cluster in clusters {
+            if !cluster.is_object() {
+                bail!("each cluster must be a map");
+            }
+            if cluster.get("authkey_hex").is_none() {
+                let name = cluster
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .context("a cluster has no name")?
+                    .to_string();
+                cluster["authkey_hex"] = Value::from(hex::encode(authkey(salt, &name)));
+            }
         }
     }
     Ok(())

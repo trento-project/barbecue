@@ -1,13 +1,17 @@
 // SPDX-FileCopyrightText: SUSE LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Rendering the fake surface of one host: files, command output and SOAP elements.
-//! The controller and `barbecue render` both call this, so they never disagree.
+//! Rendering the fake surface of one host: files, command output and SOAP elements, and the
+//! effects of the rules that answer. The controller, `barbecue render` and the library tests
+//! all call this, so they never disagree.
 
+use crate::actions::{self, ActionLibrary};
 use crate::api::RenderedFile;
 use crate::identity::agent_id;
-use crate::model::{CommandRule, FileEncoding, Rules, SoapRule};
-use crate::render::{RenderContext, Renderer};
+use crate::model::{CommandRule, Effect, FileEncoding, Rules, SoapRule};
+use crate::patch;
+use crate::render::{self, RenderContext, Renderer};
+use anyhow::Context as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
@@ -40,11 +44,46 @@ fn fail(template: &str, error: anyhow::Error) -> RenderError {
 pub struct World<'a> {
     pub rules: &'a Rules,
     pub renderer: &'a Renderer,
+    pub library: &'a ActionLibrary,
     pub model: &'a Value,
     pub counters: &'a BTreeMap<String, u64>,
 }
 
-impl World<'_> {
+/// The request that a rule answers. Its template and its effects see the same context:
+/// `args` (the arguments after the command) and `extra` (`user` and `stdin`, or `instance`
+/// and `operation`).
+pub enum Call<'a> {
+    Exec {
+        argv: &'a [String],
+        user: Option<&'a str>,
+        stdin: Option<&'a str>,
+    },
+    Soap {
+        instance: &'a str,
+        operation: &'a str,
+    },
+}
+
+impl Call<'_> {
+    fn args(&self) -> &[String] {
+        match self {
+            Call::Exec { argv, .. } => argv.get(1..).unwrap_or_default(),
+            Call::Soap { .. } => &[],
+        }
+    }
+
+    fn extra(&self) -> Value {
+        match self {
+            Call::Exec { user, stdin, .. } => serde_json::json!({"user": user, "stdin": stdin}),
+            Call::Soap {
+                instance,
+                operation,
+            } => serde_json::json!({"instance": instance, "operation": operation}),
+        }
+    }
+}
+
+impl<'a> World<'a> {
     /// The model's host object plus its `agent_id`, as templates see it.
     pub fn host(&self, name: &str) -> Option<Value> {
         let mut host = self
@@ -130,6 +169,65 @@ impl World<'_> {
         Ok(files)
     }
 
+    /// Whether a rule's `when` holds for `call` on `host`. No `when` holds.
+    fn when_holds(
+        &self,
+        id: &str,
+        when: Option<&str>,
+        host_value: &Value,
+        call: &Call,
+    ) -> Result<bool, RenderError> {
+        let Some(when) = when else {
+            return Ok(true);
+        };
+        let ctx = self.context(host_value, call.args(), call.extra());
+        self.renderer
+            .eval_when(when, &ctx)
+            .map_err(|e| fail(&format!("{id}:when"), e))
+    }
+
+    /// The rule that answers a command on `host`: the first rule in file order whose
+    /// command, args, user and hosts match and whose `when` holds. `None` means no rule.
+    pub fn find_command(
+        &self,
+        host: &str,
+        argv: &[String],
+        user: Option<&str>,
+        stdin: Option<&str>,
+    ) -> Result<Option<&'a CommandRule>, RenderError> {
+        let host_value = self.host_or_fail(host)?;
+        let call = Call::Exec { argv, user, stdin };
+        let rules: &'a Rules = self.rules;
+        for rule in rules.command_candidates(host, argv, user) {
+            if self.when_holds(&rule.id, rule.when.as_deref(), &host_value, &call)? {
+                return Ok(Some(rule));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The rule that answers a SOAP operation on an instance of `host`: the first rule for
+    /// the operation whose `when` holds. `None` means the SOAP fault.
+    pub fn find_soap(
+        &self,
+        host: &str,
+        instance: &str,
+        operation: &str,
+    ) -> Result<Option<&'a SoapRule>, RenderError> {
+        let host_value = self.host_or_fail(host)?;
+        let call = Call::Soap {
+            instance,
+            operation,
+        };
+        let rules: &'a Rules = self.rules;
+        for rule in rules.soap.iter().filter(|r| r.operation == operation) {
+            if self.when_holds(&rule.id, rule.when.as_deref(), &host_value, &call)? {
+                return Ok(Some(rule));
+            }
+        }
+        Ok(None)
+    }
+
     /// The stdout of a command rule. A rule with an inline `stdout` needs no template.
     pub fn command(
         &self,
@@ -142,12 +240,8 @@ impl World<'_> {
         match (&rule.template, &rule.stdout) {
             (Some(template), _) => {
                 let host_value = self.host_or_fail(host)?;
-                let args = argv.get(1..).unwrap_or_default();
-                let ctx = self.context(
-                    &host_value,
-                    args,
-                    serde_json::json!({"user": user, "stdin": stdin}),
-                );
+                let call = Call::Exec { argv, user, stdin };
+                let ctx = self.context(&host_value, call.args(), call.extra());
                 self.renderer
                     .render(template, &ctx)
                     .map_err(|e| fail(template, e))
@@ -166,14 +260,60 @@ impl World<'_> {
         operation: &str,
     ) -> Result<String, RenderError> {
         let host_value = self.host_or_fail(host)?;
-        let ctx = self.context(
-            &host_value,
-            &[],
-            serde_json::json!({"instance": instance, "operation": operation}),
-        );
+        let call = Call::Soap {
+            instance,
+            operation,
+        };
+        let ctx = self.context(&host_value, call.args(), call.extra());
         self.renderer
             .render(&rule.template, &ctx)
             .map_err(|e| fail(&rule.template, e))
+    }
+
+    /// The model after the effects of a rule that answered `call` on `host`, or `None` when
+    /// the rule has no effects. The effects apply in order, each on the result of the one
+    /// before. A use of the library renders its `with` templates in the context of the call,
+    /// then expands against the model of that moment. Any failure leaves no change.
+    pub fn apply_effects(
+        &self,
+        host: &str,
+        call: &Call,
+        effects: &[Effect],
+    ) -> anyhow::Result<Option<Value>> {
+        if effects.is_empty() {
+            return Ok(None);
+        }
+        let host_value = self
+            .host(host)
+            .with_context(|| format!("no host named {host:?}"))?;
+        let env = render::environment()?;
+        let extra = call.extra();
+        let mut model = self.model.clone();
+        for (i, effect) in effects.iter().enumerate() {
+            let patches = match effect {
+                Effect::Patch(patch) => vec![patch.clone()],
+                Effect::Use(use_action) => {
+                    let ctx = render::template_context(&RenderContext {
+                        model: &model,
+                        host: &host_value,
+                        args: call.args(),
+                        counters: self.counters,
+                        extra: extra.clone(),
+                    });
+                    let with = Value::from_iter(use_action.with.clone());
+                    let params = actions::render_tree(&env, &with, &ctx)
+                        .with_context(|| format!("effect {}: rendering `with`", i + 1))?;
+                    let params = serde_json::from_value(params)?;
+                    self.library
+                        .expand(&use_action.action, &params, &model)
+                        .with_context(|| format!("effect {}", i + 1))?
+                }
+            };
+            for patch in &patches {
+                patch::apply(&mut model, patch).with_context(|| format!("effect {}", i + 1))?;
+            }
+        }
+        Ok(Some(model))
     }
 
     /// The exit code of a command rule: its `exit_code_expr` evaluated with the template
@@ -192,12 +332,8 @@ impl World<'_> {
         };
         let name = format!("{}:exit_code_expr", rule.id);
         let host_value = self.host_or_fail(host)?;
-        let args = argv.get(1..).unwrap_or_default();
-        let ctx = self.context(
-            &host_value,
-            args,
-            serde_json::json!({"user": user, "stdin": stdin}),
-        );
+        let call = Call::Exec { argv, user, stdin };
+        let ctx = self.context(&host_value, call.args(), call.extra());
         let text = self
             .renderer
             .render_str(&format!("{{{{ {expr} }}}}"), &ctx)

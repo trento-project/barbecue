@@ -1,26 +1,31 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
 {% import "lib/macros.j2" as m %}
-{% set hana = model.hana %}
+{% set hana = host.sap.hana %}
+{% set sr = hana.sr %}
+{% set instance = host.sap.instances | default([]) | selectattr("number", "equalto", hana.instance) | first %}
+{% set running = instance is defined and instance.dispstatus != "SAPControl-GRAY" %}
 {% set nr = hana.instance %}
-{% if host.name != hana.primary %}
-{# A secondary reports only its own site. Web needs local_site_id (keys as in web's fixture
-   test/fixtures/discovery/sap_system_discovery_database_secondary.json). #}
-{% set my_site = m.site_of(model.hosts, host.name) %}
-{% set primary_site = m.site_of(model.hosts, hana.primary) %}
-{% set own = m.site_nr(my_site) %}
+{% if host.name != sr.primary.host or not running %}
+{# A secondary, or a stopped primary, reports only its own site. Web needs local_site_id
+   (keys as in web's fixture test/fixtures/discovery/sap_system_discovery_database_secondary.json). #}
+{% set own = m.site_nr(hana.site) %}
 this system is either not running or not primary system replication site
 SAPCONTROL-OK: <begin>
 local_site_id={{ own }}
-site/{{ own }}/SITE_NAME={{ my_site }}
-site/{{ own }}/SOURCE_SITE_ID={{ m.site_nr(primary_site) }}
-site/{{ own }}/PRIMARY_MASTERS={{ hana.primary }}
-site/{{ own }}/REPLICATION_MODE={{ hana.sr_mode | upper }}
+site/{{ own }}/SITE_NAME={{ hana.site }}
+{% if host.name != sr.primary.host %}
+site/{{ own }}/SOURCE_SITE_ID={{ m.site_nr(sr.primary.site) }}
+site/{{ own }}/PRIMARY_MASTERS={{ sr.primary.host }}
+site/{{ own }}/REPLICATION_MODE={{ sr.mode | upper }}
+{% else %}
+site/{{ own }}/REPLICATION_MODE=PRIMARY
+{% endif %}
 SAPCONTROL-OK: <end>
 {% else %}
-{% set ok = hana.sr_status == "SOK" %}
-{% set my_site = m.site_of(model.hosts, host.name) %}
-{% set peer_site = m.site_of(model.hosts, hana.secondary) %}
+{% set ok = sr.status == "SOK" %}
+{% set my_site = hana.site %}
+{% set peer_site = sr.secondary.site %}
 SAPCONTROL-OK: <begin>
 {% for svc in [{"name": "nameserver", "port": "01"}, {"name": "indexserver", "port": "03"}] %}
 {% set base = "service/" ~ host.name ~ "/3" ~ nr ~ svc.port ~ "/" %}
@@ -34,7 +39,7 @@ SAPCONTROL-OK: <begin>
 {{ base }}SECONDARY_ACTIVE_STATUS={{ "YES" if ok else "NO" }}
 {{ base }}LAST_SAVEPOINT_LOG_POSITION=37624081
 {{ base }}FULL_SYNC=DISABLED
-{{ base }}OPERATION_MODE={{ hana.operation_mode }}
+{{ base }}OPERATION_MODE={{ sr.operation_mode }}
 {{ base }}SHIPPED_LAST_FULL_REPLICA_START_TIME=2026-11-26 08:43:29.183940
 {{ base }}LAST_SAVEPOINT_VERSION=510
 {{ base }}LAST_SAVEPOINT_START_TIME=2026-11-27 09:11:11.401787
@@ -60,7 +65,7 @@ SAPCONTROL-OK: <begin>
 {% endfor %}
 site/{{ m.site_nr(peer_site) }}/SITE_NAME={{ peer_site }}
 site/{{ m.site_nr(peer_site) }}/SOURCE_SITE_ID={{ m.site_nr(my_site) }}
-site/{{ m.site_nr(peer_site) }}/REPLICATION_MODE={{ hana.sr_mode | upper }}
+site/{{ m.site_nr(peer_site) }}/REPLICATION_MODE={{ sr.mode | upper }}
 site/{{ m.site_nr(peer_site) }}/REPLICATION_STATUS={{ "ACTIVE" if ok else "ERROR" }}
 overall_replication_status={{ "ACTIVE" if ok else "ERROR" }}
 site/{{ m.site_nr(my_site) }}/REPLICATION_MODE=PRIMARY

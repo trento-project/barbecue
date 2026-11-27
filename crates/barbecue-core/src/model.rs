@@ -3,31 +3,56 @@
 
 //! The data types of a scenario: the model, patches and rules.
 
+use crate::actions::{ActionDef, ActionLibrary, UseAction};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// A loaded scenario. The model is plain JSON so patches and templates can reach any key.
+///
+/// The actions keep their definitions: an action that uses the library is expanded when it
+/// runs, against the model of that moment (see [`Scenario::action_patches`]).
 #[derive(Debug, Clone)]
 pub struct Scenario {
     pub name: String,
     pub dir: PathBuf,
     pub model: Value,
-    pub actions: BTreeMap<String, Vec<Patch>>,
+    pub actions: BTreeMap<String, ActionDef>,
+    pub library: ActionLibrary,
     pub rules: Rules,
 }
 
-/// One change to the model. Paths are dotted; numeric segments index arrays.
+/// One effect of a rule: a patch, or a use of a library action. In YAML a use is
+/// `{ use: <library action>, with: { <param>: <template> } }`. The `with` values are
+/// templates rendered with the call (`host`, `args`, `extra`, `model`, `counters`), so a
+/// parameter can come from the command line: `solution: "{{ args[2] }}"`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, try_from = "raw::Effect")]
+pub enum Effect {
+    Patch(Patch),
+    Use(UseAction),
+}
+
+/// One change to the model. Paths are dotted, numeric segments index arrays, and segments
+/// can select list items and XML children (see [`crate::patch`]).
 ///
-/// In YAML a patch is a one-key map: `set: { path: a.b, value: 1 }`, `unset: { path: a.b }`
-/// or `increment: { path: a.b, by: 1 }`.
+/// In YAML a patch is a one-key map: `set: { path: a.b, value: 1 }`, `unset: { path: a.b }`,
+/// `remove: { path: a.b }`, `increment: { path: a.b, by: 1 }`,
+/// `append: { path: a.list, value: 1 }` or `merge: { path: a, value: { b: 1 } }`.
+///
+/// `unset` removes the value if it is there, and nothing to remove is fine. `remove` fails
+/// when there is nothing to remove. `append` pushes to a list, or adds a child element to an
+/// XML element. `merge` deep merges a map into the value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase", try_from = "raw::Patch")]
 pub enum Patch {
     Set { path: String, value: Value },
     Unset { path: String },
     Increment { path: String, by: i64 },
+    Remove { path: String },
+    Append { path: String, value: Value },
+    Merge { path: String, value: Value },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -61,8 +86,11 @@ pub struct CommandRule {
     /// example `"0 if args[3] in host.packages else 1"`. It wins over `exit_code`.
     pub exit_code_expr: Option<String>,
     pub hosts: Option<Vec<String>>,
+    /// A minijinja expression with the context of the rule's template. A false `when` means
+    /// that the rule does not match: the call falls through to the next rule.
+    pub when: Option<String>,
     #[serde(default)]
-    pub effects: Vec<Patch>,
+    pub effects: Vec<Effect>,
     #[serde(default)]
     pub counters: Vec<String>,
 }
@@ -115,8 +143,10 @@ pub struct SoapRule {
     /// Name of the SOAP body element, for example `GetProcessList`.
     pub operation: String,
     pub template: String,
+    /// Like the `when` of a command rule. With no matching rule, the call gets the SOAP fault.
+    pub when: Option<String>,
     #[serde(default)]
-    pub effects: Vec<Patch>,
+    pub effects: Vec<Effect>,
 }
 
 /// Answers a cloud metadata request (169.254.169.254) that fakehost forwards. The first rule
@@ -155,18 +185,62 @@ fn default_content_type() -> String {
 mod raw {
     use super::Value;
     use serde::Deserialize;
+    use std::collections::BTreeMap;
 
+    /// The fields of a patch plus `use` and `with`, so that an effect keeps the YAML
+    /// positions and the unknown-field errors of a patch.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    pub struct Patch {
-        set: Option<SetBody>,
+    pub struct Effect {
+        set: Option<ValueBody>,
         unset: Option<PathBody>,
         increment: Option<IncrementBody>,
+        remove: Option<PathBody>,
+        append: Option<ValueBody>,
+        merge: Option<ValueBody>,
+        #[serde(rename = "use")]
+        action: Option<String>,
+        with: Option<BTreeMap<String, Value>>,
+    }
+
+    impl TryFrom<Effect> for super::Effect {
+        type Error = String;
+
+        fn try_from(raw: Effect) -> Result<Self, String> {
+            let patch = Patch {
+                set: raw.set,
+                unset: raw.unset,
+                increment: raw.increment,
+                remove: raw.remove,
+                append: raw.append,
+                merge: raw.merge,
+            };
+            match raw.action {
+                Some(action) if patch.is_empty() => Ok(Self::Use(crate::actions::UseAction {
+                    action,
+                    with: raw.with.unwrap_or_default(),
+                })),
+                Some(_) => Err("an effect is a patch or a use, not both".into()),
+                None if raw.with.is_some() => Err("`with` needs `use`".into()),
+                None => super::Patch::try_from(patch).map(Self::Patch),
+            }
+        }
     }
 
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct SetBody {
+    pub struct Patch {
+        set: Option<ValueBody>,
+        unset: Option<PathBody>,
+        increment: Option<IncrementBody>,
+        remove: Option<PathBody>,
+        append: Option<ValueBody>,
+        merge: Option<ValueBody>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ValueBody {
         path: String,
         value: Value,
     }
@@ -184,33 +258,58 @@ mod raw {
         by: i64,
     }
 
+    impl Patch {
+        fn is_empty(&self) -> bool {
+            self.set.is_none()
+                && self.unset.is_none()
+                && self.increment.is_none()
+                && self.remove.is_none()
+                && self.append.is_none()
+                && self.merge.is_none()
+        }
+    }
+
     impl TryFrom<Patch> for super::Patch {
         type Error = String;
 
         fn try_from(raw: Patch) -> Result<Self, String> {
-            match raw {
-                Patch {
-                    set: Some(b),
-                    unset: None,
-                    increment: None,
-                } => Ok(Self::Set {
+            let mut found: Vec<super::Patch> = Vec::new();
+            if let Some(b) = raw.set {
+                found.push(Self::Set {
                     path: b.path,
                     value: b.value,
-                }),
-                Patch {
-                    set: None,
-                    unset: Some(b),
-                    increment: None,
-                } => Ok(Self::Unset { path: b.path }),
-                Patch {
-                    set: None,
-                    unset: None,
-                    increment: Some(b),
-                } => Ok(Self::Increment {
+                });
+            }
+            if let Some(b) = raw.unset {
+                found.push(Self::Unset { path: b.path });
+            }
+            if let Some(b) = raw.increment {
+                found.push(Self::Increment {
                     path: b.path,
                     by: b.by,
-                }),
-                _ => Err("a patch needs exactly one of set, unset or increment".into()),
+                });
+            }
+            if let Some(b) = raw.remove {
+                found.push(Self::Remove { path: b.path });
+            }
+            if let Some(b) = raw.append {
+                found.push(Self::Append {
+                    path: b.path,
+                    value: b.value,
+                });
+            }
+            if let Some(b) = raw.merge {
+                found.push(Self::Merge {
+                    path: b.path,
+                    value: b.value,
+                });
+            }
+            match (found.pop(), found.is_empty()) {
+                (Some(patch), true) => Ok(patch),
+                _ => Err(
+                    "a patch needs exactly one of set, unset, remove, increment, append or merge"
+                        .into(),
+                ),
             }
         }
     }

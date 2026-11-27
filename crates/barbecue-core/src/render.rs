@@ -3,13 +3,14 @@
 
 //! Template rendering with minijinja. Scenario templates override library templates by name.
 
+use crate::{patch, xml};
 use anyhow::{Context, Result};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use md5::{Digest, Md5};
 use minijinja::syntax::SyntaxConfig;
 use minijinja::value::{Serde, Value};
-use minijinja::{Environment, UndefinedBehavior, context};
+use minijinja::{Environment, ErrorKind, UndefinedBehavior, context};
 use serde_json::Value as Json;
 use std::collections::BTreeMap;
 use std::fs;
@@ -32,21 +33,7 @@ impl Renderer {
     /// `scenario_dir/templates` (a missing folder is fine there). Template names are the
     /// relative paths with `/`. Dotfiles, dot-folders and other extensions are ignored.
     pub fn new(templates_dir: &Path, scenario_dir: &Path) -> Result<Renderer> {
-        let mut env = Environment::new();
-        env.set_undefined_behavior(UndefinedBehavior::Strict);
-        // Files and command output are text: block tags leave no blank lines, and a file
-        // that ends with a newline keeps it.
-        env.set_syntax(
-            SyntaxConfig::builder()
-                .trim_blocks(true)
-                .lstrip_blocks(true)
-                .keep_trailing_newline(true)
-                .build()?,
-        );
-        env.add_filter("md5_hex", |s: &str| hex::encode(Md5::digest(s.as_bytes())));
-        env.add_filter("b64", |s: &str| STANDARD.encode(s.as_bytes()));
-        env.add_filter("hex", |s: &str| hex::encode(s.as_bytes()));
-
+        let mut env = environment()?;
         load_dir(&mut env, templates_dir, templates_dir)?;
         let scenario_templates = scenario_dir.join("templates");
         if scenario_templates.is_dir() {
@@ -86,14 +73,87 @@ impl Renderer {
     }
 }
 
-fn template_context(ctx: &RenderContext) -> Value {
+/// The environment of every template and library action: strict about undefined values,
+/// friendly to text output, with the barbecue filters (`md5_hex`, `b64`, `hex`, `xml`) and
+/// the `at(value, "path")` function.
+pub(crate) fn environment() -> Result<Environment<'static>> {
+    let mut env = Environment::new();
+    env.set_undefined_behavior(UndefinedBehavior::Strict);
+    // Files and command output are text: block tags leave no blank lines, and a file
+    // that ends with a newline keeps it.
+    env.set_syntax(
+        SyntaxConfig::builder()
+            .trim_blocks(true)
+            .lstrip_blocks(true)
+            .keep_trailing_newline(true)
+            .build()?,
+    );
+    env.add_filter("md5_hex", |s: &str| hex::encode(Md5::digest(s.as_bytes())));
+    env.add_filter("b64", |s: &str| STANDARD.encode(s.as_bytes()));
+    env.add_filter("hex", |s: &str| hex::encode(s.as_bytes()));
+    env.add_filter("xml", xml_filter);
+    env.add_function("at", at);
+    Ok(env)
+}
+
+/// `{{ tree | xml }}` writes an XML tree of the model. The result is marked safe, so a
+/// `.xml.j2` template does not escape it a second time.
+fn xml_filter(tree: Value) -> Result<Value, minijinja::Error> {
+    let text = xml::xml_from_tree(&to_json(&tree)?).map_err(template_error)?;
+    Ok(Value::from_safe_string(text))
+}
+
+/// `at(value, "path")` reads a path with the patch syntax, or answers `none` when nothing
+/// matches. A `[*]` path answers the list of every match. An undefined `value` is an error,
+/// so that a typo before the path does not read as "nothing there". Pass the smallest value
+/// that holds the path: the value is copied on each call.
+fn at(value: Value, path: &str) -> Result<Value, minijinja::Error> {
+    if value.is_undefined() {
+        return Err(minijinja::Error::new(
+            ErrorKind::UndefinedError,
+            format!("at(): the value to read {path:?} from is undefined"),
+        ));
+    }
+    if value.is_none() {
+        return Ok(Value::from(()));
+    }
+    match patch::select(&to_json(&value)?, path).map_err(template_error)? {
+        Some(found) => Ok(ser(found)),
+        None => Ok(Value::from(())),
+    }
+}
+
+fn to_json(value: &Value) -> Result<Json, minijinja::Error> {
+    serde_json::to_value(value)
+        .map_err(|e| minijinja::Error::new(ErrorKind::InvalidOperation, e.to_string()))
+}
+
+fn template_error(error: anyhow::Error) -> minijinja::Error {
+    minijinja::Error::new(ErrorKind::InvalidOperation, format!("{error:#}"))
+}
+
+/// The variables of a template: `model`, `host`, `cluster`, `args`, `counters` and
+/// `extra`. `cluster` is the item of `model.clusters` whose `nodes` hold the host's name, or
+/// `none`.
+pub(crate) fn template_context(ctx: &RenderContext) -> Value {
     context! {
         model => ser(ctx.model),
         host => ser(ctx.host),
+        cluster => ser(host_cluster(ctx.model, ctx.host)),
         args => ser(ctx.args),
         counters => ser(ctx.counters),
         extra => ser(&ctx.extra),
     }
+}
+
+fn host_cluster<'m>(model: &'m Json, host: &Json) -> Option<&'m Json> {
+    let name = host.get("name")?.as_str()?;
+    model.get("clusters")?.as_array()?.iter().find(|cluster| {
+        cluster
+            .get("nodes")
+            .and_then(Json::as_array)
+            .is_some_and(|nodes| nodes.iter().any(|n| n.as_str() == Some(name)))
+    })
 }
 
 fn ser<T: serde::Serialize>(value: T) -> Value {

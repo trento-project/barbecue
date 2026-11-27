@@ -33,7 +33,7 @@ SBD_WATCHDOG_DEV=/dev/watchdog
 #
 # How long, in seconds, the watchdog will wait before panicking the node.
 #
-SBD_WATCHDOG_TIMEOUT={{ model.cluster.sbd.watchdog_timeout }}
+SBD_WATCHDOG_TIMEOUT={{ cluster.sbd.watchdog_timeout }}
 
 ## Type: string
 ## Default: "flush,reboot"
@@ -60,4 +60,4 @@ SBD_OPTS=
 # SBD_DEVICE specifies the devices to use for exchanging sbd messages
 # and to monitor. If specifying more than one path, use ";" as separator.
 #
-SBD_DEVICE="{{ model.cluster.sbd.devices | join(";") }}"
+SBD_DEVICE="{{ cluster.sbd.devices | join(";") }}"

@@ -1,17 +1,19 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
 {% import "lib/macros.j2" as m %}
-{% set hana = model.hana %}
-{% set primary = host.name == hana.primary %}
-{% set peer = hana.secondary if primary else hana.primary %}
-{% set my_site = m.site_of(model.hosts, host.name) %}
-{% set peer_site = m.site_of(model.hosts, peer) %}
-{% set primary_site = my_site if primary else peer_site %}
-{% set secondary_site = peer_site if primary else my_site %}
+{% set hana = host.sap.hana %}
+{% set sr = hana.sr %}
+{% set instance = host.sap.instances | default([]) | selectattr("number", "equalto", hana.instance) | first %}
+{% set running = instance is defined and instance.dispstatus != "SAPControl-GRAY" %}
+{% set primary = host.name == sr.primary.host %}
+{% set my_site = hana.site %}
+{% set primary_site = sr.primary.site %}
+{% set secondary_site = sr.secondary.site %}
+{# A stopped database still reads its replication setup, but it is not online. #}
 SAPCONTROL-OK: <begin>
-online=true
-mode={{ "primary" if primary else hana.sr_mode }}
-operation mode={{ "primary" if primary else hana.operation_mode }}
+online={{ "true" if running else "false" }}
+mode={{ "primary" if primary else sr.mode }}
+operation mode={{ "primary" if primary else sr.operation_mode }}
 site id={{ m.site_nr(my_site) }}
 site name={{ my_site }}
 isSource={{ "true" if primary else "false" }}
@@ -21,18 +23,18 @@ isTakeoverActive=false
 isPrimarySuspended=false
 {% if not primary %}
 active primary site={{ m.site_nr(primary_site) }}
-primary masters={{ hana.primary }}
+primary masters={{ sr.primary.host }}
 {% endif %}
 {# The agent keeps the last of two equal keys: the primary's own mapping goes last, as in
    the agent fixture test/fixtures/discovery/sap_system/hdbnsutil_srstate. #}
-mapping/{{ hana.primary }}={{ secondary_site }}/{{ hana.secondary }}
-mapping/{{ hana.primary }}={{ primary_site }}/{{ hana.primary }}
+mapping/{{ sr.primary.host }}={{ secondary_site }}/{{ sr.secondary.host }}
+mapping/{{ sr.primary.host }}={{ primary_site }}/{{ sr.primary.host }}
 siteTier/{{ primary_site }}=1
 siteTier/{{ secondary_site }}=2
 siteReplicationMode/{{ primary_site }}=primary
-siteReplicationMode/{{ secondary_site }}={{ hana.sr_mode }}
+siteReplicationMode/{{ secondary_site }}={{ sr.mode }}
 siteOperationMode/{{ primary_site }}=primary
-siteOperationMode/{{ secondary_site }}={{ hana.operation_mode }}
+siteOperationMode/{{ secondary_site }}={{ sr.operation_mode }}
 siteMapping/{{ primary_site }}={{ secondary_site }}
 SAPCONTROL-OK: <end>
 done.

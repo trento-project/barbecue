@@ -1,11 +1,12 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% set instance = host.sap.instances | selectattr("number", "equalto", extra.instance) | first %}
 {% set nr = extra.instance %}
 <GetInstancePropertiesResponse xmlns="urn:SAPControl">
   <properties>
 {% for p in [
   ["SAPSYSTEM", nr],
-  ["SAPSYSTEMNAME", model.hana.sid],
+  ["SAPSYSTEMNAME", instance.sid],
   ["SAPLOCALHOST", host.name],
   ["INSTANCE_NAME", "HDB" ~ nr],
   ["DBServices", "YES"],

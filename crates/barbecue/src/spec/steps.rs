@@ -95,12 +95,17 @@ impl Scope {
         self.hosts.iter().map(|h| h.agent_id.as_str()).collect()
     }
 
-    /// The cluster ID web stores. It derives from the authkey the controller put in the model,
-    /// or from the salt and the cluster name when the model has none.
+    /// The cluster ID web stores. It derives from the authkey of the cluster with that name in
+    /// `model.clusters` (pinned, or filled by the controller), or from the salt and the name
+    /// when the model has no such cluster.
     pub fn cluster_id(&self, name: &str) -> String {
-        let cluster = self.model.get("cluster");
-        let pinned = cluster
-            .filter(|c| c.get("name").and_then(Value::as_str) == Some(name))
+        let pinned = self
+            .model
+            .get("clusters")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|c| c.get("name").and_then(Value::as_str) == Some(name))
             .and_then(|c| c.get("authkey_hex"))
             .and_then(Value::as_str)
             .and_then(decode_hex);
@@ -634,6 +639,28 @@ fn subset(actual: &Value, expected: &Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A scenario can pin the authkey of a cluster. Web keys the cluster by it, so the spec
+    /// must read the pinned key of the cluster with that name.
+    #[test]
+    fn the_cluster_id_comes_from_the_pinned_authkey_of_the_named_cluster() {
+        let pinned = [7u8; 32];
+        let model = json!({"clusters": [
+            {"name": "other", "authkey_hex": "01".repeat(32)},
+            {"name": "hana_cluster", "authkey_hex": "07".repeat(32)},
+        ]});
+        let scope = Scope::new("salt".into(), vec![], model, 0);
+        assert_eq!(scope.cluster_id("hana_cluster"), web_cluster_id(&pinned));
+        assert_ne!(
+            scope.cluster_id("hana_cluster"),
+            web_cluster_id(&authkey("salt", "hana_cluster"))
+        );
+        // A cluster that the model does not have derives from the salt.
+        assert_eq!(
+            scope.cluster_id("absent"),
+            web_cluster_id(&authkey("salt", "absent"))
+        );
+    }
 
     #[test]
     fn lookup_follows_objects_and_array_indexes() {

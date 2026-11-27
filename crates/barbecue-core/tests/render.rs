@@ -177,3 +177,140 @@ fn blocks_leave_no_blank_lines_and_the_last_newline_stays() {
         .unwrap();
     assert_eq!(out, "a\nb\nend\n");
 }
+
+fn selector_model() -> serde_json::Value {
+    json!({
+        "hosts": [
+            {"name": "node01", "ip": "10.0.0.1"},
+            {"name": "node02", "ip": "10.0.0.2"},
+        ],
+        "cib": {"tag": "cib", "attrs": {"epoch": "3"}, "children": [
+            {"tag": "configuration", "attrs": {}, "children": [
+                {"tag": "crm_config", "attrs": {}, "children": [
+                    {"tag": "cluster_property_set", "attrs": {"id": "cib-bootstrap-options"}, "children": [
+                        {"tag": "nvpair", "attrs": {"name": "maintenance-mode", "value": "true"}, "children": []},
+                    ]},
+                ]},
+            ]},
+        ]},
+    })
+}
+
+#[test]
+fn at_reads_a_path_in_a_template() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = selector_model();
+    let host = json!({"name": "node02"});
+    let counters = BTreeMap::new();
+    let ctx = context(&model, &host, &[], &counters);
+    let out = renderer
+        .render_str(
+            concat!(
+                "{{ at(model, 'hosts[name=' ~ host.name ~ '].ip') }} ",
+                "{{ at(model.cib, 'configuration.crm_config.cluster_property_set[id=cib-bootstrap-options].nvpair[name=maintenance-mode].@value') }} ",
+                "{% if at(model, 'hosts[name=node09].ip') is none %}missing{% endif %} ",
+                "{{ at(model, 'cib.@epoch') | int + 1 }}"
+            ),
+            &ctx,
+        )
+        .unwrap();
+    assert_eq!(out, "10.0.0.2 true missing 4");
+}
+
+#[test]
+fn at_with_a_bad_path_is_a_template_error() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = selector_model();
+    let host = json!({});
+    let counters = BTreeMap::new();
+    let ctx = context(&model, &host, &[], &counters);
+    assert!(
+        renderer
+            .render_str("{{ at(model, 'hosts[name=') }}", &ctx)
+            .is_err()
+    );
+}
+
+#[test]
+fn the_xml_filter_writes_a_tree_without_escaping_it_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    // A `.xml.j2` name turns on HTML auto-escaping in minijinja.
+    std::fs::write(dir.path().join("cib.xml.j2"), "{{ model.cib | xml }}\n").unwrap();
+    let renderer = Renderer::new(dir.path(), Path::new("/nonexistent")).unwrap();
+    let model = json!({"cib": {"tag": "cib", "attrs": {"a": "x&y"}, "children": [
+        {"tag": "status", "attrs": {}, "children": [], "text": "1 < 2"},
+    ]}});
+    let host = json!({});
+    let counters = BTreeMap::new();
+    let out = renderer
+        .render("cib.xml.j2", &context(&model, &host, &[], &counters))
+        .unwrap();
+    assert_eq!(
+        out,
+        "<cib a=\"x&amp;y\">\n  <status>1 &lt; 2</status>\n</cib>\n"
+    );
+}
+
+#[test]
+fn at_with_an_undefined_value_is_a_template_error() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = selector_model();
+    let host = json!({});
+    let counters = BTreeMap::new();
+    let ctx = context(&model, &host, &[], &counters);
+    // A typo before the path must not read as "nothing there".
+    let error = renderer
+        .render_str("{{ at(model.cbi, 'configuration') }}", &ctx)
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("undefined"), "{error:#}");
+    // `none` itself still answers `none`.
+    let out = renderer
+        .render_str("{{ at(none, 'a') is none }}", &ctx)
+        .unwrap();
+    assert_eq!(out.to_lowercase(), "true");
+}
+
+#[test]
+fn at_with_a_star_returns_a_list_and_reads_quoted_keys() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = json!({
+        "hosts": [{"name": "a"}, {"name": "b"}],
+        "units": {"sbd.service": {"state": "active"}},
+        "none_here": [],
+    });
+    let host = json!({});
+    let counters = BTreeMap::new();
+    let ctx = context(&model, &host, &[], &counters);
+    let out = renderer
+        .render_str(
+            concat!(
+                "{{ at(model, 'hosts[*].name') | join(',') }} ",
+                "{{ at(model, 'units[\"sbd.service\"].state') }} ",
+                "{{ at(model, 'none_here[*]') | length }}"
+            ),
+            &ctx,
+        )
+        .unwrap();
+    assert_eq!(out, "a,b active 0");
+}
+
+#[test]
+fn the_cluster_variable_is_the_cluster_of_the_host() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = json!({"clusters": [
+        {"name": "first", "nodes": ["node01"]},
+        {"name": "second", "nodes": ["node02", "node03"]},
+    ]});
+    let counters = BTreeMap::new();
+    let render = |host: serde_json::Value| {
+        renderer
+            .render_str(
+                "{{ cluster.name if cluster is not none else 'no cluster' }}",
+                &context(&model, &host, &[], &counters),
+            )
+            .unwrap()
+    };
+    assert_eq!(render(json!({"name": "node03"})), "second");
+    assert_eq!(render(json!({"name": "node01"})), "first");
+    assert_eq!(render(json!({"name": "lonely"})), "no cluster");
+}

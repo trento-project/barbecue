@@ -11,11 +11,11 @@ use barbecue_core::api::{
     HostInfo, HostNetwork, StateView,
 };
 use barbecue_core::identity::agent_id;
-use barbecue_core::model::{MetadataRule, Patch, Scenario};
+use barbecue_core::model::{Effect, MetadataRule, Patch, Scenario};
 use barbecue_core::patch;
 use barbecue_core::render::{RenderContext, Renderer};
 use barbecue_core::rules::override_path;
-use barbecue_core::surface::{RenderError, World};
+use barbecue_core::surface::{Call, RenderError, World};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -297,9 +297,8 @@ impl Controller {
         let mut live = self.live.write().await;
         let patches = live
             .scenario
-            .actions
-            .get(name)
-            .cloned()
+            .action_patches(name, &live.model)
+            .map_err(|e| ApiError::BadRequest(format!("action {name}: {e:#}")))?
             .ok_or_else(|| ApiError::NotFound(format!("no action named {name:?}")))?;
         live.apply_patches(&patches)
             .map_err(|e| ApiError::BadRequest(format!("action {name}: {e:#}")))?;
@@ -648,6 +647,7 @@ impl Live {
         World {
             rules: &self.scenario.rules,
             renderer: &self.renderer,
+            library: &self.scenario.library,
             model: &self.model,
             counters: &self.counters,
         }
@@ -692,11 +692,22 @@ impl Live {
             });
         }
 
-        let rule = self
-            .scenario
-            .rules
-            .match_command(host, &request.argv, request.user.as_deref())
-            .cloned();
+        let found = self
+            .world()
+            .find_command(
+                host,
+                &request.argv,
+                request.user.as_deref(),
+                request.stdin.as_deref(),
+            )
+            .map(|rule| rule.cloned());
+        let rule = match found {
+            Ok(rule) => rule,
+            Err(error) => {
+                self.calls.push(host, CallKind::Exec, summary, None, None);
+                return Err(ApiError::from(error));
+            }
+        };
         let Some(rule) = rule else {
             self.calls
                 .push(host, CallKind::Exec, summary.clone(), None, Some(127));
@@ -713,7 +724,12 @@ impl Live {
             .and_then(|stdout| Ok((stdout, self.rule_exit_code(&rule, host, &request)?)));
         match outcome {
             Ok((stdout, exit_code)) => {
-                self.finish(&rule.effects, &rule.counters)
+                let call = Call::Exec {
+                    argv: &request.argv,
+                    user: request.user.as_deref(),
+                    stdin: request.stdin.as_deref(),
+                };
+                self.finish(host, &call, &rule.effects, &rule.counters)
                     .inspect_err(|_| {
                         self.calls.push(
                             host,
@@ -779,23 +795,25 @@ impl Live {
             .map_err(ApiError::from)
     }
 
-    /// Applies the effects of a rule in order, then increments its counters.
-    fn finish(&mut self, effects: &[Patch], counters: &[String]) -> Result<(), ApiError> {
-        if effects.is_empty() && counters.is_empty() {
-            return Ok(());
-        }
-        let mut model = self.model.clone();
-        for effect in effects {
-            patch::apply(&mut model, effect)
-                .map_err(|e| ApiError::Internal(format!("applying an effect: {e:#}")))?;
-        }
-        self.model = model;
+    /// Applies the effects of a rule as a unit, then increments its counters.
+    fn finish(
+        &mut self,
+        host: &str,
+        call: &Call,
+        effects: &[Effect],
+        counters: &[String],
+    ) -> Result<(), ApiError> {
+        let changed = self
+            .world()
+            .apply_effects(host, call, effects)
+            .map_err(|e| ApiError::Internal(format!("applying an effect: {e:#}")))?;
         for name in counters {
             *self.counters.entry(name.clone()).or_insert(0) += 1;
         }
         // Counters alone do not change the generation, so polling commands do not wake
         // the file long-polls.
-        if !effects.is_empty() {
+        if let Some(model) = changed {
+            self.model = model;
             self.bump();
         }
         Ok(())
@@ -805,13 +823,17 @@ impl Live {
         self.host_object(host)?;
         let operation = soap::operation(xml).map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
         let summary = format!("{instance} {operation}");
-        let rule = self
-            .scenario
-            .rules
-            .soap
-            .iter()
-            .find(|r| r.operation == operation)
-            .cloned();
+        let found = self
+            .world()
+            .find_soap(host, instance, &operation)
+            .map(|rule| rule.cloned());
+        let rule = match found {
+            Ok(rule) => rule,
+            Err(error) => {
+                self.calls.push(host, CallKind::Soap, summary, None, None);
+                return Err(ApiError::from(error));
+            }
+        };
         let Some(rule) = rule else {
             self.calls.push(host, CallKind::Soap, summary, None, None);
             return Ok(SoapOutcome::NoRule(operation));
@@ -825,7 +847,11 @@ impl Live {
                 return Err(ApiError::from(e));
             }
         };
-        self.finish(&rule.effects, &[])?;
+        let call = Call::Soap {
+            instance,
+            operation: &operation,
+        };
+        self.finish(host, &call, &rule.effects, &[])?;
         self.calls
             .push(host, CallKind::Soap, summary, Some(rule.id), None);
         Ok(SoapOutcome::Response(soap::envelope(&element)))

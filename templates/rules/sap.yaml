@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The SAP instances of the host (`host.sap`): SAPControl, the HANA tools run through
+# `su -lc` as <sid>adm, and the SAP files.
+commands:
+  - id: sappfpar
+    when: host.sap is defined and host.sap.hana is defined
+    command: sappfpar
+    template: sap/sappfpar.j2
+  - id: hdbnsutil-sr-state
+    when: host.sap is defined and host.sap.hana is defined
+    command: hdbnsutil
+    args: { exact: ["-sr_state", "-sapcontrol=1"] }
+    template: sap/hdbnsutil_sr_state.j2
+  - id: landscape-host-configuration
+    when: host.sap is defined and host.sap.hana is defined
+    command: python
+    args: { regex: '/landscapeHostConfiguration\.py --sapcontrol=1$' }
+    template: sap/landscape_host_configuration.j2
+  - id: system-replication-status
+    when: host.sap is defined and host.sap.hana is defined
+    command: python
+    args: { regex: '/systemReplicationStatus\.py --sapcontrol=1$' }
+    template: sap/system_replication_status.j2
+
+files:
+  - id: sap-default-profile
+    path: "/usr/sap/{{ host.sap.hana.sid }}/SYS/profile/DEFAULT.PFL"
+    template: files/default_pfl.j2
+    when: host.sap is defined and host.sap.hana is defined
+  - id: sap-instance-profile
+    path: "/usr/sap/{{ host.sap.hana.sid }}/SYS/profile/{{ host.sap.hana.sid }}_HDB{{ host.sap.hana.instance }}_{{ host.name }}"
+    template: files/instance_profile.j2
+    when: host.sap is defined and host.sap.hana is defined
+  - id: sap-instance-dir
+    path: "/usr/sap/{{ host.sap.hana.sid }}/HDB{{ host.sap.hana.instance }}/hdbenv.sh"
+    template: files/hdbenv.sh.j2
+    mode: 0o755
+    when: host.sap is defined and host.sap.hana is defined
+  # The agent reads this folder to find the running instance. The name is
+  # <priority>_<http>_<https>_<features>_<status code>_<instance>_<host>, and the status code
+  # must match the dispstatus of GetSystemInstanceList (agent v3.2.0 DispstatusCodeFromStr):
+  # GRAY 1, GREEN 2, YELLOW 3, RED 4. An instance that SAPControl does not list has no file.
+  - id: sap-sapcontrol-instance
+    path: >-
+      {% set nr = host.sap.hana.instance %}{% set i = host.sap.instances | selectattr("number", "equalto", nr) | first %}/usr/sap/{{ host.sap.hana.sid }}/SYS/global/sapcontrol/0.3_5{{ nr }}13_5{{ nr }}14_{{ i.features }}_{{ {"SAPControl-GRAY": 1, "SAPControl-GREEN": 2, "SAPControl-YELLOW": 3, "SAPControl-RED": 4}[i.dispstatus] }}_{{ nr }}_{{ host.name }}
+    template: files/sapcontrol_instance.j2
+    when: 'host.sap is defined and host.sap.hana is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", host.sap.hana.instance) | list | length > 0'
+  - id: hana-nameserver-ini
+    path: "/usr/sap/{{ host.sap.hana.sid }}/SYS/global/hdb/custom/config/nameserver.ini"
+    template: files/nameserver.ini.j2
+    when: host.sap is defined and host.sap.hana is defined
+  - id: hana-global-ini
+    path: "/usr/sap/{{ host.sap.hana.sid }}/SYS/global/hdb/custom/config/global.ini"
+    template: files/global.ini.j2
+    when: host.sap is defined and host.sap.hana is defined
+  - id: hana-databases-lst
+    path: "/usr/sap/{{ host.sap.hana.sid }}/SYS/global/hdb/mdc/databases.lst"
+    template: files/databases.lst.j2
+    when: host.sap is defined and host.sap.hana is defined
+  - id: sapservices
+    path: /usr/sap/sapservices
+    template: files/sapservices.j2
+    when: host.sap is defined and host.sap.hana is defined
+
+soap:
+  - id: get-instance-properties
+    when: 'host.sap is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", extra.instance) | list | length > 0'
+    operation: GetInstanceProperties
+    template: soap/get_instance_properties.j2
+  - id: get-process-list
+    when: 'host.sap is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", extra.instance) | list | length > 0'
+    operation: GetProcessList
+    template: soap/get_process_list.j2
+  - id: get-system-instance-list
+    when: 'host.sap is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", extra.instance) | list | length > 0'
+    operation: GetSystemInstanceList
+    template: soap/get_system_instance_list.j2

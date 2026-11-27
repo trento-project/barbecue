@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Operations (increment C). Each effect changes the model, so the agent's VERIFY step and
+# every later read show the new state.
+
+# clustermaintenancechange@v1 (agent v3.2.0 internal/operations/operator/
+# clustermaintenancechange_v1.go), cluster scope, on the one node web picks. It reads the
+# state before the change and after it (VERIFY), and refreshes the resources before it
+# turns maintenance off. IsHostOnline (crm_mon -1) and IsIdle (crmadmin -qD, then -qS <dc>)
+# use the cluster rules.
+#
+# saptuneapplysolution@v1 and saptunechangesolution@v1 (internal/core/saptune/saptune.go)
+# read the applied solution before and after the change (VERIFY). The solution is the last
+# argument, so any solution works. The revert and the change back are the rollbacks of the
+# two operators. Each output is the last line of the agent's fixture in
+# test/fixtures/saptune/. The agent only checks the exit code.
+commands:
+  - id: crm-maintenance-mode
+    when: cluster is not none
+    command: crm
+    args: { exact: ["configure", "get_property", "-t", "maintenance-mode"] }
+    template: cluster/crm_maintenance_mode.j2
+  - id: crm-maintenance-on
+    when: cluster is not none
+    command: crm
+    args: { exact: ["maintenance", "on"] }
+    effects:
+      - use: cluster-maintenance
+        with: { cluster: "{{ cluster.name }}", on: true }
+  - id: crm-maintenance-off
+    when: cluster is not none
+    command: crm
+    args: { exact: ["maintenance", "off"] }
+    effects:
+      - use: cluster-maintenance
+        with: { cluster: "{{ cluster.name }}", on: false }
+  # The agent needs "got reply (done)" in the output (internal/core/cluster/cmdclient.go).
+  - id: crm-resource-refresh
+    when: cluster is not none
+    command: crm
+    args: { exact: ["resource", "refresh"] }
+    stdout: "Waiting for 1 reply from the controller\n... got reply (done)\n"
+  - id: saptune-solution-apply
+    when: host.saptune is defined
+    command: saptune
+    args: { regex: '^solution apply \S+$' }
+    stdout: "All tuning options for the SAP solution have been applied successfully.\n"
+    effects:
+      - use: saptune-solution
+        with: { host: "{{ host.name }}", solution: "{{ args | last }}" }
+  - id: saptune-solution-revert
+    when: host.saptune is defined
+    command: saptune
+    args: { regex: '^solution revert \S+$' }
+    stdout: "Parameters tuned by the notes referred by the SAP solution have been successfully reverted.\n"
+    effects:
+      - use: saptune-solution
+        with: { host: "{{ host.name }}", solution: null }
+  - id: saptune-solution-change
+    when: host.saptune is defined
+    command: saptune
+    args: { regex: '^solution change (--force )?\S+$' }
+    stdout: "All tuning options for the SAP solution have been applied successfully.\n"
+    effects:
+      - use: saptune-solution
+        with: { host: "{{ host.name }}", solution: "{{ args | last }}" }

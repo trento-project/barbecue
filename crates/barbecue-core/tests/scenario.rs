@@ -11,6 +11,14 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
+/// The patches of a named action, expanded against the model as loaded.
+fn patches(scenario: &Scenario, action: &str) -> Vec<Patch> {
+    scenario
+        .action_patches(action, &scenario.model)
+        .unwrap()
+        .unwrap_or_else(|| panic!("no action {action:?}"))
+}
+
 fn load(salt: Option<&str>) -> Scenario {
     Scenario::load(
         &fixtures().join("scenario"),
@@ -47,14 +55,14 @@ fn scenario_load_merges_rules() {
 fn scenario_load_reads_actions() {
     let scenario = load(None);
     let mut model = scenario.model.clone();
-    for patch in &scenario.actions["token-drift"] {
+    for patch in &patches(&scenario, "token-drift") {
         apply(&mut model, patch).unwrap();
     }
-    assert_eq!(model["cluster"]["token"], json!(5000));
-    assert_eq!(model["cluster"]["nodes"], json!(["node01"]));
-    assert_eq!(model["cluster"]["drifts"], json!(1));
+    assert_eq!(model["clusters"][0]["token"], json!(5000));
+    assert_eq!(model["clusters"][0]["nodes"], json!(["node01"]));
+    assert_eq!(model["clusters"][0]["drifts"], json!(1));
     assert!(matches!(
-        scenario.actions["token-drift"][0],
+        patches(&scenario, "token-drift")[0],
         Patch::Set { .. }
     ));
 }
@@ -71,14 +79,17 @@ fn scenario_load_fills_identity() {
     // missing id derives from the salt, which defaults to the scenario name
     assert_eq!(hosts[1]["machine_id"], json!(machine_id("demo", "node02")));
     assert_eq!(
-        scenario.model["cluster"]["authkey_hex"],
+        scenario.model["clusters"][0]["authkey_hex"],
         json!(hex::encode(authkey("demo", "hana_cluster")))
     );
-    // web keys a HANA database by its landscape id, so each salt gets its own database
-    assert_eq!(
-        scenario.model["hana"]["landscape_id"],
-        json!(landscape_id("demo", "PRD"))
-    );
+    // web keys a HANA database by its landscape id, so each salt gets its own database, and
+    // both hosts of one database report the same id
+    for host in hosts {
+        assert_eq!(
+            host["sap"]["hana"]["landscape_id"],
+            json!(landscape_id("demo", "PRD"))
+        );
+    }
 }
 
 #[test]
@@ -86,13 +97,32 @@ fn scenario_load_keeps_a_pinned_landscape_id() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("scenario.yaml"),
-        "name: pinned\nhosts: []\nhana:\n  sid: PRD\n  landscape_id: fixed-landscape\n",
+        "name: pinned\nhosts:\n  - name: n1\n    sap: { hana: { landscape_id: fixed-landscape } }\n",
     )
     .unwrap();
+    // A pinned landscape id needs no sid.
     let scenario = Scenario::load(dir.path(), &fixtures().join("templates"), Some("x")).unwrap();
     assert_eq!(
-        scenario.model["hana"]["landscape_id"],
+        scenario.model["hosts"][0]["sap"]["hana"]["landscape_id"],
         json!("fixed-landscape")
+    );
+}
+
+#[test]
+fn a_hana_database_without_sid_or_landscape_id_fails_to_load() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("scenario.yaml"),
+        "name: nosid\nhosts:\n  - name: n1\n    sap: { hana: { instance: \"00\" } }\n",
+    )
+    .unwrap();
+    let message = format!(
+        "{:#}",
+        Scenario::load(dir.path(), &fixtures().join("templates"), None).unwrap_err()
+    );
+    assert!(
+        message.contains("n1") && message.contains("sid"),
+        "{message}"
     );
 }
 
@@ -109,12 +139,12 @@ fn scenario_load_salt_changes_identity() {
         b.model["hosts"][1]["machine_id"]
     );
     assert_ne!(
-        a.model["cluster"]["authkey_hex"],
-        b.model["cluster"]["authkey_hex"]
+        a.model["clusters"][0]["authkey_hex"],
+        b.model["clusters"][0]["authkey_hex"]
     );
     assert_ne!(
-        a.model["hana"]["landscape_id"],
-        b.model["hana"]["landscape_id"]
+        a.model["hosts"][1]["sap"]["hana"]["landscape_id"],
+        b.model["hosts"][1]["sap"]["hana"]["landscape_id"]
     );
     // pinned id is untouched by the salt
     assert_eq!(
@@ -130,7 +160,7 @@ fn scenario_load_without_optional_files() {
     let scenario = Scenario::load(dir.path(), &fixtures().join("templates"), None).unwrap();
     assert!(scenario.actions.is_empty());
     assert_eq!(scenario.rules.commands.len(), 2);
-    assert!(scenario.model.get("cluster").is_none());
+    assert!(scenario.model.get("clusters").is_none());
 }
 
 #[test]
@@ -157,4 +187,356 @@ fn scenario_load_rejects_bad_sap_instances() {
     )
     .unwrap();
     Scenario::load(dir.path(), &fixtures().join("templates"), None).unwrap();
+}
+
+// The rules directory and the action library.
+
+fn write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn command_rule(id: &str) -> String {
+    format!("commands:\n  - id: {id}\n    command: {id}\n    stdout: \"{id}\\n\"\n")
+}
+
+/// A scenario folder with no rules of its own, next to a templates folder.
+fn folders(scenario: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let root = tempfile::tempdir().unwrap();
+    let scenario_dir = root.path().join("scenario");
+    let templates = root.path().join("templates");
+    write(&scenario_dir.join("scenario.yaml"), scenario);
+    std::fs::create_dir_all(&templates).unwrap();
+    (root, scenario_dir, templates)
+}
+
+fn command_ids(scenario: &Scenario) -> Vec<&str> {
+    scenario
+        .rules
+        .commands
+        .iter()
+        .map(|r| r.id.as_str())
+        .collect()
+}
+
+#[test]
+fn rules_load_from_the_rules_directory_after_rules_yaml_in_file_name_order() {
+    let (_root, scenario_dir, templates) = folders("name: dir\nhosts: []\n");
+    write(&templates.join("rules.yaml"), &command_rule("single"));
+    write(&templates.join("rules/20-host.yaml"), &command_rule("host"));
+    write(
+        &templates.join("rules/10-cluster.yaml"),
+        &format!(
+            "{}files:\n  - id: motd\n    path: /etc/motd\n    template: motd.j2\nsoap:\n  - id: plist\n    operation: GetProcessList\n    template: plist.j2\n",
+            command_rule("cluster")
+        ),
+    );
+    write(
+        &templates.join("rules/30-empty.yaml"),
+        "# nothing here yet\n",
+    );
+    write(&templates.join("rules/.hidden.yaml"), "not: [valid");
+    write(&templates.join("rules/notes.txt"), "not yaml");
+    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+    assert_eq!(command_ids(&scenario), ["single", "cluster", "host"]);
+    assert_eq!(scenario.rules.files[0].id, "motd");
+    assert_eq!(scenario.rules.soap[0].id, "plist");
+}
+
+#[test]
+fn rules_load_from_the_rules_directory_without_rules_yaml() {
+    let (_root, scenario_dir, templates) = folders("name: dir\nhosts: []\n");
+    write(&templates.join("rules/a.yaml"), &command_rule("a"));
+    write(
+        &scenario_dir.join("rules.yaml"),
+        "commands:\n  - id: a\n    command: a\n    stdout: \"mine\\n\"\n  - id: own\n    command: own\n",
+    );
+    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+    // The scenario rule with the same id still shadows the library rule in place.
+    assert_eq!(command_ids(&scenario), ["own", "a"]);
+    assert_eq!(scenario.rules.commands[1].stdout.as_deref(), Some("mine\n"));
+}
+
+#[test]
+fn duplicate_rule_ids_across_two_files_fail_and_name_both_files() {
+    let (_root, scenario_dir, templates) = folders("name: dup\nhosts: []\n");
+    write(
+        &templates.join("rules/cluster.yaml"),
+        &command_rule("crm-mon"),
+    );
+    write(&templates.join("rules/host.yaml"), &command_rule("crm-mon"));
+    let message = format!(
+        "{:#}",
+        Scenario::load(&scenario_dir, &templates, None).unwrap_err()
+    );
+    assert!(
+        message.contains("crm-mon")
+            && message.contains("cluster.yaml")
+            && message.contains("host.yaml"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_rule_id_in_rules_yaml_and_the_rules_directory_is_a_duplicate() {
+    let (_root, scenario_dir, templates) = folders("name: dup\nhosts: []\n");
+    write(&templates.join("rules.yaml"), &command_rule("x"));
+    write(
+        &templates.join("rules/files.yaml"),
+        "files:\n  - id: x\n    path: /x\n    template: x.j2\n",
+    );
+    let message = format!(
+        "{:#}",
+        Scenario::load(&scenario_dir, &templates, None).unwrap_err()
+    );
+    assert!(
+        message.contains("\"x\"")
+            && message.contains("rules.yaml")
+            && message.contains("files.yaml"),
+        "{message}"
+    );
+}
+
+const LIBRARY: &str = r#"
+hana-failover:
+  - set: { path: hana.primary, value: "{{ params.to }}" }
+  - set: { path: "hosts[name={{ params.to }}].role", value: primary }
+  - set: { path: cluster.token, value: "{{ params.token }}" }
+  - set: { path: cluster.label, value: "{{ model.cluster.name }}-{{ params.to }}" }
+  - merge: { path: cluster.seen, value: { "{{ params.to }}": true } }
+"#;
+
+const LIBRARY_SCENARIO: &str = "name: lib\nhosts:\n  - name: node01\n  - name: node02\ncluster:\n  name: hana_cluster\nhana:\n  sid: PRD\n";
+
+#[test]
+fn a_library_action_with_parameters() {
+    let (_root, scenario_dir, templates) = folders(LIBRARY_SCENARIO);
+    write(&templates.join("actions/library/hana.yaml"), LIBRARY);
+    write(
+        &templates.join("actions/library/other.yaml"),
+        "sr-sfail:\n  - set: { path: hana.sr_status, value: SFAIL }\n",
+    );
+    write(
+        &scenario_dir.join("actions.yaml"),
+        "failover:\n  use: hana-failover\n  with: { to: node02, token: 30000 }\nbroken:\n  use: sr-sfail\nplain:\n  - set: { path: a, value: 1 }\n",
+    );
+    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+    let set = |path: &str, value: serde_json::Value| Patch::Set {
+        path: path.into(),
+        value,
+    };
+    assert_eq!(
+        patches(&scenario, "failover"),
+        [
+            set("hana.primary", json!("node02")),
+            set("hosts[name=node02].role", json!("primary")),
+            // A string that is one expression keeps the type of its value.
+            set("cluster.token", json!(30000)),
+            set("cluster.label", json!("hana_cluster-node02")),
+            // Map keys are templates too.
+            Patch::Merge {
+                path: "cluster.seen".into(),
+                value: json!({"node02": true}),
+            },
+        ]
+    );
+    assert_eq!(
+        patches(&scenario, "broken"),
+        [set("hana.sr_status", json!("SFAIL"))]
+    );
+    assert_eq!(patches(&scenario, "plain"), [set("a", json!(1))]);
+
+    let mut model = scenario.model.clone();
+    for patch in &patches(&scenario, "failover") {
+        apply(&mut model, patch).unwrap();
+    }
+    assert_eq!(model["hosts"][1]["role"], json!("primary"));
+}
+
+#[test]
+fn an_unknown_library_action_fails_to_load() {
+    let (_root, scenario_dir, templates) = folders(LIBRARY_SCENARIO);
+    write(&templates.join("actions/library/hana.yaml"), LIBRARY);
+    write(
+        &scenario_dir.join("actions.yaml"),
+        "failover:\n  use: hana-failovr\n  with: { to: node02, token: 1 }\n",
+    );
+    let message = format!(
+        "{:#}",
+        Scenario::load(&scenario_dir, &templates, None).unwrap_err()
+    );
+    assert!(
+        message.contains("failover") && message.contains("hana-failovr"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_missing_parameter_fails_to_load() {
+    let (_root, scenario_dir, templates) = folders(LIBRARY_SCENARIO);
+    write(&templates.join("actions/library/hana.yaml"), LIBRARY);
+    write(
+        &scenario_dir.join("actions.yaml"),
+        "failover:\n  use: hana-failover\n  with: { to: node02 }\n",
+    );
+    let message = format!(
+        "{:#}",
+        Scenario::load(&scenario_dir, &templates, None).unwrap_err()
+    );
+    assert!(
+        message.contains("hana-failover") && message.contains("token"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_library_action_in_two_files_fails_to_load() {
+    let (_root, scenario_dir, templates) = folders(LIBRARY_SCENARIO);
+    write(&templates.join("actions/library/a.yaml"), LIBRARY);
+    write(&templates.join("actions/library/b.yaml"), LIBRARY);
+    let message = format!(
+        "{:#}",
+        Scenario::load(&scenario_dir, &templates, None).unwrap_err()
+    );
+    assert!(
+        message.contains("hana-failover")
+            && message.contains("a.yaml")
+            && message.contains("b.yaml"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_rule_id_twice_in_one_file_is_a_duplicate() {
+    let (_root, scenario_dir, templates) = folders("name: dup\nhosts: []\n");
+    write(
+        &templates.join("rules/host.yaml"),
+        "commands:\n  - id: x\n    command: a\n  - id: x\n    command: b\n",
+    );
+    let message = format!(
+        "{:#}",
+        Scenario::load(&scenario_dir, &templates, None).unwrap_err()
+    );
+    assert!(
+        message.contains("\"x\" appears twice in") && message.contains("host.yaml"),
+        "{message}"
+    );
+}
+
+fn load_error(scenario_dir: &Path, templates: &Path) -> String {
+    format!(
+        "{:#}",
+        Scenario::load(scenario_dir, templates, None).unwrap_err()
+    )
+}
+
+#[test]
+fn every_library_action_is_checked_at_load_even_when_unused() {
+    let (_root, scenario_dir, templates) = folders(LIBRARY_SCENARIO);
+    write(&templates.join("actions/library/hana.yaml"), LIBRARY);
+    let bad = templates.join("actions/library/bad.yaml");
+    for (body, expected) in [
+        ("  - set: { path: a }\n", "value"),
+        (
+            "  - set: { path: a, value: 1 }\n    unset: { path: a }\n",
+            "exactly one",
+        ),
+        ("  - frobnicate: { path: a }\n", "frobnicate"),
+        ("  - increment: { path: a, by: [1] }\n", "by"),
+        (
+            "  - set: { path: a, value: \"{{ params.x\" }\n",
+            "compiling",
+        ),
+        ("  - set: { path: \"{% if %}\", value: 1 }\n", "compiling"),
+    ] {
+        write(&bad, &format!("broken:\n{body}"));
+        let message = load_error(&scenario_dir, &templates);
+        assert!(
+            message.contains("broken")
+                && message.contains("bad.yaml")
+                && message.contains(expected),
+            "{body}: {message}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_parameter_fails_to_load() {
+    let (_root, scenario_dir, templates) = folders(LIBRARY_SCENARIO);
+    write(&templates.join("actions/library/hana.yaml"), LIBRARY);
+    write(
+        &scenario_dir.join("actions.yaml"),
+        "failover:\n  use: hana-failover\n  with: { to: node02, token: 1, tokn: 2 }\n",
+    );
+    let message = load_error(&scenario_dir, &templates);
+    assert!(
+        message.contains("hana-failover") && message.contains("tokn"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_rule_effect_that_uses_the_library_is_checked_at_load() {
+    let (_root, scenario_dir, templates) = folders(LIBRARY_SCENARIO);
+    write(&templates.join("actions/library/hana.yaml"), LIBRARY);
+    let rules = templates.join("rules/ops.yaml");
+    for (with, expected) in [
+        (
+            "use: hana-failovr\n        with: { to: node02, token: 1 }",
+            "hana-failovr",
+        ),
+        ("use: hana-failover\n        with: { to: node02 }", "token"),
+        (
+            "use: hana-failover\n        with: { to: node02, token: 1, x: 2 }",
+            "\"x\"",
+        ),
+        (
+            "use: hana-failover\n        with: { to: \"{{ args[0\", token: 1 }",
+            "compiling",
+        ),
+    ] {
+        write(
+            &rules,
+            &format!(
+                "commands:\n  - id: takeover\n    command: takeover\n    effects:\n      - {with}\n"
+            ),
+        );
+        let message = load_error(&scenario_dir, &templates);
+        assert!(
+            message.contains("takeover") && message.contains(expected),
+            "{with}: {message}"
+        );
+    }
+    write(
+        &rules,
+        "commands:\n  - id: takeover\n    command: takeover\n    effects:\n      - use: hana-failover\n        with: { to: \"{{ args[0] }}\", token: 1 }\n      - set: { path: a, value: 1 }\n",
+    );
+    Scenario::load(&scenario_dir, &templates, None).unwrap();
+}
+
+#[test]
+fn metadata_rules_load_from_rules_yaml_and_the_rules_directory() {
+    let (_root, scenario_dir, templates) = folders("name: meta\nhosts: []\n");
+    let metadata =
+        |id: &str| format!("metadata:\n  - id: {id}\n    path: '^/{id}$'\n    body: x\n");
+    write(&templates.join("rules.yaml"), &metadata("single"));
+    write(&templates.join("rules/cloud.yaml"), &metadata("cloud"));
+    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+    let ids: Vec<&str> = scenario
+        .rules
+        .metadata
+        .iter()
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(ids, ["single", "cloud"]);
+    // A metadata rule id is unique across the files too.
+    write(&templates.join("rules/other.yaml"), &metadata("cloud"));
+    let message = format!(
+        "{:#}",
+        Scenario::load(&scenario_dir, &templates, None).unwrap_err()
+    );
+    assert!(
+        message.contains("\"cloud\"") && message.contains("other.yaml"),
+        "{message}"
+    );
 }

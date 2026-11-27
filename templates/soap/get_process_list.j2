@@ -1,40 +1,20 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
-{% set sid = model.hana.sid %}
+{% set instance = host.sap.instances | selectattr("number", "equalto", extra.instance) | first %}
+{# The processes of the instance as the model lists them. A stopped HANA lists only its
+   daemon, GRAY (web fixture test/fixtures/discovery/sap_system_discovery_database_stopped_instance.json). #}
 <GetProcessListResponse xmlns="urn:SAPControl">
   <process>
-{% if host.name in model.hana.stopped_on %}
-{# A stopped HANA lists only its daemon, GRAY (web fixture
-   test/fixtures/discovery/sap_system_discovery_database_stopped_instance.json). #}
-    <item>
-      <name>hdbdaemon</name>
-      <description>HDB Daemon</description>
-      <dispstatus>SAPControl-GRAY</dispstatus>
-      <textstatus>Stopped</textstatus>
-      <starttime></starttime>
-      <elapsedtime></elapsedtime>
-      <pid>16386</pid>
-    </item>
-{% else %}
-{% for p in [
-  {"name": "hdbdaemon", "description": "HDB Daemon", "pid": 16386, "start": "2026 11 26 08:42:57", "elapsed": "24:30:39"},
-  {"name": "hdbcompileserver", "description": "HDB Compileserver", "pid": 16579, "start": "2026 11 26 08:43:04", "elapsed": "24:30:32"},
-  {"name": "hdbindexserver", "description": "HDB Indexserver-" ~ sid, "pid": 16619, "start": "2026 11 26 08:43:06", "elapsed": "24:30:30"},
-  {"name": "hdbnameserver", "description": "HDB Nameserver", "pid": 16402, "start": "2026 11 26 08:42:58", "elapsed": "24:30:38"},
-  {"name": "hdbpreprocessor", "description": "HDB Preprocessor", "pid": 16581, "start": "2026 11 26 08:43:04", "elapsed": "24:30:32"},
-  {"name": "hdbwebdispatcher", "description": "HDB Web Dispatcher", "pid": 16977, "start": "2026 11 26 08:43:33", "elapsed": "24:30:03"},
-  {"name": "hdbxsengine", "description": "HDB XSEngine-" ~ sid, "pid": 16621, "start": "2026 11 26 08:43:06", "elapsed": "24:30:30"}
-] %}
+{% for p in instance.processes %}
     <item>
       <name>{{ p.name }}</name>
       <description>{{ p.description }}</description>
-      <dispstatus>SAPControl-GREEN</dispstatus>
-      <textstatus>Running</textstatus>
-      <starttime>{{ p.start }}</starttime>
-      <elapsedtime>{{ p.elapsed }}</elapsedtime>
+      <dispstatus>{{ p.dispstatus }}</dispstatus>
+      <textstatus>{{ p.textstatus }}</textstatus>
+      <starttime>{{ p.starttime }}</starttime>
+      <elapsedtime>{{ p.elapsedtime }}</elapsedtime>
       <pid>{{ p.pid }}</pid>
     </item>
 {% endfor %}
-{% endif %}
   </process>
 </GetProcessListResponse>

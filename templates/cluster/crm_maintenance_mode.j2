@@ -1,4 +1,6 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
-{# `crm configure get_property -t maintenance-mode`: -t prints the value as true or false. #}
-{{ "true" if model.cluster.maintenance else "false" }}
+{# `crm configure get_property -t maintenance-mode`: -t prints the value as true or false. An
+   unset property prints its default, false. #}
+{% set mode = at(cluster.cib, 'configuration.crm_config.cluster_property_set[id=cib-bootstrap-options].nvpair[name=maintenance-mode].@value') %}
+{{ mode if mode is not none else "false" }}

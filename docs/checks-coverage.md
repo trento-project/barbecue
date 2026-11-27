@@ -38,6 +38,9 @@ in the list passes at baseline:
 All ten checks have `target_type: cluster` and apply to `hana_scale_up` clusters. None of
 them has a `when` condition.
 
+The model column names each value as the templates read it: `cluster` is the cluster of the
+host, and `host` is the host.
+
 | Check | Name | Gatherer and argument | barbecue answer | Model value | Expected on kvm | Baseline |
 |---|---|---|---|---|---|---|
 | `156F64` | Corosync token timeout | `corosync.conf` `totem.token` | file `/etc/corosync/corosync.conf` (`files/corosync.conf.j2`) | `cluster.corosync.token` 5000 | 5000 | passing |
@@ -48,8 +51,8 @@ them has a `when` condition.
 | `68626E` | SBD msgwait timeout | `sbd_dump` | `sbd -d /dev/vdb dump` (`cluster/sbd_dump.j2`) | `cluster.sbd.msgwait_timeout` 30, `watchdog_timeout` 15 | msgwait at least 2 × watchdog | passing |
 | `B089BE` | SBD watchdog timeout | `sbd_dump` | the same command | `cluster.sbd.watchdog_timeout` 15 | 15 | passing |
 | `205AF7` | Fencing enabled | `cibadmin` `cib.configuration.crm_config.cluster_property_set` | `cibadmin --query --local` | fixed `stonith-enabled=true` in the template | `true` | passing |
-| `3A59DC` | The recommended Solution is enabled | `saptune` `status` | `saptune --format json status --non-compliance-check` (`host/saptune_status.json.j2`) | `saptune.solution` `HANA` | `HANA` (or a combined HANA solution) | passing |
-| `3AD734` | All nodes have the same Solution and Notes enabled | `saptune` `status` | the same command | `saptune.solution` and `saptune.notes` | the same on both nodes | passing |
+| `3A59DC` | The recommended Solution is enabled | `saptune` `status` | `saptune --format json status --non-compliance-check` (`host/saptune_status.json.j2`) | `host.saptune.solution` `HANA` | `HANA` (or a combined HANA solution) | passing |
+| `3AD734` | All nodes have the same Solution and Notes enabled | `saptune` `status` | the same command | `host.saptune.solution` and `host.saptune.notes` | the same on both nodes | passing |
 
 ### Why the baseline results are what they are
 
@@ -63,13 +66,13 @@ them has a `when` condition.
   with SBD fencing has. The model has no key for them yet.
 - `68626E` and `B089BE` pass because `sbd dump` prints the SBD timeouts of the model. With the
   old watchdog timeout of 5, `B089BE` was critical in the first live run.
-- `3A59DC` and `3AD734` pass because both nodes render the same saptune status from one model
-  section.
+- `3A59DC` and `3AD734` pass because both nodes have the same saptune section in the model,
+  so they render the same saptune status.
 
 ## The drift
 
 The action `corosync-token-drift` in `scenarios/hana-scale-up/actions.yaml` sets
-`cluster.corosync.token` to 30000. This is the value for Azure and AWS clusters, copied by
+`clusters[name=hana_cluster].corosync.token` to 30000. This is the value for Azure and AWS clusters, copied by
 mistake to a `kvm` cluster.
 
 After the action, both nodes render `token: 30000` in corosync.conf. The next execution reads

@@ -37,18 +37,35 @@ impl CommandRule {
 }
 
 impl Rules {
-    /// The first rule in file order that matches. `argv[0]` is reduced to its basename.
+    /// The rules in file order whose command, args, user and hosts match. `argv[0]` is
+    /// reduced to its basename. `when` needs the model: `surface::World::find_command` checks
+    /// it on these.
+    pub fn command_candidates(
+        &self,
+        host: &str,
+        argv: &[String],
+        user: Option<&str>,
+    ) -> Vec<&CommandRule> {
+        let Some((program, args)) = argv.split_first() else {
+            return Vec::new();
+        };
+        let Some(command) = Path::new(program).file_name().and_then(|n| n.to_str()) else {
+            return Vec::new();
+        };
+        self.commands
+            .iter()
+            .filter(|rule| rule.matches(host, command, args, user))
+            .collect()
+    }
+
+    /// The first of [`Rules::command_candidates`], without `when`.
     pub fn match_command(
         &self,
         host: &str,
         argv: &[String],
         user: Option<&str>,
     ) -> Option<&CommandRule> {
-        let (program, args) = argv.split_first()?;
-        let command = Path::new(program).file_name()?.to_str()?;
-        self.commands
-            .iter()
-            .find(|rule| rule.matches(host, command, args, user))
+        self.command_candidates(host, argv, user).into_iter().next()
     }
 
     /// Fail early on a regex that does not compile.

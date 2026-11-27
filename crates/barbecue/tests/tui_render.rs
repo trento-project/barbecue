@@ -382,3 +382,30 @@ async fn keys_stay_responsive_while_the_controller_hangs() {
     assert!(app.should_quit());
     drop(quit);
 }
+
+/// The key state rows use the patch path syntax, so they reach XML trees and dotted keys.
+#[test]
+fn summary_paths_take_selectors_and_quoted_keys() {
+    let model = json!({
+        "hosts": [{"name": "a", "ip": "1"}, {"name": "b", "ip": "2"}],
+        "units": {"sbd.service": {"active_state": "active"}},
+        "crm_mon": {"tag": "crm_mon", "children": [
+            {"tag": "current_dc", "attrs": {"name": "node02"}},
+        ]},
+    });
+    assert_eq!(
+        summary::lookup(&model, "hosts[name=b].ip"),
+        Some(&json!("2"))
+    );
+    assert_eq!(summary::lookup(&model, "hosts.0.ip"), Some(&json!("1")));
+    assert_eq!(
+        summary::lookup(&model, r#"units["sbd.service"].active_state"#),
+        Some(&json!("active"))
+    );
+    assert_eq!(
+        summary::lookup(&model, "crm_mon.current_dc.@name"),
+        Some(&json!("node02"))
+    );
+    assert_eq!(summary::lookup(&model, "hosts[name=z].ip"), None);
+    assert_eq!(summary::lookup(&model, "hosts[name="), None);
+}
