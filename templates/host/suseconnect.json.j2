@@ -1,6 +1,6 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
-{% set sub = model.subscription %}
+{% set sub = host.subscription %}
 {% set registered = {"version": sub.version, "arch": sub.arch, "status": "Registered"} %}
 {{ [
   {"identifier": sub.product, "version": sub.version, "arch": sub.arch, "status": "Registered",

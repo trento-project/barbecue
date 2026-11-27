@@ -293,3 +293,24 @@ fn at_with_a_star_returns_a_list_and_reads_quoted_keys() {
         .unwrap();
     assert_eq!(out, "a,b active 0");
 }
+
+#[test]
+fn the_cluster_variable_is_the_cluster_of_the_host() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = json!({"clusters": [
+        {"name": "first", "nodes": ["node01"]},
+        {"name": "second", "nodes": ["node02", "node03"]},
+    ]});
+    let counters = BTreeMap::new();
+    let render = |host: serde_json::Value| {
+        renderer
+            .render_str(
+                "{{ cluster.name if cluster is not none else 'no cluster' }}",
+                &context(&model, &host, &[], &counters),
+            )
+            .unwrap()
+    };
+    assert_eq!(render(json!({"name": "node03"})), "second");
+    assert_eq!(render(json!({"name": "node01"})), "first");
+    assert_eq!(render(json!({"name": "lonely"})), "no cluster");
+}

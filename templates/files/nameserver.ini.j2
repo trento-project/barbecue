@@ -1,6 +1,7 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% set hana = host.sap.hana %}
 [landscape]
-id = {{ model.hana.landscape_id }}
-master = {{ model.hana.primary }}:3{{ model.hana.instance }}01
+id = {{ hana.landscape_id }}
+master = {{ hana.sr.primary.host }}:3{{ hana.instance }}01
 worker = {{ host.name }}

@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# saptune on the host (`host.saptune`, with the package version in `host.packages` and the
+# saptune unit in `host.units`). Discovery runs `status`, the saptune gatherer of the checks
+# `status --non-compliance-check`. The solution operations are in operations.yaml.
+commands:
+  - id: saptune-status
+    command: saptune
+    args: { regex: '^--format json status( --non-compliance-check)?$' }
+    template: host/saptune_status.json.j2
+  - id: saptune-solution-applied
+    command: saptune
+    args: { exact: ["--format", "json", "solution", "applied"] }
+    template: host/saptune_solution_applied.json.j2

@@ -1,10 +1,11 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
-SAPSYSTEMNAME={{ model.hana.sid }}
+{% set sid = host.sap.hana.sid %}
+SAPSYSTEMNAME={{ sid }}
 SAPGLOBALHOST={{ host.name }}
 SAPFQDN={{ host.name }}
 SAPDBHOST={{ host.name }}
-dbs/hdb/dbname={{ model.hana.sid }}
+dbs/hdb/dbname={{ sid }}
 dbs/hdb/schema=SAPABAP1
 rdisp/msp/msserv=
 rdisp/msserv_internal=3900

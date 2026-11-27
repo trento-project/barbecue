@@ -2,6 +2,6 @@
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
 Cluster Summary:
   * Stack: corosync (Pacemaker is running)
-  * Current DC: {{ model.cluster.dc }} - partition with quorum
-  * {{ model.cluster.nodes | length }} nodes configured
-  * 4 resource instances configured
+  * Current DC: {{ at(cluster.crm_mon, 'summary.current_dc.@name') }} - partition with quorum
+  * {{ cluster.nodes | length }} nodes configured
+  * {{ at(cluster.crm_mon, 'summary.resources_configured.@number') }} resource instances configured

@@ -58,9 +58,9 @@ fn scenario_load_reads_actions() {
     for patch in &patches(&scenario, "token-drift") {
         apply(&mut model, patch).unwrap();
     }
-    assert_eq!(model["cluster"]["token"], json!(5000));
-    assert_eq!(model["cluster"]["nodes"], json!(["node01"]));
-    assert_eq!(model["cluster"]["drifts"], json!(1));
+    assert_eq!(model["clusters"][0]["token"], json!(5000));
+    assert_eq!(model["clusters"][0]["nodes"], json!(["node01"]));
+    assert_eq!(model["clusters"][0]["drifts"], json!(1));
     assert!(matches!(
         patches(&scenario, "token-drift")[0],
         Patch::Set { .. }
@@ -79,14 +79,17 @@ fn scenario_load_fills_identity() {
     // missing id derives from the salt, which defaults to the scenario name
     assert_eq!(hosts[1]["machine_id"], json!(machine_id("demo", "node02")));
     assert_eq!(
-        scenario.model["cluster"]["authkey_hex"],
+        scenario.model["clusters"][0]["authkey_hex"],
         json!(hex::encode(authkey("demo", "hana_cluster")))
     );
-    // web keys a HANA database by its landscape id, so each salt gets its own database
-    assert_eq!(
-        scenario.model["hana"]["landscape_id"],
-        json!(landscape_id("demo", "PRD"))
-    );
+    // web keys a HANA database by its landscape id, so each salt gets its own database, and
+    // both hosts of one database report the same id
+    for host in hosts {
+        assert_eq!(
+            host["sap"]["hana"]["landscape_id"],
+            json!(landscape_id("demo", "PRD"))
+        );
+    }
 }
 
 #[test]
@@ -94,13 +97,32 @@ fn scenario_load_keeps_a_pinned_landscape_id() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("scenario.yaml"),
-        "name: pinned\nhosts: []\nhana:\n  sid: PRD\n  landscape_id: fixed-landscape\n",
+        "name: pinned\nhosts:\n  - name: n1\n    sap: { hana: { landscape_id: fixed-landscape } }\n",
     )
     .unwrap();
+    // A pinned landscape id needs no sid.
     let scenario = Scenario::load(dir.path(), &fixtures().join("templates"), Some("x")).unwrap();
     assert_eq!(
-        scenario.model["hana"]["landscape_id"],
+        scenario.model["hosts"][0]["sap"]["hana"]["landscape_id"],
         json!("fixed-landscape")
+    );
+}
+
+#[test]
+fn a_hana_database_without_sid_or_landscape_id_fails_to_load() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("scenario.yaml"),
+        "name: nosid\nhosts:\n  - name: n1\n    sap: { hana: { instance: \"00\" } }\n",
+    )
+    .unwrap();
+    let message = format!(
+        "{:#}",
+        Scenario::load(dir.path(), &fixtures().join("templates"), None).unwrap_err()
+    );
+    assert!(
+        message.contains("n1") && message.contains("sid"),
+        "{message}"
     );
 }
 
@@ -117,12 +139,12 @@ fn scenario_load_salt_changes_identity() {
         b.model["hosts"][1]["machine_id"]
     );
     assert_ne!(
-        a.model["cluster"]["authkey_hex"],
-        b.model["cluster"]["authkey_hex"]
+        a.model["clusters"][0]["authkey_hex"],
+        b.model["clusters"][0]["authkey_hex"]
     );
     assert_ne!(
-        a.model["hana"]["landscape_id"],
-        b.model["hana"]["landscape_id"]
+        a.model["hosts"][1]["sap"]["hana"]["landscape_id"],
+        b.model["hosts"][1]["sap"]["hana"]["landscape_id"]
     );
     // pinned id is untouched by the salt
     assert_eq!(
@@ -138,7 +160,7 @@ fn scenario_load_without_optional_files() {
     let scenario = Scenario::load(dir.path(), &fixtures().join("templates"), None).unwrap();
     assert!(scenario.actions.is_empty());
     assert_eq!(scenario.rules.commands.len(), 2);
-    assert!(scenario.model.get("cluster").is_none());
+    assert!(scenario.model.get("clusters").is_none());
 }
 
 #[test]

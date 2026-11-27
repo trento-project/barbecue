@@ -1,82 +1,80 @@
 <?xml version="1.0"?>
 <crm_mon version="3.0.0">
-    <summary>
-        <stack type="corosync" />
-        <current_dc present="true" version="2.1.10+20250718.fdf796ebc8-150700.7.9.1-2.1.10+20250718.fdf796ebc8" name="node01" id="1" with_quorum="true" />
-        <last_update time="Fri Nov 27 09:12:41 2026" />
-        <last_change time="Fri Nov 27 09:10:03 2026" user="root" client="crm_attribute" origin="node01" />
-        <nodes_configured number="2" />
-        <resources_configured number="4" disabled="0" blocked="0" />
-        <cluster_options stonith-enabled="true" fencing-enabled="true" symmetric-cluster="true" no-quorum-policy="stop" maintenance-mode="false" />
-    </summary>
-    <nodes>
-        <node name="node01" id="1" online="true" standby="false" standby_onfail="false" maintenance="false" pending="false" unclean="false" shutdown="false" expected_up="true" is_dc="true" resources_running="4" type="member" />
-        <node name="node02" id="2" online="true" standby="false" standby_onfail="false" maintenance="false" pending="false" unclean="false" shutdown="false" expected_up="true" is_dc="false" resources_running="2" type="member" />
-    </nodes>
-    <resources>
-        <resource id="stonith-sbd" resource_agent="stonith:external/sbd" role="Started" active="true" orphaned="false" removed="false" blocked="false" managed="true" failed="false" failure_ignored="false" nodes_running_on="1">
-            <node name="node01" id="1" cached="false"/>
-        </resource>
-        <resource id="rsc_ip_PRD_HDB00" resource_agent="ocf::heartbeat:IPaddr2" role="Started" active="true" orphaned="false" removed="false" blocked="false" managed="true" failed="false" failure_ignored="false" nodes_running_on="1">
-            <node name="node01" id="1" cached="false"/>
-        </resource>
-        <clone id="msl_SAPHana_PRD_HDB00" multi_state="true" unique="false" maintenance="false" managed="true" disabled="false" failed="false" failure_ignored="false">
-            <resource id="rsc_SAPHana_PRD_HDB00" resource_agent="ocf::suse:SAPHana" role="Promoted" active="true" orphaned="false" removed="false" blocked="false" managed="true" failed="false" failure_ignored="false" nodes_running_on="1">
-                <node name="node01" id="1" cached="false"/>
-            </resource>
-            <resource id="rsc_SAPHana_PRD_HDB00" resource_agent="ocf::suse:SAPHana" role="Unpromoted" active="true" orphaned="false" removed="false" blocked="false" managed="true" failed="false" failure_ignored="false" nodes_running_on="1">
-                <node name="node02" id="2" cached="false"/>
-            </resource>
-        </clone>
-        <clone id="cln_SAPHanaTopology_PRD_HDB00" multi_state="false" unique="false" maintenance="false" managed="true" disabled="false" failed="false" failure_ignored="false">
-            <resource id="rsc_SAPHanaTopology_PRD_HDB00" resource_agent="ocf::suse:SAPHanaTopology" role="Started" active="true" orphaned="false" removed="false" blocked="false" managed="true" failed="false" failure_ignored="false" nodes_running_on="1">
-                <node name="node01" id="1" cached="false"/>
-            </resource>
-            <resource id="rsc_SAPHanaTopology_PRD_HDB00" resource_agent="ocf::suse:SAPHanaTopology" role="Started" active="true" orphaned="false" removed="false" blocked="false" managed="true" failed="false" failure_ignored="false" nodes_running_on="1">
-                <node name="node02" id="2" cached="false"/>
-            </resource>
-        </clone>
-    </resources>
-    <node_attributes>
-        <node name="node01">
-            <attribute name="hana_prd_clone_state" value="PROMOTED" />
-            <attribute name="hana_prd_op_mode" value="logreplay" />
-            <attribute name="hana_prd_remoteHost" value="node02" />
-            <attribute name="hana_prd_roles" value="4:P:master1:master:worker:master" />
-            <attribute name="hana_prd_site" value="Site1" />
-            <attribute name="hana_prd_srmode" value="sync" />
-            <attribute name="hana_prd_sync_state" value="PRIM" />
-            <attribute name="hana_prd_version" value="2.00.080.00.1767910122" />
-            <attribute name="hana_prd_vhost" value="node01" />
-            <attribute name="lpa_prd_lpt" value="1788081123" />
-            <attribute name="master-rsc_SAPHana_PRD_HDB00" value="150" />
-        </node>
-        <node name="node02">
-            <attribute name="hana_prd_clone_state" value="DEMOTED" />
-            <attribute name="hana_prd_op_mode" value="logreplay" />
-            <attribute name="hana_prd_remoteHost" value="node01" />
-            <attribute name="hana_prd_roles" value="4:S:master1:master:worker:master" />
-            <attribute name="hana_prd_site" value="Site2" />
-            <attribute name="hana_prd_srmode" value="sync" />
-            <attribute name="hana_prd_sync_state" value="SOK" />
-            <attribute name="hana_prd_version" value="2.00.080.00.1767910122" />
-            <attribute name="hana_prd_vhost" value="node02" />
-            <attribute name="lpa_prd_lpt" value="30" />
-            <attribute name="master-rsc_SAPHana_PRD_HDB00" value="100" />
-        </node>
-    </node_attributes>
-    <node_history>
-        <node name="node01">
-            <resource_history id="rsc_SAPHana_PRD_HDB00" orphan="false" removed="false" migration-threshold="5000" />
-            <resource_history id="rsc_SAPHanaTopology_PRD_HDB00" orphan="false" removed="false" migration-threshold="5000" />
-        </node>
-        <node name="node02">
-            <resource_history id="rsc_SAPHana_PRD_HDB00" orphan="false" removed="false" migration-threshold="5000" />
-            <resource_history id="rsc_SAPHanaTopology_PRD_HDB00" orphan="false" removed="false" migration-threshold="5000" />
-        </node>
-    </node_history>
-    <tickets>
-    </tickets>
-    <bans>
-    </bans>
+  <summary>
+    <stack type="corosync"/>
+    <current_dc id="1" name="node01" present="true" version="2.1.10+20250718.fdf796ebc8-150700.7.9.1-2.1.10+20250718.fdf796ebc8" with_quorum="true"/>
+    <last_update time="Fri Nov 27 09:12:41 2026"/>
+    <last_change client="crm_attribute" origin="node01" time="Fri Nov 27 09:10:03 2026" user="root"/>
+    <nodes_configured number="2"/>
+    <resources_configured blocked="0" disabled="0" number="4"/>
+    <cluster_options fencing-enabled="true" maintenance-mode="false" no-quorum-policy="stop" stonith-enabled="true" symmetric-cluster="true"/>
+  </summary>
+  <nodes>
+    <node expected_up="true" id="1" is_dc="true" maintenance="false" name="node01" online="true" pending="false" resources_running="4" shutdown="false" standby="false" standby_onfail="false" type="member" unclean="false"/>
+    <node expected_up="true" id="2" is_dc="false" maintenance="false" name="node02" online="true" pending="false" resources_running="2" shutdown="false" standby="false" standby_onfail="false" type="member" unclean="false"/>
+  </nodes>
+  <resources>
+    <resource active="true" blocked="false" failed="false" failure_ignored="false" id="stonith-sbd" managed="true" nodes_running_on="1" orphaned="false" removed="false" resource_agent="stonith:external/sbd" role="Started">
+      <node cached="false" id="1" name="node01"/>
+    </resource>
+    <resource active="true" blocked="false" failed="false" failure_ignored="false" id="rsc_ip_PRD_HDB00" managed="true" nodes_running_on="1" orphaned="false" removed="false" resource_agent="ocf::heartbeat:IPaddr2" role="Started">
+      <node cached="false" id="1" name="node01"/>
+    </resource>
+    <clone disabled="false" failed="false" failure_ignored="false" id="msl_SAPHana_PRD_HDB00" maintenance="false" managed="true" multi_state="true" unique="false">
+      <resource active="true" blocked="false" failed="false" failure_ignored="false" id="rsc_SAPHana_PRD_HDB00" managed="true" nodes_running_on="1" orphaned="false" removed="false" resource_agent="ocf::suse:SAPHana" role="Promoted">
+        <node cached="false" id="1" name="node01"/>
+      </resource>
+      <resource active="true" blocked="false" failed="false" failure_ignored="false" id="rsc_SAPHana_PRD_HDB00" managed="true" nodes_running_on="1" orphaned="false" removed="false" resource_agent="ocf::suse:SAPHana" role="Unpromoted">
+        <node cached="false" id="2" name="node02"/>
+      </resource>
+    </clone>
+    <clone disabled="false" failed="false" failure_ignored="false" id="cln_SAPHanaTopology_PRD_HDB00" maintenance="false" managed="true" multi_state="false" unique="false">
+      <resource active="true" blocked="false" failed="false" failure_ignored="false" id="rsc_SAPHanaTopology_PRD_HDB00" managed="true" nodes_running_on="1" orphaned="false" removed="false" resource_agent="ocf::suse:SAPHanaTopology" role="Started">
+        <node cached="false" id="1" name="node01"/>
+      </resource>
+      <resource active="true" blocked="false" failed="false" failure_ignored="false" id="rsc_SAPHanaTopology_PRD_HDB00" managed="true" nodes_running_on="1" orphaned="false" removed="false" resource_agent="ocf::suse:SAPHanaTopology" role="Started">
+        <node cached="false" id="2" name="node02"/>
+      </resource>
+    </clone>
+  </resources>
+  <node_attributes>
+    <node name="node01">
+      <attribute name="hana_prd_clone_state" value="PROMOTED"/>
+      <attribute name="hana_prd_op_mode" value="logreplay"/>
+      <attribute name="hana_prd_remoteHost" value="node02"/>
+      <attribute name="hana_prd_roles" value="4:P:master1:master:worker:master"/>
+      <attribute name="hana_prd_site" value="Site1"/>
+      <attribute name="hana_prd_srmode" value="sync"/>
+      <attribute name="hana_prd_sync_state" value="PRIM"/>
+      <attribute name="hana_prd_version" value="2.00.080.00.1767910122"/>
+      <attribute name="hana_prd_vhost" value="node01"/>
+      <attribute name="lpa_prd_lpt" value="1788081123"/>
+      <attribute name="master-rsc_SAPHana_PRD_HDB00" value="150"/>
+    </node>
+    <node name="node02">
+      <attribute name="hana_prd_clone_state" value="DEMOTED"/>
+      <attribute name="hana_prd_op_mode" value="logreplay"/>
+      <attribute name="hana_prd_remoteHost" value="node01"/>
+      <attribute name="hana_prd_roles" value="4:S:master1:master:worker:master"/>
+      <attribute name="hana_prd_site" value="Site2"/>
+      <attribute name="hana_prd_srmode" value="sync"/>
+      <attribute name="hana_prd_sync_state" value="SOK"/>
+      <attribute name="hana_prd_version" value="2.00.080.00.1767910122"/>
+      <attribute name="hana_prd_vhost" value="node02"/>
+      <attribute name="lpa_prd_lpt" value="30"/>
+      <attribute name="master-rsc_SAPHana_PRD_HDB00" value="100"/>
+    </node>
+  </node_attributes>
+  <node_history>
+    <node name="node01">
+      <resource_history id="rsc_SAPHana_PRD_HDB00" migration-threshold="5000" orphan="false" removed="false"/>
+      <resource_history id="rsc_SAPHanaTopology_PRD_HDB00" migration-threshold="5000" orphan="false" removed="false"/>
+    </node>
+    <node name="node02">
+      <resource_history id="rsc_SAPHana_PRD_HDB00" migration-threshold="5000" orphan="false" removed="false"/>
+      <resource_history id="rsc_SAPHanaTopology_PRD_HDB00" migration-threshold="5000" orphan="false" removed="false"/>
+    </node>
+  </node_history>
+  <tickets/>
+  <bans/>
 </crm_mon>

@@ -1,16 +1,16 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
 {% import "lib/macros.j2" as m %}
-{% set hana = model.hana %}
-{% set primary = host.name == hana.primary %}
-{% set site = m.site_of(model.hosts, host.name) %}
+{% set hana = host.sap.hana %}
+{% set sr = hana.sr %}
+{% set primary = host.name == sr.primary.host %}
 [system_replication]
-mode = {{ "primary" if primary else hana.sr_mode }}
-actual_mode = {{ "primary" if primary else hana.sr_mode }}
-site_id = {{ m.site_nr(site) }}
-site_name = {{ site }}
+mode = {{ "primary" if primary else sr.mode }}
+actual_mode = {{ "primary" if primary else sr.mode }}
+site_id = {{ m.site_nr(hana.site) }}
+site_name = {{ hana.site }}
 {% if not primary %}
-operation_mode = {{ hana.operation_mode }}
+operation_mode = {{ sr.operation_mode }}
 {% endif %}
 
 [persistence]

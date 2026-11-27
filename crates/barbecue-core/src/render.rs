@@ -132,15 +132,28 @@ fn template_error(error: anyhow::Error) -> minijinja::Error {
     minijinja::Error::new(ErrorKind::InvalidOperation, format!("{error:#}"))
 }
 
-/// The variables of a template: `model`, `host`, `args`, `counters` and `extra`.
+/// The variables of a template: `model`, `host`, `cluster`, `args`, `counters` and
+/// `extra`. `cluster` is the item of `model.clusters` whose `nodes` hold the host's name, or
+/// `none`.
 pub(crate) fn template_context(ctx: &RenderContext) -> Value {
     context! {
         model => ser(ctx.model),
         host => ser(ctx.host),
+        cluster => ser(host_cluster(ctx.model, ctx.host)),
         args => ser(ctx.args),
         counters => ser(ctx.counters),
         extra => ser(&ctx.extra),
     }
+}
+
+fn host_cluster<'m>(model: &'m Json, host: &Json) -> Option<&'m Json> {
+    let name = host.get("name")?.as_str()?;
+    model.get("clusters")?.as_array()?.iter().find(|cluster| {
+        cluster
+            .get("nodes")
+            .and_then(Json::as_array)
+            .is_some_and(|nodes| nodes.iter().any(|n| n.as_str() == Some(name)))
+    })
 }
 
 fn ser<T: serde::Serialize>(value: T) -> Value {

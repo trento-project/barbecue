@@ -1,12 +1,14 @@
 # SPDX-FileCopyrightText: SUSE LLC
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# The rows of the key state panel of `barbecue tui`: a label and a dotted path into the model.
+# The rows of the key state panel of `barbecue tui`: a label and a path into the model, in
+# the patch path syntax (selectors and quoted keys work).
 # The unmatched call count is a fixed row of the TUI, it comes from the call log.
-- { label: "Cluster DC", path: "cluster.dc" }
-- { label: "Maintenance", path: "cluster.maintenance" }
-- { label: "HANA primary", path: "hana.primary" }
-- { label: "HANA secondary", path: "hana.secondary" }
-- { label: "SR status", path: "hana.sr_status" }
-- { label: "Corosync token", path: "cluster.corosync.token" }
-- { label: "Saptune solution", path: "saptune.solution" }
+- { label: "Cluster DC", path: "clusters[name=hana_cluster].crm_mon.summary.current_dc.@name" }
+- { label: "Maintenance", path: "clusters[name=hana_cluster].crm_mon.summary.cluster_options.@maintenance-mode" }
+- { label: "HANA primary", path: "hosts[name=node01].sap.hana.sr.primary.host" }
+- { label: "HANA secondary", path: "hosts[name=node01].sap.hana.sr.secondary.host" }
+- { label: "SR status", path: "hosts[name=node01].sap.hana.sr.status" }
+- { label: "Corosync token", path: "clusters[name=hana_cluster].corosync.token" }
+- { label: "Saptune node01", path: "hosts[name=node01].saptune.solution" }
+- { label: "Saptune node02", path: "hosts[name=node02].saptune.solution" }

@@ -2,6 +2,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Two nodes, one Pacemaker cluster, one HANA database with system replication.
+#
+# The model mirrors what the agent reads, grouped by source:
+# - Each host keeps `name`, `ip`, `machine_id` and `sap_instances` at the top: the stack reads
+#   them. The agent inputs sit under `cloud`, `subscription`, `packages`, `units`, `saptune`
+#   and `sap`.
+# - Each cluster in `clusters` is shared by its nodes: `corosync`, `sbd`, and the CIB and
+#   crm_mon output as XML trees (`cib`, `crm_mon`). Templates see the cluster of the current
+#   host as `cluster`.
+# - Keys with dots (units, packages) stay map keys. Address them with a quoted segment:
+#   hosts[name=node01].units["saptune.service"].active_state
+#
 # Machine IDs, the corosync authkey and the HANA landscape id are not pinned: they derive from
 # the scenario name (or from the spec name in a test run), so two specs never share a host, a
 # cluster or a database.
@@ -11,52 +22,340 @@ name: hana-scale-up
 hosts:
   - name: node01
     ip: 172.31.0.11
-    site: Site1
     sap_instances: ["00"]
+    cloud: &cloud { provider: kvm }
+    subscription: &subscription { product: SLES_SAP, version: "16.0", arch: x86_64 }
+    packages: &packages
+      saptune: { version: "3.1.2" }
+    units: &units
+      saptune.service: { unit_file_state: enabled, active_state: active }
+    saptune:
+      # null means that no solution is applied.
+      solution: HANA
+      compliant: true
+      notes: &notes ["941735", "1771258", "2684254", "1680803"]
+    sap:
+      # What SAPControl reports: the instances of this host and their processes. A stopped
+      # HANA instance is SAPControl-GRAY and lists only its daemon, GRAY.
+      instances:
+        - sid: PRD
+          number: "00"
+          features: HDB|HDB_WORKER
+          dispstatus: SAPControl-GREEN
+          processes: &processes
+            - { name: hdbdaemon, description: HDB Daemon, dispstatus: SAPControl-GREEN, textstatus: Running, starttime: "2026 11 26 08:42:57", elapsedtime: "24:30:39", pid: 16386 }
+            - { name: hdbcompileserver, description: HDB Compileserver, dispstatus: SAPControl-GREEN, textstatus: Running, starttime: "2026 11 26 08:43:04", elapsedtime: "24:30:32", pid: 16579 }
+            - { name: hdbindexserver, description: HDB Indexserver-PRD, dispstatus: SAPControl-GREEN, textstatus: Running, starttime: "2026 11 26 08:43:06", elapsedtime: "24:30:30", pid: 16619 }
+            - { name: hdbnameserver, description: HDB Nameserver, dispstatus: SAPControl-GREEN, textstatus: Running, starttime: "2026 11 26 08:42:58", elapsedtime: "24:30:38", pid: 16402 }
+            - { name: hdbpreprocessor, description: HDB Preprocessor, dispstatus: SAPControl-GREEN, textstatus: Running, starttime: "2026 11 26 08:43:04", elapsedtime: "24:30:32", pid: 16581 }
+            - { name: hdbwebdispatcher, description: HDB Web Dispatcher, dispstatus: SAPControl-GREEN, textstatus: Running, starttime: "2026 11 26 08:43:33", elapsedtime: "24:30:03", pid: 16977 }
+            - { name: hdbxsengine, description: HDB XSEngine-PRD, dispstatus: SAPControl-GREEN, textstatus: Running, starttime: "2026 11 26 08:43:06", elapsedtime: "24:30:30", pid: 16621 }
+      # The HANA database of this host, as hdbnsutil and the python scripts report it.
+      hana:
+        sid: PRD
+        instance: "00"
+        site: Site1
+        # The system replication of the database, the same on both hosts. `status` is what
+        # the primary reports: SOK or SFAIL.
+        sr: &sr
+          primary: { host: node01, site: Site1 }
+          secondary: { host: node02, site: Site2 }
+          mode: sync
+          operation_mode: logreplay
+          status: SOK
   - name: node02
     ip: 172.31.0.12
-    site: Site2
     sap_instances: ["00"]
-cluster:
-  name: hana_cluster
-  nodes: [node01, node02]
-  dc: node01
-  maintenance: false
-  vip: 172.31.0.100
-  # Corosync and SBD follow the SUSE best practice for on-premises and kvm, so the checks in
-  # docs/checks-coverage.md pass at baseline.
-  corosync:
-    token: 5000
-    consensus: 6000
-    join: 60
-    max_messages: 20
-    token_retransmits_before_loss_const: 10
-  sbd:
-    devices: [/dev/vdb]
-    watchdog_timeout: 15
-    allocate_timeout: 2
-    loop_timeout: 1
-    msgwait_timeout: 30
-hana:
-  sid: PRD
-  instance: "00"
-  version: 2.00.080.00.1767910122
-  primary: node01
-  secondary: node02
-  sr_mode: sync
-  operation_mode: logreplay
-  # SOK or SFAIL
-  sr_status: SOK
-  # Hosts whose HANA instance is stopped: SAPControl reports it GRAY there.
-  stopped_on: []
-saptune:
-  version: "3.1.2"
-  # One value for every host. null means that no solution is applied.
-  solution: HANA
-  compliant: true
-  notes: ["941735", "1771258", "2684254", "1680803"]
-subscription:
-  product: SLES_SAP
-  version: "16.0"
-  arch: x86_64
-provider: kvm
+    cloud: *cloud
+    subscription: *subscription
+    packages: *packages
+    units: *units
+    saptune:
+      solution: HANA
+      compliant: true
+      notes: *notes
+    sap:
+      instances:
+        - sid: PRD
+          number: "00"
+          features: HDB|HDB_WORKER
+          dispstatus: SAPControl-GREEN
+          processes: *processes
+      hana:
+        sid: PRD
+        instance: "00"
+        site: Site2
+        sr: *sr
+clusters:
+  - name: hana_cluster
+    nodes: [node01, node02]
+    # Corosync and SBD follow the SUSE best practice for on-premises and kvm, so the checks in
+    # docs/checks-coverage.md pass at baseline.
+    corosync:
+      token: 5000
+      consensus: 6000
+      join: 60
+      max_messages: 20
+      token_retransmits_before_loss_const: 10
+    sbd:
+      devices: [/dev/vdb]
+      watchdog_timeout: 15
+      allocate_timeout: 2
+      loop_timeout: 1
+      msgwait_timeout: 30
+    # `cibadmin --query --local`. The virtual IP of the database is the `ip` of rsc_ip_PRD_HDB00.
+    cib:
+      tag: cib
+      attrs: {admin_epoch: "0", cib-last-written: "Fri Nov 27 09:10:03 2026", crm_feature_set: "3.20.0", dc-uuid: "1", epoch: "42", have-quorum: "1", num_updates: "0", update-client: "crm_attribute", update-origin: "node01", update-user: "root", validate-with: "pacemaker-4.0"}
+      children:
+        - tag: configuration
+          children:
+            - tag: crm_config
+              children:
+                - tag: cluster_property_set
+                  attrs: {id: "cib-bootstrap-options"}
+                  children:
+                    - {tag: nvpair, attrs: {id: "cib-bootstrap-options-have-watchdog", name: "have-watchdog", value: "true"}}
+                    - {tag: nvpair, attrs: {id: "cib-bootstrap-options-dc-version", name: "dc-version", value: "2.1.10+20250718.fdf796ebc8-150700.7.9.1-2.1.10+20250718.fdf796ebc8"}}
+                    - {tag: nvpair, attrs: {id: "cib-bootstrap-options-cluster-infrastructure", name: "cluster-infrastructure", value: "corosync"}}
+                    - {tag: nvpair, attrs: {id: "cib-bootstrap-options-cluster-name", name: "cluster-name", value: "hana_cluster"}}
+                    - {tag: nvpair, attrs: {id: "cib-bootstrap-options-stonith-enabled", name: "stonith-enabled", value: "true"}}
+                    - {tag: nvpair, attrs: {id: "cib-bootstrap-options-maintenance-mode", name: "maintenance-mode", value: "false"}}
+            - tag: nodes
+              children:
+                - tag: node
+                  attrs: {id: "1", uname: "node01"}
+                  children:
+                    - tag: instance_attributes
+                      attrs: {id: "nodes-1"}
+                      children:
+                        - {tag: nvpair, attrs: {id: "nodes-1-hana_prd_vhost", name: "hana_prd_vhost", value: "node01"}}
+                        - {tag: nvpair, attrs: {id: "nodes-1-hana_prd_site", name: "hana_prd_site", value: "Site1"}}
+                        - {tag: nvpair, attrs: {id: "nodes-1-hana_prd_op_mode", name: "hana_prd_op_mode", value: "logreplay"}}
+                        - {tag: nvpair, attrs: {id: "nodes-1-hana_prd_srmode", name: "hana_prd_srmode", value: "sync"}}
+                        - {tag: nvpair, attrs: {id: "nodes-1-hana_prd_remoteHost", name: "hana_prd_remoteHost", value: "node02"}}
+                - tag: node
+                  attrs: {id: "2", uname: "node02"}
+                  children:
+                    - tag: instance_attributes
+                      attrs: {id: "nodes-2"}
+                      children:
+                        - {tag: nvpair, attrs: {id: "nodes-2-hana_prd_vhost", name: "hana_prd_vhost", value: "node02"}}
+                        - {tag: nvpair, attrs: {id: "nodes-2-hana_prd_site", name: "hana_prd_site", value: "Site2"}}
+                        - {tag: nvpair, attrs: {id: "nodes-2-hana_prd_op_mode", name: "hana_prd_op_mode", value: "logreplay"}}
+                        - {tag: nvpair, attrs: {id: "nodes-2-hana_prd_srmode", name: "hana_prd_srmode", value: "sync"}}
+                        - {tag: nvpair, attrs: {id: "nodes-2-hana_prd_remoteHost", name: "hana_prd_remoteHost", value: "node01"}}
+            - tag: resources
+              children:
+                - tag: primitive
+                  attrs: {class: "stonith", id: "stonith-sbd", type: "external/sbd"}
+                  children:
+                    - tag: instance_attributes
+                      attrs: {id: "stonith-sbd-instance_attributes"}
+                      children:
+                        - {tag: nvpair, attrs: {id: "stonith-sbd-instance_attributes-pcmk_delay_max", name: "pcmk_delay_max", value: "30s"}}
+                - tag: primitive
+                  attrs: {class: "ocf", id: "rsc_ip_PRD_HDB00", provider: "heartbeat", type: "IPaddr2"}
+                  children:
+                    - tag: instance_attributes
+                      attrs: {id: "rsc_ip_PRD_HDB00-instance_attributes"}
+                      children:
+                        - {tag: nvpair, attrs: {id: "rsc_ip_PRD_HDB00-instance_attributes-ip", name: "ip", value: "172.31.0.100"}}
+                    - tag: operations
+                      children:
+                        - {tag: op, attrs: {id: "rsc_ip_PRD_HDB00-start-0", interval: "0", name: "start", timeout: "20"}}
+                        - {tag: op, attrs: {id: "rsc_ip_PRD_HDB00-stop-0", interval: "0", name: "stop", timeout: "20"}}
+                        - {tag: op, attrs: {id: "rsc_ip_PRD_HDB00-monitor-10", interval: "10", name: "monitor", timeout: "20"}}
+                - tag: clone
+                  attrs: {id: "msl_SAPHana_PRD_HDB00"}
+                  children:
+                    - tag: meta_attributes
+                      attrs: {id: "msl_SAPHana_PRD_HDB00-meta_attributes"}
+                      children:
+                        - {tag: nvpair, attrs: {id: "msl_SAPHana_PRD_HDB00-meta_attributes-clone-max", name: "clone-max", value: "2"}}
+                        - {tag: nvpair, attrs: {id: "msl_SAPHana_PRD_HDB00-meta_attributes-clone-node-max", name: "clone-node-max", value: "1"}}
+                        - {tag: nvpair, attrs: {id: "msl_SAPHana_PRD_HDB00-meta_attributes-interleave", name: "interleave", value: "true"}}
+                        - {tag: nvpair, attrs: {id: "msl_SAPHana_PRD_HDB00-meta_attributes-promotable", name: "promotable", value: "true"}}
+                    - tag: primitive
+                      attrs: {class: "ocf", id: "rsc_SAPHana_PRD_HDB00", provider: "suse", type: "SAPHana"}
+                      children:
+                        - tag: instance_attributes
+                          attrs: {id: "rsc_SAPHana_PRD_HDB00-instance_attributes"}
+                          children:
+                            - {tag: nvpair, attrs: {id: "rsc_SAPHana_PRD_HDB00-instance_attributes-SID", name: "SID", value: "PRD"}}
+                            - {tag: nvpair, attrs: {id: "rsc_SAPHana_PRD_HDB00-instance_attributes-InstanceNumber", name: "InstanceNumber", value: "00"}}
+                            - {tag: nvpair, attrs: {id: "rsc_SAPHana_PRD_HDB00-instance_attributes-PREFER_SITE_TAKEOVER", name: "PREFER_SITE_TAKEOVER", value: "true"}}
+                            - {tag: nvpair, attrs: {id: "rsc_SAPHana_PRD_HDB00-instance_attributes-AUTOMATED_REGISTER", name: "AUTOMATED_REGISTER", value: "false"}}
+                            - {tag: nvpair, attrs: {id: "rsc_SAPHana_PRD_HDB00-instance_attributes-DUPLICATE_PRIMARY_TIMEOUT", name: "DUPLICATE_PRIMARY_TIMEOUT", value: "7200"}}
+                        - tag: operations
+                          children:
+                            - {tag: op, attrs: {id: "rsc_SAPHana_PRD_HDB00-start-0", interval: "0", name: "start", timeout: "3600"}}
+                            - {tag: op, attrs: {id: "rsc_SAPHana_PRD_HDB00-stop-0", interval: "0", name: "stop", timeout: "3600"}}
+                            - {tag: op, attrs: {id: "rsc_SAPHana_PRD_HDB00-promote-0", interval: "0", name: "promote", timeout: "3600"}}
+                            - {tag: op, attrs: {id: "rsc_SAPHana_PRD_HDB00-monitor-60", interval: "60", name: "monitor", role: "Promoted", timeout: "700"}}
+                            - {tag: op, attrs: {id: "rsc_SAPHana_PRD_HDB00-monitor-61", interval: "61", name: "monitor", role: "Unpromoted", timeout: "700"}}
+                - tag: clone
+                  attrs: {id: "cln_SAPHanaTopology_PRD_HDB00"}
+                  children:
+                    - tag: meta_attributes
+                      attrs: {id: "cln_SAPHanaTopology_PRD_HDB00-meta_attributes"}
+                      children:
+                        - {tag: nvpair, attrs: {id: "cln_SAPHanaTopology_PRD_HDB00-meta_attributes-is-managed", name: "is-managed", value: "true"}}
+                        - {tag: nvpair, attrs: {id: "cln_SAPHanaTopology_PRD_HDB00-meta_attributes-clone-node-max", name: "clone-node-max", value: "1"}}
+                        - {tag: nvpair, attrs: {id: "cln_SAPHanaTopology_PRD_HDB00-meta_attributes-interleave", name: "interleave", value: "true"}}
+                    - tag: primitive
+                      attrs: {class: "ocf", id: "rsc_SAPHanaTopology_PRD_HDB00", provider: "suse", type: "SAPHanaTopology"}
+                      children:
+                        - tag: instance_attributes
+                          attrs: {id: "rsc_SAPHanaTopology_PRD_HDB00-instance_attributes"}
+                          children:
+                            - {tag: nvpair, attrs: {id: "rsc_SAPHanaTopology_PRD_HDB00-instance_attributes-SID", name: "SID", value: "PRD"}}
+                            - {tag: nvpair, attrs: {id: "rsc_SAPHanaTopology_PRD_HDB00-instance_attributes-InstanceNumber", name: "InstanceNumber", value: "00"}}
+                        - tag: operations
+                          children:
+                            - {tag: op, attrs: {id: "rsc_SAPHanaTopology_PRD_HDB00-monitor-10", interval: "10", name: "monitor", timeout: "600"}}
+                            - {tag: op, attrs: {id: "rsc_SAPHanaTopology_PRD_HDB00-start-0", interval: "0", name: "start", timeout: "600"}}
+                            - {tag: op, attrs: {id: "rsc_SAPHanaTopology_PRD_HDB00-stop-0", interval: "0", name: "stop", timeout: "300"}}
+            - tag: constraints
+              children:
+                - {tag: rsc_colocation, attrs: {id: "col_saphana_ip_PRD_HDB00", rsc: "rsc_ip_PRD_HDB00", rsc-role: "Started", score: "2000", with-rsc: "msl_SAPHana_PRD_HDB00", with-rsc-role: "Promoted"}}
+                - {tag: rsc_order, attrs: {first: "cln_SAPHanaTopology_PRD_HDB00", id: "ord_SAPHana_PRD_HDB00", kind: "Optional", then: "msl_SAPHana_PRD_HDB00"}}
+            - tag: rsc_defaults
+              children:
+                - tag: meta_attributes
+                  attrs: {id: "rsc-options"}
+                  children:
+                    - {tag: nvpair, attrs: {id: "rsc-options-resource-stickiness", name: "resource-stickiness", value: "1000"}}
+                    - {tag: nvpair, attrs: {id: "rsc-options-migration-threshold", name: "migration-threshold", value: "5000"}}
+            - tag: op_defaults
+              children:
+                - tag: meta_attributes
+                  attrs: {id: "op-options"}
+                  children:
+                    - {tag: nvpair, attrs: {id: "op-options-timeout", name: "timeout", value: "600"}}
+                    - {tag: nvpair, attrs: {id: "op-options-record-pending", name: "record-pending", value: "true"}}
+        - tag: status
+          children:
+            - tag: node_state
+              attrs: {crm-debug-origin: "do_update_resource", crmd: "online", expected: "member", id: "1", in_ccm: "true", join: "member", uname: "node01"}
+              children:
+                - tag: transient_attributes
+                  attrs: {id: "1"}
+                  children:
+                    - tag: instance_attributes
+                      attrs: {id: "status-1"}
+                      children:
+                        - {tag: nvpair, attrs: {id: "status-1-master-rsc_SAPHana_PRD_HDB00", name: "master-rsc_SAPHana_PRD_HDB00", value: "150"}}
+                        - {tag: nvpair, attrs: {id: "status-1-hana_prd_version", name: "hana_prd_version", value: "2.00.080.00.1767910122"}}
+                        - {tag: nvpair, attrs: {id: "status-1-hana_prd_clone_state", name: "hana_prd_clone_state", value: "PROMOTED"}}
+                        - {tag: nvpair, attrs: {id: "status-1-hana_prd_sync_state", name: "hana_prd_sync_state", value: "PRIM"}}
+                        - {tag: nvpair, attrs: {id: "status-1-hana_prd_roles", name: "hana_prd_roles", value: "4:P:master1:master:worker:master"}}
+            - tag: node_state
+              attrs: {crm-debug-origin: "do_update_resource", crmd: "online", expected: "member", id: "2", in_ccm: "true", join: "member", uname: "node02"}
+              children:
+                - tag: transient_attributes
+                  attrs: {id: "2"}
+                  children:
+                    - tag: instance_attributes
+                      attrs: {id: "status-2"}
+                      children:
+                        - {tag: nvpair, attrs: {id: "status-2-master-rsc_SAPHana_PRD_HDB00", name: "master-rsc_SAPHana_PRD_HDB00", value: "100"}}
+                        - {tag: nvpair, attrs: {id: "status-2-hana_prd_version", name: "hana_prd_version", value: "2.00.080.00.1767910122"}}
+                        - {tag: nvpair, attrs: {id: "status-2-hana_prd_clone_state", name: "hana_prd_clone_state", value: "DEMOTED"}}
+                        - {tag: nvpair, attrs: {id: "status-2-hana_prd_sync_state", name: "hana_prd_sync_state", value: "SOK"}}
+                        - {tag: nvpair, attrs: {id: "status-2-hana_prd_roles", name: "hana_prd_roles", value: "4:S:master1:master:worker:master"}}
+    # `crm_mon -X --inactive`.
+    crm_mon:
+      tag: crm_mon
+      declaration: {version: "1.0"}
+      attrs: {version: "3.0.0"}
+      children:
+        - tag: summary
+          children:
+            - {tag: stack, attrs: {type: "corosync"}}
+            - {tag: current_dc, attrs: {id: "1", name: "node01", present: "true", version: "2.1.10+20250718.fdf796ebc8-150700.7.9.1-2.1.10+20250718.fdf796ebc8", with_quorum: "true"}}
+            - {tag: last_update, attrs: {time: "Fri Nov 27 09:12:41 2026"}}
+            - {tag: last_change, attrs: {client: "crm_attribute", origin: "node01", time: "Fri Nov 27 09:10:03 2026", user: "root"}}
+            - {tag: nodes_configured, attrs: {number: "2"}}
+            - {tag: resources_configured, attrs: {blocked: "0", disabled: "0", number: "4"}}
+            - {tag: cluster_options, attrs: {fencing-enabled: "true", maintenance-mode: "false", no-quorum-policy: "stop", stonith-enabled: "true", symmetric-cluster: "true"}}
+        - tag: nodes
+          children:
+            - {tag: node, attrs: {expected_up: "true", id: "1", is_dc: "true", maintenance: "false", name: "node01", online: "true", pending: "false", resources_running: "4", shutdown: "false", standby: "false", standby_onfail: "false", type: "member", unclean: "false"}}
+            - {tag: node, attrs: {expected_up: "true", id: "2", is_dc: "false", maintenance: "false", name: "node02", online: "true", pending: "false", resources_running: "2", shutdown: "false", standby: "false", standby_onfail: "false", type: "member", unclean: "false"}}
+        - tag: resources
+          children:
+            - tag: resource
+              attrs: {active: "true", blocked: "false", failed: "false", failure_ignored: "false", id: "stonith-sbd", managed: "true", nodes_running_on: "1", orphaned: "false", removed: "false", resource_agent: "stonith:external/sbd", role: "Started"}
+              children:
+                - {tag: node, attrs: {cached: "false", id: "1", name: "node01"}}
+            - tag: resource
+              attrs: {active: "true", blocked: "false", failed: "false", failure_ignored: "false", id: "rsc_ip_PRD_HDB00", managed: "true", nodes_running_on: "1", orphaned: "false", removed: "false", resource_agent: "ocf::heartbeat:IPaddr2", role: "Started"}
+              children:
+                - {tag: node, attrs: {cached: "false", id: "1", name: "node01"}}
+            - tag: clone
+              attrs: {disabled: "false", failed: "false", failure_ignored: "false", id: "msl_SAPHana_PRD_HDB00", maintenance: "false", managed: "true", multi_state: "true", unique: "false"}
+              children:
+                - tag: resource
+                  attrs: {active: "true", blocked: "false", failed: "false", failure_ignored: "false", id: "rsc_SAPHana_PRD_HDB00", managed: "true", nodes_running_on: "1", orphaned: "false", removed: "false", resource_agent: "ocf::suse:SAPHana", role: "Promoted"}
+                  children:
+                    - {tag: node, attrs: {cached: "false", id: "1", name: "node01"}}
+                - tag: resource
+                  attrs: {active: "true", blocked: "false", failed: "false", failure_ignored: "false", id: "rsc_SAPHana_PRD_HDB00", managed: "true", nodes_running_on: "1", orphaned: "false", removed: "false", resource_agent: "ocf::suse:SAPHana", role: "Unpromoted"}
+                  children:
+                    - {tag: node, attrs: {cached: "false", id: "2", name: "node02"}}
+            - tag: clone
+              attrs: {disabled: "false", failed: "false", failure_ignored: "false", id: "cln_SAPHanaTopology_PRD_HDB00", maintenance: "false", managed: "true", multi_state: "false", unique: "false"}
+              children:
+                - tag: resource
+                  attrs: {active: "true", blocked: "false", failed: "false", failure_ignored: "false", id: "rsc_SAPHanaTopology_PRD_HDB00", managed: "true", nodes_running_on: "1", orphaned: "false", removed: "false", resource_agent: "ocf::suse:SAPHanaTopology", role: "Started"}
+                  children:
+                    - {tag: node, attrs: {cached: "false", id: "1", name: "node01"}}
+                - tag: resource
+                  attrs: {active: "true", blocked: "false", failed: "false", failure_ignored: "false", id: "rsc_SAPHanaTopology_PRD_HDB00", managed: "true", nodes_running_on: "1", orphaned: "false", removed: "false", resource_agent: "ocf::suse:SAPHanaTopology", role: "Started"}
+                  children:
+                    - {tag: node, attrs: {cached: "false", id: "2", name: "node02"}}
+        - tag: node_attributes
+          children:
+            - tag: node
+              attrs: {name: "node01"}
+              children:
+                - {tag: attribute, attrs: {name: "hana_prd_clone_state", value: "PROMOTED"}}
+                - {tag: attribute, attrs: {name: "hana_prd_op_mode", value: "logreplay"}}
+                - {tag: attribute, attrs: {name: "hana_prd_remoteHost", value: "node02"}}
+                - {tag: attribute, attrs: {name: "hana_prd_roles", value: "4:P:master1:master:worker:master"}}
+                - {tag: attribute, attrs: {name: "hana_prd_site", value: "Site1"}}
+                - {tag: attribute, attrs: {name: "hana_prd_srmode", value: "sync"}}
+                - {tag: attribute, attrs: {name: "hana_prd_sync_state", value: "PRIM"}}
+                - {tag: attribute, attrs: {name: "hana_prd_version", value: "2.00.080.00.1767910122"}}
+                - {tag: attribute, attrs: {name: "hana_prd_vhost", value: "node01"}}
+                - {tag: attribute, attrs: {name: "lpa_prd_lpt", value: "1788081123"}}
+                - {tag: attribute, attrs: {name: "master-rsc_SAPHana_PRD_HDB00", value: "150"}}
+            - tag: node
+              attrs: {name: "node02"}
+              children:
+                - {tag: attribute, attrs: {name: "hana_prd_clone_state", value: "DEMOTED"}}
+                - {tag: attribute, attrs: {name: "hana_prd_op_mode", value: "logreplay"}}
+                - {tag: attribute, attrs: {name: "hana_prd_remoteHost", value: "node01"}}
+                - {tag: attribute, attrs: {name: "hana_prd_roles", value: "4:S:master1:master:worker:master"}}
+                - {tag: attribute, attrs: {name: "hana_prd_site", value: "Site2"}}
+                - {tag: attribute, attrs: {name: "hana_prd_srmode", value: "sync"}}
+                - {tag: attribute, attrs: {name: "hana_prd_sync_state", value: "SOK"}}
+                - {tag: attribute, attrs: {name: "hana_prd_version", value: "2.00.080.00.1767910122"}}
+                - {tag: attribute, attrs: {name: "hana_prd_vhost", value: "node02"}}
+                - {tag: attribute, attrs: {name: "lpa_prd_lpt", value: "30"}}
+                - {tag: attribute, attrs: {name: "master-rsc_SAPHana_PRD_HDB00", value: "100"}}
+        - tag: node_history
+          children:
+            - tag: node
+              attrs: {name: "node01"}
+              children:
+                - {tag: resource_history, attrs: {id: "rsc_SAPHana_PRD_HDB00", migration-threshold: "5000", orphan: "false", removed: "false"}}
+                - {tag: resource_history, attrs: {id: "rsc_SAPHanaTopology_PRD_HDB00", migration-threshold: "5000", orphan: "false", removed: "false"}}
+            - tag: node
+              attrs: {name: "node02"}
+              children:
+                - {tag: resource_history, attrs: {id: "rsc_SAPHana_PRD_HDB00", migration-threshold: "5000", orphan: "false", removed: "false"}}
+                - {tag: resource_history, attrs: {id: "rsc_SAPHanaTopology_PRD_HDB00", migration-threshold: "5000", orphan: "false", removed: "false"}}
+        - {tag: tickets}
+        - {tag: bans}

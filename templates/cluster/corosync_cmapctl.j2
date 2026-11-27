@@ -4,8 +4,8 @@
    derives from them, and the membership. One `key (type) = value` per line, sorted by key like
    corosync prints them. The agent's corosync-cmapctl gatherer splits each line at " (" and "= ",
    so every line needs both, and no key can also be the prefix of other keys. #}
-{% set c = model.cluster.corosync %}
-{% set nodes = model.cluster.nodes %}
+{% set c = cluster.corosync %}
+{% set nodes = cluster.nodes %}
 {# corosync: token_retransmit = token / (retransmits + 0.2), hold = 0.8 * token_retransmit - 10. #}
 {% set retransmit = (c.token / (c.token_retransmits_before_loss_const + 0.2)) | int %}
 config.totemconfig_reload_in_progress (u8) = 0
@@ -75,7 +75,7 @@ runtime.votequorum.this_node_id (u32) = {{ loop.index }}
 runtime.votequorum.two_node (u8) = 1
 runtime.votequorum.wait_for_all_status (u8) = 1
 totem.clear_node_high_bit (str) = yes
-totem.cluster_name (str) = {{ model.cluster.name }}
+totem.cluster_name (str) = {{ cluster.name }}
 totem.consensus (u32) = {{ c.consensus }}
 totem.crypto_cipher (str) = aes256
 totem.crypto_hash (str) = sha1

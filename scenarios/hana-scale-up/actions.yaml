@@ -3,15 +3,20 @@
 
 # The secondary takes over: the roles swap and the DC moves with the new primary.
 failover:
-  - set: { path: hana.primary, value: node02 }
-  - set: { path: hana.secondary, value: node01 }
-  - set: { path: cluster.dc, value: node02 }
+  use: hana-failover
+  with: { cluster: hana_cluster, sid: PRD, instance: "00", from: node01, to: node02 }
 
 # System replication stops working. The cluster shows it as SFAIL.
 sr-broken:
-  - set: { path: hana.sr_status, value: SFAIL }
+  use: hana-sr-status
+  with: { cluster: hana_cluster, sid: PRD, instance: "00", primary: node01, secondary: node02, status: SFAIL }
 
 # Someone copies the corosync token of an Azure or AWS cluster to this kvm cluster. Check 156F64
 # expects 5000 on kvm, so it turns critical. No other check of docs/checks-coverage.md reads it.
 corosync-token-drift:
-  - set: { path: cluster.corosync.token, value: 30000 }
+  - set: { path: "clusters[name=hana_cluster].corosync.token", value: 30000 }
+
+# The HANA instance of node01 stops, as web requires before a saptune operation on node01.
+hana-stop-node01:
+  use: hana-instance-stop
+  with: { cluster: hana_cluster, host: node01, sid: PRD, instance: "00" }

@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The host itself: identity files, subscription and packages.
+commands:
+  - id: suseconnect-status
+    command: SUSEConnect
+    args: { exact: ["-s"] }
+    template: host/suseconnect.json.j2
+  - id: rpm-saptune-version
+    command: rpm
+    args: { exact: ["-q", "--qf", "%{VERSION}", "saptune"] }
+    template: host/rpm_saptune_version.j2
+
+files:
+  - id: hostname
+    path: /etc/hostname
+    template: files/hostname.j2
+  - id: machine-id
+    path: /etc/machine-id
+    template: files/machine_id.j2

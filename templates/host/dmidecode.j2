@@ -1,7 +1,7 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
 {% import "host/_dmi.j2" as dmi %}
-{% set d = dmi.table[model.provider] %}
+{% set d = dmi.table[host.cloud.provider] %}
 # dmidecode 3.6
 Getting SMBIOS data from sysfs.
 SMBIOS 2.8 present.

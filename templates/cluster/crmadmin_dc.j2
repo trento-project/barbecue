@@ -1,3 +1,3 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
-{{ model.cluster.dc }}
+{{ at(cluster.crm_mon, 'summary.current_dc.@name') }}

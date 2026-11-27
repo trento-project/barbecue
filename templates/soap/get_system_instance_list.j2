@@ -1,5 +1,6 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% set instance = host.sap.instances | selectattr("number", "equalto", extra.instance) | first %}
 {% set nr = extra.instance %}
 <GetSystemInstanceListResponse xmlns="urn:SAPControl">
   <instance>
@@ -9,8 +10,8 @@
       <httpPort>5{{ nr }}13</httpPort>
       <httpsPort>5{{ nr }}14</httpsPort>
       <startPriority>0.3</startPriority>
-      <features>HDB|HDB_WORKER</features>
-      <dispstatus>SAPControl-{{ "GRAY" if host.name in model.hana.stopped_on else "GREEN" }}</dispstatus>
+      <features>{{ instance.features }}</features>
+      <dispstatus>{{ instance.dispstatus }}</dispstatus>
     </item>
   </instance>
 </GetSystemInstanceListResponse>

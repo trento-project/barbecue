@@ -200,6 +200,8 @@ fn merge_rules(library: Rules, own: Rules) -> Rules {
     }
 }
 
+/// Fills what the scenario does not pin: each host's `machine_id`, each cluster's
+/// `authkey_hex`, and the `landscape_id` of each host's HANA database (`sap.hana`).
 fn fill_identities(model: &mut Value, salt: &str) -> Result<()> {
     if let Some(hosts) = model.get_mut("hosts").and_then(Value::as_array_mut) {
         for host in hosts {
@@ -211,35 +213,40 @@ fn fill_identities(model: &mut Value, salt: &str) -> Result<()> {
             if host.get("machine_id").is_none() {
                 host["machine_id"] = Value::from(machine_id(salt, &name));
             }
+            // Web keys a HANA database by its landscape id. Without a pinned one, every salt
+            // gets its own database, so a spec that stops an instance does not change another
+            // spec's database health. The hosts of one database share the id through the sid.
+            if let Some(hana) = host.get_mut("sap").and_then(|sap| sap.get_mut("hana")) {
+                if !hana.is_object() {
+                    bail!("host {name}: sap.hana must be a map");
+                }
+                if hana.get("landscape_id").is_none() {
+                    let sid = hana
+                        .get("sid")
+                        .and_then(Value::as_str)
+                        .with_context(|| {
+                            format!("host {name}: sap.hana has no sid and no landscape_id")
+                        })?
+                        .to_string();
+                    hana["landscape_id"] = Value::from(landscape_id(salt, &sid));
+                }
+            }
         }
     }
-    if let Some(cluster) = model.get_mut("cluster") {
-        if !cluster.is_object() {
-            bail!("cluster must be a map");
-        }
-        if cluster.get("authkey_hex").is_none() {
-            let name = cluster
-                .get("name")
-                .and_then(Value::as_str)
-                .context("the cluster has no name")?
-                .to_string();
-            cluster["authkey_hex"] = Value::from(hex::encode(authkey(salt, &name)));
-        }
-    }
-    // Web keys a HANA database by its landscape id. Without a pinned one, every salt gets
-    // its own database, so a spec that stops an instance does not change another spec's
-    // database health.
-    if let Some(hana) = model.get_mut("hana") {
-        if !hana.is_object() {
-            bail!("hana must be a map");
-        }
-        if hana.get("landscape_id").is_none() {
-            let sid = hana
-                .get("sid")
-                .and_then(Value::as_str)
-                .context("hana has no sid")?
-                .to_string();
-            hana["landscape_id"] = Value::from(landscape_id(salt, &sid));
+    if let Some(clusters) = model.get_mut("clusters") {
+        let clusters = clusters.as_array_mut().context("clusters must be a list")?;
+        for cluster in clusters {
+            if !cluster.is_object() {
+                bail!("each cluster must be a map");
+            }
+            if cluster.get("authkey_hex").is_none() {
+                let name = cluster
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .context("a cluster has no name")?
+                    .to_string();
+                cluster["authkey_hex"] = Value::from(hex::encode(authkey(salt, &name)));
+            }
         }
     }
     Ok(())

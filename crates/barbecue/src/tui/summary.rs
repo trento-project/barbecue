@@ -7,6 +7,7 @@
 //! ```yaml
 //! - {label: "DC", path: "cluster.dc"}
 //! - {label: "First host", path: "hosts.0.name"}
+//! - {label: "Primary", path: "hosts[name=node01].sap.hana.sr.primary.host"}
 //! ```
 //!
 //! Without a list, the panel shows the scalar leaves of the model.
@@ -34,13 +35,10 @@ pub fn load(file: &Path) -> Result<Vec<SummaryRow>> {
     serde_yaml_ng::from_str(&text).with_context(|| format!("parsing {}", file.display()))
 }
 
-/// The value at a dotted path, if there is one.
+/// The value at a path in the patch syntax (`barbecue_core::patch`), if there is one. A path
+/// that does not parse, or that selects many values, shows as missing.
 pub fn lookup<'a>(model: &'a Value, path: &str) -> Option<&'a Value> {
-    path.split('.').try_fold(model, |value, part| match value {
-        Value::Object(map) => map.get(part),
-        Value::Array(items) => items.get(part.parse::<usize>().ok()?),
-        _ => None,
-    })
+    barbecue_core::patch::get(model, path).ok().flatten()
 }
 
 fn show(value: &Value) -> String {

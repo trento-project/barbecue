@@ -7,7 +7,7 @@
 # solution in the model, and waits until web shows both. The effect of
 # `saptune solution apply HANA` sets the solution, so the operator's verification read sees
 # it, and web shows it after the saptune discovery that it requests when the operation is
-# done. The model has one saptune solution for all hosts: node02 reports the same changes.
+# done. Each host has its own saptune solution: node02 keeps HANA.
 name: Increment C saptune apply
 scenario: hana-scale-up
 given:
@@ -19,9 +19,9 @@ given:
       database_instances: { contains: { instance_hostname: node01, status: green } }
       within: 120s
   - host: { name: node01, saptune_status.applied_solution.id: HANA, within: 120s }
+  - act: hana-stop-node01
   - patch:
-      - set: { path: hana.stopped_on, value: [node01] }
-      - set: { path: saptune.solution, value: null }
+      - set: { path: "hosts[name=node01].saptune.solution", value: null }
   - database:
       sid: PRD
       database_instances: { contains: { instance_hostname: node01, status: gray } }

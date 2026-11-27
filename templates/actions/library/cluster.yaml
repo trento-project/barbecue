@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Pacemaker cluster changes on the CIB and crm_mon trees of `cluster`.
+
+# Maintenance mode on (`on: true`) or off. The CIB property, the crm_mon summary and every
+# node change, and every resource, clone and group shows as unmanaged while it is on. The
+# CIB needs the maintenance-mode nvpair in cib-bootstrap-options.
+cluster-maintenance:
+  - set: { path: "clusters[name={{ params.cluster }}].cib.configuration.crm_config.cluster_property_set[id=cib-bootstrap-options].nvpair[name=maintenance-mode].@value", value: "{{ 'true' if params.on else 'false' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.summary.cluster_options.@maintenance-mode", value: "{{ 'true' if params.on else 'false' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.nodes.node[*].@maintenance", value: "{{ 'true' if params.on else 'false' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.resource[*].@managed", value: "{{ 'false' if params.on else 'true' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.clone[*].@maintenance", value: "{{ 'true' if params.on else 'false' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.clone[*].@managed", value: "{{ 'false' if params.on else 'true' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.clone[*].resource[*].@managed", value: "{{ 'false' if params.on else 'true' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.group[*].@maintenance", value: "{{ 'true' if params.on else 'false' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.group[*].@managed", value: "{{ 'false' if params.on else 'true' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.group[*].resource[*].@managed", value: "{{ 'false' if params.on else 'true' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.clone[*].group[*].@maintenance", value: "{{ 'true' if params.on else 'false' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.clone[*].group[*].@managed", value: "{{ 'false' if params.on else 'true' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.clone[*].group[*].resource[*].@managed", value: "{{ 'false' if params.on else 'true' }}" }
