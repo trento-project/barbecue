@@ -978,3 +978,68 @@ fn saptune_note_verify_shows_an_override_of_the_model() {
     assert_eq!(v["override value"], "30");
     assert_eq!(v["parameter"], "vm.swappiness");
 }
+
+// Imported scenarios (`barbecue import`) write `network.hosts` (FQDN first) and `os.release`.
+// Host discovery of agent 3.2.0 reads the FQDN with go-fqdn 1.0.0 and the OS version with
+// gopsutil 3.21.11 from the files these rules write.
+
+/// go-fqdn 1.0.0 `fromHosts`: the canonical (first) name of the first line where `host` is
+/// the canonical name or an alias. `#` ends a line.
+fn go_fqdn(hosts: &str, host: &str) -> Option<String> {
+    hosts.lines().find_map(|line| {
+        let line = line.split('#').next().unwrap_or_default();
+        let mut words = line.split([' ', '\t']).filter(|w| !w.is_empty()).skip(1);
+        let canon = words.next()?;
+        (canon == host || words.any(|alias| alias == host)).then(|| canon.to_string())
+    })
+}
+
+/// gopsutil 3.21.11 `GetOSRelease`: the `VERSION` line split at `=`, quotes trimmed. It is
+/// `os_version` of host discovery.
+fn gopsutil_os_version(os_release: &str) -> Option<String> {
+    os_release.lines().find_map(|line| {
+        let fields: Vec<&str> = line.split('=').collect();
+        (fields.len() >= 2 && fields[0] == "VERSION").then(|| {
+            let v = fields[1];
+            v.strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap_or(v)
+                .to_string()
+        })
+    })
+}
+
+#[test]
+fn an_imported_host_gets_the_fqdn_and_the_os_version_of_its_fixture() {
+    let dir = root().join("scenarios/sap-system-java");
+    let templates = root().join("templates");
+    let scenario = Scenario::load(&dir, &templates, None).unwrap();
+    let renderer = Renderer::new(&templates, &dir).unwrap();
+    let f = Fixture {
+        model: scenario.model.clone(),
+        scenario,
+        renderer,
+        counters: BTreeMap::new(),
+    };
+    let fixture = root().join(
+        "crates/barbecue/tests/fixtures/photofinish/sap-system-java/a18a203d-4f2f-4d21-b9a5-e300a9c5eeee_host_discovery.json",
+    );
+    let fixture: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(fixture).unwrap()).unwrap();
+    let payload = &fixture["payload"];
+    let hostname = payload["hostname"].as_str().unwrap();
+    assert_eq!(hostname, "vmnwjava01");
+
+    let hosts = f.file(hostname, "/etc/hosts");
+    assert_eq!(
+        go_fqdn(&hosts, hostname).as_deref(),
+        payload["fully_qualified_domain_name"].as_str(),
+        "{hosts}"
+    );
+    let os_release = f.file(hostname, "/etc/os-release");
+    assert_eq!(
+        gopsutil_os_version(&os_release).as_deref(),
+        payload["os_version"].as_str(),
+        "{os_release}"
+    );
+}
