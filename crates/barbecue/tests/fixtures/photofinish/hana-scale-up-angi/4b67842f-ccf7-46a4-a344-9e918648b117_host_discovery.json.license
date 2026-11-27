@@ -1,0 +1,5 @@
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Copied unchanged from trento-project/web 3.2.0,
+test/fixtures/scenarios/hana-scale-up-angi/4b67842f-ccf7-46a4-a344-9e918648b117_host_discovery.json

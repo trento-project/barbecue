@@ -5,7 +5,7 @@
 
 use super::{ProjectArg, print_json, progress};
 use crate::stack::compose::{
-    self, AgentSource, ComposeSpec, DEFAULT_SUBNET, Ports, Subnet, WEB_URL,
+    self, AgentSource, CONTROLLER_URL, ComposeSpec, DEFAULT_SUBNET, Ports, Subnet, WEB_URL,
 };
 use crate::stack::secrets::{self, Secrets};
 use crate::stack::trento::Trento;
@@ -35,6 +35,10 @@ pub struct UpArgs {
     /// Also run a Trento Server 3.2.0 (web, wanda, PostgreSQL, RabbitMQ) in the stack.
     #[arg(long, conflicts_with = "server_url")]
     pub with_server: bool,
+    /// Collector mode: no Trento server. The controller takes the agent payloads (see
+    /// `GET /v1/collected`), and RabbitMQ runs because the agent needs it.
+    #[arg(long, conflicts_with_all = ["with_server", "server_url"])]
+    pub collector: bool,
     /// Use an existing Trento Server instead. The agents must reach it at this URL too.
     #[arg(long, requires_all = ["admin_password_file", "facts_service_url"])]
     pub server_url: Option<String>,
@@ -152,9 +156,20 @@ fn stage_agent_file(stack: &StackDir, source: &AgentSource) -> Result<()> {
     Ok(())
 }
 
+/// The agent settings of collector mode: the agents post to the controller with the key
+/// the stack generated, and reach the RabbitMQ of the stack.
+pub fn collector_settings(secrets: &Secrets, log_level: &str) -> AgentSettings {
+    AgentSettings {
+        server_url: CONTROLLER_URL.to_string(),
+        api_key: secrets.collector_api_key.clone(),
+        facts_service_url: secrets.facts_service_url(),
+        log_level: log_level.to_string(),
+    }
+}
+
 pub async fn run(args: UpArgs) -> Result<()> {
-    if !args.with_server && args.server_url.is_none() {
-        bail!("pass --with-server, or --server-url with --admin-password-file");
+    if !args.with_server && !args.collector && args.server_url.is_none() {
+        bail!("pass --with-server, --collector, or --server-url with --admin-password-file");
     }
     let stack = StackDir::open(&args.project.project)?;
     let paths = resolve_paths(&args.scenario, args.templates.as_deref())?;
@@ -178,11 +193,21 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state_dir: stack.dir().to_path_buf(),
         agent_source: args.agent_source.clone(),
         with_server: args.with_server,
+        collector: args.collector,
         arm64,
     };
     let file = stack.compose_file();
     crate::stack::write_private(&file, compose::render(&spec)?.as_bytes())?;
     progress(format!("wrote {}", file.display()));
+
+    if args.collector {
+        let info = StackInfo {
+            collector: true,
+            ..StackInfo::new(&stack, paths.scenario.clone(), args.port_base, args.subnet)
+        };
+        stack.write_info(&info)?;
+        return run_collector(&args, &stack, &info, &secrets, &hosts).await;
+    }
 
     let (cli_server_url, agent_server_url, password_file, facts_service_url) = if args.with_server {
         (
@@ -296,6 +321,125 @@ pub async fn run(args: UpArgs) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Starts the controller and RabbitMQ, hands the agents the collector settings, then starts
+/// the hosts and waits for one host discovery payload of each.
+async fn run_collector(
+    args: &UpArgs,
+    stack: &StackDir,
+    info: &StackInfo,
+    secrets: &Secrets,
+    hosts: &[compose::FakeHost],
+) -> Result<()> {
+    let file = stack.compose_file();
+    if args.build {
+        progress("building the images");
+        docker_compose(&file, &["build"])?;
+    }
+    let wait_timeout = args.timeout.to_string();
+    progress("starting the controller and RabbitMQ");
+    docker_compose(
+        &file,
+        &[
+            "up",
+            "-d",
+            "--remove-orphans",
+            "--wait",
+            "--wait-timeout",
+            &wait_timeout,
+            "controller",
+            "rabbitmq",
+        ],
+    )?;
+    let controller = stack.controller()?;
+    controller.wait_healthy(Duration::from_secs(120)).await?;
+    controller
+        .put_settings(&collector_settings(secrets, &args.log_level))
+        .await?;
+    progress("pushed the collector settings to the controller");
+
+    let mut second = vec!["up", "-d"];
+    second.extend(hosts.iter().map(|h| h.name.as_str()));
+    progress("starting the fake hosts");
+    docker_compose(&file, &second)?;
+
+    let infos = controller.hosts().await?;
+    let wanted: BTreeSet<String> = infos.iter().map(|h| h.name.clone()).collect();
+    progress(format!(
+        "waiting for a host discovery of {} hosts",
+        wanted.len()
+    ));
+    let seen = wait_collected(
+        &controller,
+        &wanted,
+        Duration::from_secs(args.timeout),
+        Duration::from_secs(2),
+    )
+    .await?;
+    let report = UpReport {
+        project: info.project.clone(),
+        compose_project: info.compose_project.clone(),
+        compose_file: file.clone(),
+        controller_url: info.controller_url.clone(),
+        server_url: None,
+        admin_user: info.admin_user.clone(),
+        admin_password_file: None,
+        hosts: infos
+            .iter()
+            .map(|h| HostReport {
+                name: h.name.clone(),
+                ip: h.ip.clone(),
+                agent_id: h.agent_id.clone(),
+                registered: seen.contains(&h.name),
+            })
+            .collect(),
+    };
+    if args.json {
+        return print_json(&report);
+    }
+    println!("Stack {} is up in collector mode.", report.compose_project);
+    println!("Controller:  {}", report.controller_url);
+    println!("Payloads:    barbecue roundtrip, or GET /v1/collected on the controller");
+    for host in &report.hosts {
+        println!(
+            "  {:<10} {:<15} {}  collected",
+            host.name, host.ip, host.agent_id
+        );
+    }
+    Ok(())
+}
+
+/// Polls `GET /v1/collected` until every wanted host has sent a host discovery.
+async fn wait_collected(
+    controller: &crate::stack::ControllerClient,
+    wanted: &BTreeSet<String>,
+    timeout: Duration,
+    every: Duration,
+) -> Result<BTreeSet<String>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let seen: BTreeSet<String> = controller
+            .collected()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|c| c.discovery_type == "host_discovery")
+            .filter_map(|c| c.host)
+            .filter(|h| wanted.contains(h))
+            .collect();
+        if seen.len() == wanted.len() {
+            return Ok(seen);
+        }
+        if Instant::now() >= deadline {
+            let missing: Vec<&String> = wanted.difference(&seen).collect();
+            bail!(
+                "hosts {missing:?} sent no host discovery within {}s; see `docker compose logs` of the fake hosts",
+                timeout.as_secs()
+            );
+        }
+        tokio::time::sleep(every).await;
+    }
 }
 
 async fn wait_ready(trento: &Trento, timeout: Duration) -> Result<()> {

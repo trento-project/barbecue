@@ -4,16 +4,19 @@
 //! The HTTP API. Handlers only translate; the logic lives in `state`.
 
 use super::soap;
-use super::state::{ApiError, CallFilter, Controller, ResetRequest, SoapOutcome};
+use super::state::{
+    ApiError, CallFilter, CollectRequest, Controller, ResetRequest, SoapOutcome, constant_time_eq,
+};
 use axum::body::Bytes;
-use axum::extract::{Path, Query, Request, State};
-use axum::http::{StatusCode, header};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use barbecue_core::api::{
-    AgentSettings, CallRecord, ExecRequest, ExecResponse, HostFiles, HostInfo, StateView,
+    AgentSettings, CallRecord, CollectedPayload, ExecRequest, ExecResponse, HostFiles, HostInfo,
+    StateView,
 };
 use barbecue_core::model::Patch;
 use serde::Deserialize;
@@ -23,7 +26,21 @@ use std::sync::Arc;
 type Shared = State<Arc<Controller>>;
 type ApiResult<T> = Result<T, ApiError>;
 
+/// The header with the API key that agent v3.2.0 sends to web.
+const API_KEY_HEADER: &str = "x-trento-apikey";
+/// A cluster payload of a large CIB can pass the 2 MB default of axum.
+const COLLECT_BODY_LIMIT: usize = 16 * 1024 * 1024;
+
 pub fn router(controller: Arc<Controller>, token: Option<String>) -> Router {
+    // The endpoints of web that the agent calls. The agent sends the API key of its
+    // settings, not the controller token, so they sit outside the token check.
+    let agent = Router::new()
+        .route(
+            "/api/v1/collect",
+            post(collect).layer(DefaultBodyLimit::max(COLLECT_BODY_LIMIT)),
+        )
+        .route("/api/v1/hosts/{agent_id}/heartbeat", post(heartbeat))
+        .with_state(controller.clone());
     let api = Router::new()
         .route("/v1/state", get(state))
         .route("/v1/actions/{name}", post(action))
@@ -37,6 +54,8 @@ pub fn router(controller: Arc<Controller>, token: Option<String>) -> Router {
         .route("/v1/hosts/{host}/agent-config", get(agent_config))
         .route("/v1/agent-settings", put(agent_settings))
         .route("/v1/calls", get(calls))
+        .route("/v1/collected", get(collected))
+        .route("/v1/collected/{host}/{discovery_type}", get(collected_one))
         .with_state(controller);
     let api = match token {
         Some(token) => api.layer(middleware::from_fn_with_state(
@@ -47,16 +66,8 @@ pub fn router(controller: Arc<Controller>, token: Option<String>) -> Router {
     };
     Router::new()
         .route("/healthz", get(|| async { "ok\n" }))
+        .merge(agent)
         .merge(api)
-}
-
-/// Compares in time that depends only on the longer length, not on the matching prefix.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    let mut diff = a.len() ^ b.len();
-    for i in 0..a.len().max(b.len()) {
-        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
-    }
-    diff == 0
 }
 
 async fn require_token(State(token): State<Arc<String>>, request: Request, next: Next) -> Response {
@@ -193,4 +204,48 @@ async fn calls(State(c): Shared, Query(query): Query<CallsQuery>) -> Json<Vec<Ca
         })
         .await,
     )
+}
+
+fn api_key(headers: &HeaderMap) -> Option<&str> {
+    headers.get(API_KEY_HEADER).and_then(|v| v.to_str().ok())
+}
+
+fn wrong_api_key() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({ "error": "the API key of the agent settings is required" })),
+    )
+        .into_response()
+}
+
+/// `POST /api/v1/collect`: web answers 202, and the agent expects exactly that.
+async fn collect(
+    State(c): Shared,
+    headers: HeaderMap,
+    Json(request): Json<CollectRequest>,
+) -> Response {
+    if !c.api_key_matches(api_key(&headers)).await {
+        return wrong_api_key();
+    }
+    c.collect(request).await;
+    StatusCode::ACCEPTED.into_response()
+}
+
+/// `POST /api/v1/hosts/{agent_id}/heartbeat`: web answers 204, and the agent expects it.
+async fn heartbeat(State(c): Shared, headers: HeaderMap) -> Response {
+    if !c.api_key_matches(api_key(&headers)).await {
+        return wrong_api_key();
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn collected(State(c): Shared) -> Json<Vec<CollectedPayload>> {
+    Json(c.collected().await)
+}
+
+async fn collected_one(
+    State(c): Shared,
+    Path((host, discovery_type)): Path<(String, String)>,
+) -> ApiResult<Json<CollectedPayload>> {
+    Ok(Json(c.collected_one(&host, &discovery_type).await?))
 }

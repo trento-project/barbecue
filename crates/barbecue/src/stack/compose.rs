@@ -336,6 +336,9 @@ pub struct ComposeSpec {
     pub state_dir: PathBuf,
     pub agent_source: AgentSource,
     pub with_server: bool,
+    /// Collector mode: no Trento server, the controller takes the agent payloads. RabbitMQ
+    /// still runs, because the agent does not start without it.
+    pub collector: bool,
     /// The docker host is arm64, so the amd64 BEAM images need `ERL_FLAGS`.
     pub arm64: bool,
 }
@@ -412,6 +415,10 @@ pub fn validate_hosts(subnet: Subnet, hosts: &[FakeHost]) -> Result<()> {
 
 /// The compose file as YAML text.
 pub fn render(spec: &ComposeSpec) -> Result<String> {
+    ensure!(
+        !(spec.with_server && spec.collector),
+        "a stack is either a collector or has a Trento server, not both"
+    );
     validate_hosts(spec.subnet, &spec.hosts)?;
     let mut services = BTreeMap::new();
     services.insert("controller".to_string(), controller(spec));
@@ -428,6 +435,9 @@ pub fn render(spec: &ComposeSpec) -> Result<String> {
         for name in ["postgres-data", "rabbitmq-data", "checks"] {
             volumes.insert(name.to_string(), BTreeMap::new());
         }
+    } else if spec.collector {
+        services.insert("rabbitmq".into(), rabbitmq(spec));
+        volumes.insert("rabbitmq-data".to_string(), BTreeMap::new());
     }
     let compose = Compose {
         name: project_name(&spec.project),

@@ -82,3 +82,19 @@ pub struct AgentSettings {
     pub facts_service_url: String,
     pub log_level: String,
 }
+
+/// A discovery payload that an agent posted to the controller (`POST /api/v1/collect`, the
+/// endpoint of web that agent v3.2.0 calls). The controller keeps the last one per host and
+/// discovery type.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CollectedPayload {
+    /// The model host with this agent ID. `None` when no host of the model has it.
+    pub host: Option<String>,
+    pub agent_id: String,
+    pub discovery_type: String,
+    /// How many payloads of this host and type arrived.
+    pub count: u64,
+    /// When the last one arrived, RFC 3339 in UTC.
+    pub received_at: String,
+    pub payload: Value,
+}

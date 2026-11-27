@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use barbecue::controller::{self, Config};
-use barbecue_core::api::{CallRecord, ExecRequest, ExecResponse, HostFiles, HostInfo, StateView};
+use barbecue_core::api::{
+    CallRecord, CollectedPayload, ExecRequest, ExecResponse, HostFiles, HostInfo, StateView,
+};
 use serde_json::{Value, json};
 use std::fs;
 use std::net::SocketAddr;
@@ -724,4 +726,180 @@ async fn host_ips_come_from_the_subnet() {
     // A reset reloads the scenario and moves the IPs again.
     let after: StateView = server.post("/v1/reset", json!({ "salt": "other" })).await;
     assert_eq!(after.model["hosts"][1]["ip"], "10.10.5.12");
+}
+
+/// A discovery payload of web 3.2.0 `test/fixtures/scenarios/hana-scale-up-angi`.
+fn fixture(name: &str) -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/photofinish/hana-scale-up-angi")
+        .join(name);
+    serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap()
+}
+
+const HOST_DISCOVERY: &str = "4b67842f-ccf7-46a4-a344-9e918648b117_host_discovery.json";
+
+impl Server {
+    async fn put_settings(&self, api_key: &str) {
+        let response = self
+            .client
+            .put(self.url("/v1/agent-settings"))
+            .json(&json!({
+                "server_url": "http://controller:24900",
+                "api_key": api_key,
+                "facts_service_url": "amqp://trento:x@rabbitmq:5672",
+                "log_level": "info",
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 204);
+    }
+
+    async fn agent_id(&self, host: &str) -> String {
+        let info: HostInfo = self.get(&format!("/v1/hosts/{host}")).await;
+        info.agent_id
+    }
+
+    /// What the agent v3.2.0 collector client sends (internal/discovery/collector/client.go).
+    async fn collect(&self, api_key: Option<&str>, body: &Value) -> reqwest::StatusCode {
+        let mut request = self.client.post(self.url("/api/v1/collect")).json(body);
+        if let Some(key) = api_key {
+            request = request.header("X-Trento-Apikey", key);
+        }
+        request.send().await.unwrap().status()
+    }
+}
+
+#[tokio::test]
+async fn a_collected_fixture_payload_appears_under_collected() {
+    let server = Server::start().await;
+    server.put_settings("agent-key").await;
+    let agent_id = server.agent_id("node01").await;
+    let payload = fixture(HOST_DISCOVERY)["payload"].clone();
+    let body = json!({
+        "agent_id": agent_id,
+        "discovery_type": "host_discovery",
+        "payload": payload,
+    });
+    assert_eq!(server.collect(Some("agent-key"), &body).await, 202);
+
+    let collected: Vec<CollectedPayload> = server.get("/v1/collected").await;
+    assert_eq!(collected.len(), 1);
+    assert_eq!(collected[0].host.as_deref(), Some("node01"));
+    assert_eq!(collected[0].agent_id, agent_id);
+    assert_eq!(collected[0].discovery_type, "host_discovery");
+    assert_eq!(collected[0].count, 1);
+    assert_eq!(collected[0].payload, payload);
+
+    // The controller keeps the last payload of a host and type, and counts them.
+    let mut changed = body.clone();
+    changed["payload"]["cpu_count"] = json!(64);
+    assert_eq!(server.collect(Some("agent-key"), &changed).await, 202);
+    let one: CollectedPayload = server.get("/v1/collected/node01/host_discovery").await;
+    assert_eq!(one.count, 2);
+    assert_eq!(one.payload["cpu_count"], 64);
+
+    let missing = server
+        .client
+        .get(server.url("/v1/collected/node01/cloud_discovery"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
+}
+
+#[tokio::test]
+async fn collect_and_heartbeat_check_the_api_key() {
+    let server = Server::start().await;
+    let agent_id = server.agent_id("node01").await;
+    let body = json!({
+        "agent_id": agent_id,
+        "discovery_type": "host_discovery",
+        "payload": fixture(HOST_DISCOVERY)["payload"],
+    });
+    // No agent settings yet, so no key is right.
+    assert_eq!(server.collect(Some("agent-key"), &body).await, 401);
+
+    server.put_settings("agent-key").await;
+    assert_eq!(server.collect(Some("wrong"), &body).await, 401);
+    assert_eq!(server.collect(None, &body).await, 401);
+    let collected: Vec<CollectedPayload> = server.get("/v1/collected").await;
+    assert!(collected.is_empty());
+
+    let heartbeat = |key: &'static str| {
+        server
+            .client
+            .post(server.url(&format!("/api/v1/hosts/{agent_id}/heartbeat")))
+            .header("X-Trento-Apikey", key)
+            .send()
+    };
+    assert_eq!(heartbeat("wrong").await.unwrap().status(), 401);
+    assert_eq!(heartbeat("agent-key").await.unwrap().status(), 204);
+}
+
+/// The agent sends its API key, not the controller token. The collected payloads are
+/// controller data, so they need the token.
+#[tokio::test]
+async fn the_agent_endpoints_take_the_api_key_and_collected_takes_the_token() {
+    let server = Server::start_configured(Duration::from_secs(25), Some("tok")).await;
+    let settings = server
+        .client
+        .put(server.url("/v1/agent-settings"))
+        .bearer_auth("tok")
+        .json(&json!({
+            "server_url": "http://controller:24900",
+            "api_key": "agent-key",
+            "facts_service_url": "amqp://x",
+            "log_level": "info",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(settings.status(), 204);
+    let body = json!({
+        "agent_id": "11111111-2222-3333-4444-555555555555",
+        "discovery_type": "cloud_discovery",
+        "payload": { "Provider": "kvm", "Metadata": null },
+    });
+    assert_eq!(server.collect(Some("agent-key"), &body).await, 202);
+
+    let open = server
+        .client
+        .get(server.url("/v1/collected"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(open.status(), 401);
+    let with_token: Vec<CollectedPayload> = server
+        .client
+        .get(server.url("/v1/collected"))
+        .bearer_auth("tok")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    // An agent ID that no model host has stays under its own ID.
+    assert_eq!(with_token[0].host, None);
+    assert_eq!(
+        with_token[0].agent_id,
+        "11111111-2222-3333-4444-555555555555"
+    );
+}
+
+/// A reset gives the hosts new identities: the payloads of the old ones are gone.
+#[tokio::test]
+async fn a_reset_forgets_the_collected_payloads() {
+    let server = Server::start().await;
+    server.put_settings("agent-key").await;
+    let body = json!({
+        "agent_id": server.agent_id("node02").await,
+        "discovery_type": "host_discovery",
+        "payload": fixture(HOST_DISCOVERY)["payload"],
+    });
+    assert_eq!(server.collect(Some("agent-key"), &body).await, 202);
+    let _: StateView = server.post("/v1/reset", json!({ "salt": "next" })).await;
+    let collected: Vec<CollectedPayload> = server.get("/v1/collected").await;
+    assert!(collected.is_empty());
 }

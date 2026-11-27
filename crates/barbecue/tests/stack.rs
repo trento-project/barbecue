@@ -69,6 +69,7 @@ fn secrets_are_created_once_and_private() {
         "admin-password",
         "postgres-password",
         "rabbitmq-password",
+        "collector-api-key",
     ] {
         assert_eq!(mode(&stack.path(name)), 0o600, "{name}");
     }
@@ -109,6 +110,7 @@ fn compose_spec(stack: &StackDir) -> ComposeSpec {
         state_dir: stack.dir().to_path_buf(),
         agent_source: AgentSource::Rpm,
         with_server: true,
+        collector: false,
         arm64: false,
     }
 }
@@ -422,4 +424,34 @@ fn a_stack_file_records_the_port_base_and_the_subnet() {
     assert_eq!(written["port_base"], 25000);
     assert_eq!(written["subnet"], "172.31.8.0/24");
     assert_eq!(stack.read_info().unwrap().ports().unwrap().wanda(), 25001);
+}
+
+/// In collector mode the agents post to the controller, with a key the stack generates.
+#[test]
+fn collector_settings_point_the_agents_at_the_controller() {
+    let tmp = tempfile::tempdir().unwrap();
+    let stack = StackDir::new(tmp.path(), "collect").unwrap();
+    let s = Secrets::load_or_create(&stack).unwrap();
+    let settings = barbecue::cli::up::collector_settings(&s, "debug");
+    assert_eq!(settings.server_url, "http://controller:24900");
+    assert_eq!(settings.api_key, s.collector_api_key);
+    assert!(s.collector_api_key.len() >= 32);
+    assert_eq!(settings.facts_service_url, s.facts_service_url());
+    assert_eq!(settings.log_level, "debug");
+}
+
+#[test]
+fn a_collector_stack_file_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let stack = StackDir::new(tmp.path(), "default").unwrap();
+    let mut info = barbecue::stack::StackInfo::new(
+        &stack,
+        PathBuf::from("/src/scenarios/hana-scale-up"),
+        compose::Ports::default(),
+        compose::DEFAULT_SUBNET.parse().unwrap(),
+    );
+    assert!(!info.collector);
+    info.collector = true;
+    stack.write_info(&info).unwrap();
+    assert!(stack.read_info().unwrap().collector);
 }

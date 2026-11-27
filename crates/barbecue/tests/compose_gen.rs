@@ -32,6 +32,7 @@ fn spec(with_server: bool, arm64: bool) -> ComposeSpec {
         state_dir: PathBuf::from("/src/barbecue/.barbecue/demo"),
         agent_source: AgentSource::Rpm,
         with_server,
+        collector: false,
         arm64,
     }
 }
@@ -455,4 +456,27 @@ fn a_second_project_builds_its_own_images() {
             "{name}"
         );
     }
+}
+
+/// Collector mode: the controller takes the agent payloads, so there is no web, wanda or
+/// PostgreSQL. RabbitMQ stays, because the agent does not start without it.
+#[test]
+fn a_collector_stack_runs_the_controller_rabbitmq_and_the_hosts() {
+    let mut s = spec(false, false);
+    s.collector = true;
+    let compose = generate(&s);
+    let mut names: Vec<&String> = compose["services"].as_object().unwrap().keys().collect();
+    names.sort();
+    assert_eq!(names, ["controller", "node01", "node02", "rabbitmq"]);
+    assert_eq!(published_ports(&compose), [24900]);
+    assert!(compose.pointer("/volumes/rabbitmq-data").is_some());
+    assert!(compose.pointer("/volumes/postgres-data").is_none());
+}
+
+#[test]
+fn a_stack_is_either_a_collector_or_has_a_server() {
+    let mut s = spec(true, false);
+    s.collector = true;
+    let error = compose::render(&s).unwrap_err().to_string();
+    assert!(error.contains("collector"), "{error}");
 }

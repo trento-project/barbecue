@@ -8,7 +8,7 @@ pub mod secrets;
 pub use crate::trento;
 
 use anyhow::{Context, Result, bail, ensure};
-use barbecue_core::api::{AgentSettings, CallRecord, HostInfo, StateView};
+use barbecue_core::api::{AgentSettings, CallRecord, CollectedPayload, HostInfo, StateView};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -127,6 +127,9 @@ pub struct StackInfo {
     /// The network of the stack. The host IPs come from it.
     #[serde(default = "default_subnet")]
     pub subnet: String,
+    /// Collector mode: the controller takes the agent payloads, there is no Trento server.
+    #[serde(default)]
+    pub collector: bool,
 }
 
 fn default_port_base() -> u16 {
@@ -156,6 +159,7 @@ impl StackInfo {
             with_server: false,
             port_base: ports.base(),
             subnet: subnet.to_string(),
+            collector: false,
         }
     }
 
@@ -320,6 +324,11 @@ impl ControllerClient {
 
     pub async fn state(&self) -> Result<StateView> {
         self.get_json("/v1/state").await
+    }
+
+    /// `GET /v1/collected`: the last payload per host and discovery type (collector mode).
+    pub async fn collected(&self) -> Result<Vec<CollectedPayload>> {
+        self.get_json("/v1/collected").await
     }
 
     pub async fn action(&self, name: &str) -> Result<StateView> {

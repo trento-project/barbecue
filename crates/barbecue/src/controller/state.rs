@@ -7,7 +7,8 @@ use super::soap;
 use crate::stack::compose::Subnet;
 use anyhow::{Context as _, Result};
 use barbecue_core::api::{
-    AgentSettings, CallKind, CallRecord, ExecRequest, ExecResponse, HostFiles, HostInfo, StateView,
+    AgentSettings, CallKind, CallRecord, CollectedPayload, ExecRequest, ExecResponse, HostFiles,
+    HostInfo, StateView,
 };
 use barbecue_core::identity::agent_id;
 use barbecue_core::model::{Patch, Scenario};
@@ -65,6 +66,14 @@ pub enum SoapOutcome {
 pub struct ResetRequest {
     pub scenario: Option<PathBuf>,
     pub salt: Option<String>,
+}
+
+/// The body of `POST /api/v1/collect` (agent v3.2.0 internal/discovery/collector/client.go).
+#[derive(Debug, serde::Deserialize)]
+pub struct CollectRequest {
+    pub agent_id: String,
+    pub discovery_type: String,
+    pub payload: Value,
 }
 
 #[derive(Debug, Default)]
@@ -147,6 +156,8 @@ struct Live {
     identity_generation: u64,
     settings: Option<AgentSettings>,
     calls: CallLog,
+    /// The last payload per host (or unknown agent ID) and discovery type.
+    collected: BTreeMap<(String, String), CollectedPayload>,
     changed: watch::Sender<u64>,
 }
 
@@ -242,6 +253,7 @@ impl Controller {
             identity_generation: 1,
             settings: None,
             calls: CallLog::new(CALL_LOG_CAPACITY),
+            collected: BTreeMap::new(),
             changed: changed.clone(),
         };
         Ok(Controller {
@@ -297,6 +309,8 @@ impl Controller {
         live.renderer = renderer;
         live.salt = salt;
         live.counters.clear();
+        // The hosts take new agent IDs, so the payloads of the old ones say nothing.
+        live.collected.clear();
         live.identity_generation += 1;
         live.bump();
         Ok(live.view())
@@ -416,6 +430,72 @@ impl Controller {
     pub async fn calls(&self, filter: &CallFilter) -> Vec<CallRecord> {
         self.live.read().await.calls.query(filter)
     }
+
+    /// True when `given` is the API key of the agent settings. Without settings no key is.
+    pub async fn api_key_matches(&self, given: Option<&str>) -> bool {
+        let live = self.live.read().await;
+        match (&live.settings, given) {
+            (Some(settings), Some(given)) => {
+                constant_time_eq(given.as_bytes(), settings.api_key.as_bytes())
+            }
+            _ => false,
+        }
+    }
+
+    /// Keeps the payload as the last one of its host and discovery type.
+    pub async fn collect(&self, request: CollectRequest) {
+        let mut live = self.live.write().await;
+        let host = live.host_of_agent(&request.agent_id);
+        let key = (
+            host.clone().unwrap_or_else(|| request.agent_id.clone()),
+            request.discovery_type.clone(),
+        );
+        let count = live.collected.get(&key).map_or(0, |c| c.count) + 1;
+        let received_at = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
+        live.collected.insert(
+            key,
+            CollectedPayload {
+                host,
+                agent_id: request.agent_id,
+                discovery_type: request.discovery_type,
+                count,
+                received_at,
+                payload: request.payload,
+            },
+        );
+    }
+
+    pub async fn collected(&self) -> Vec<CollectedPayload> {
+        self.live.read().await.collected.values().cloned().collect()
+    }
+
+    /// The last payload of a host (its name or, for an unknown agent, its agent ID).
+    pub async fn collected_one(
+        &self,
+        host: &str,
+        discovery_type: &str,
+    ) -> Result<CollectedPayload, ApiError> {
+        self.live
+            .read()
+            .await
+            .collected
+            .get(&(host.to_string(), discovery_type.to_string()))
+            .cloned()
+            .ok_or_else(|| {
+                ApiError::NotFound(format!("no {discovery_type} payload from {host:?} yet"))
+            })
+    }
+}
+
+/// Compares in time that depends only on the longer length, not on the matching prefix.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = a.len() ^ b.len();
+    for i in 0..a.len().max(b.len()) {
+        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
+    }
+    diff == 0
 }
 
 impl Live {
@@ -442,6 +522,14 @@ impl Live {
         self.model = model;
         self.bump();
         Ok(())
+    }
+
+    /// The model host whose machine ID gives this agent ID.
+    fn host_of_agent(&self, agent: &str) -> Option<String> {
+        self.hosts()
+            .into_iter()
+            .find(|h| h.agent_id == agent)
+            .map(|h| h.name)
     }
 
     fn host_object(&self, name: &str) -> Result<&Value, ApiError> {

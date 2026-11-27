@@ -26,6 +26,8 @@ pub struct Secrets {
     pub wanda_secret_key_base: String,
     pub access_token_secret: String,
     pub refresh_token_secret: String,
+    /// The API key the agents send to the controller in collector mode.
+    pub collector_api_key: String,
 }
 
 impl Secrets {
@@ -48,6 +50,7 @@ impl Secrets {
             wanda_secret_key_base: get("wanda-secret-key-base", key_base)?,
             access_token_secret: get("access-token-secret", key_base)?,
             refresh_token_secret: get("refresh-token-secret", key_base)?,
+            collector_api_key: get("collector-api-key", || token(40))?,
         })
     }
 
