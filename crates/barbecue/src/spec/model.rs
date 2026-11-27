@@ -1,27 +1,47 @@
 // SPDX-FileCopyrightText: SUSE LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The spec file format. One YAML file holds one spec: a name, a scenario and the lists
-//! `given`, `when` and `then`. Unknown keys fail at load, with the section and the step
-//! number in the message.
+//! The spec file format. One YAML file holds one spec: a name, a scenario, the stack it
+//! needs and the lists `given`, `when` and `then`. Unknown keys fail at load, with the
+//! section and the step number in the message.
+//!
+//! `stack: collector` marks a spec for a collector stack (`barbecue up --collector`): no
+//! Trento server, the controller keeps the payloads the agents send. Its setup waits for a
+//! host payload of every host instead of the Trento registration, and it may use
+//! `payloads_match`, which compares the collected payloads with a photofinish fixture folder
+//! (the comparison of `barbecue roundtrip`). Steps that ask Trento are not allowed there.
+//! The default, `stack: server`, needs a stack with a Trento server.
 
+use crate::roundtrip;
 use anyhow::{Context, Result, bail};
 use barbecue_core::model::Patch;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How long an assertion polls and how often, unless the step says otherwise.
 pub const DEFAULT_WITHIN: Duration = Duration::from_secs(60);
 pub const DEFAULT_EVERY: Duration = Duration::from_secs(2);
 
+/// The stack a spec runs on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StackKind {
+    /// A stack with a Trento server, where the agents register.
+    #[default]
+    Server,
+    /// A collector stack: the controller keeps the payloads, there is no Trento.
+    Collector,
+}
+
 #[derive(Debug, Clone)]
 pub struct Spec {
     pub name: String,
     /// A folder name under `scenarios/`, or a path whose last part is that folder name.
     pub scenario: String,
+    pub stack: StackKind,
     salt: Option<String>,
     pub given: Vec<PlannedStep>,
     pub when: Vec<PlannedStep>,
@@ -33,6 +53,8 @@ pub struct Spec {
 struct RawSpec {
     name: String,
     scenario: String,
+    #[serde(default)]
+    stack: StackKind,
     salt: Option<String>,
     #[serde(default)]
     given: Vec<Value>,
@@ -138,9 +160,32 @@ pub enum Step {
         args_contain: Vec<String>,
     },
     NoUnmatchedCalls(bool),
+    /// The payloads the controller collected equal the fixtures of `types` in the folder,
+    /// apart from the round-trip rules. Collector stacks only.
+    PayloadsMatch {
+        fixture: PathBuf,
+        types: Vec<String>,
+    },
 }
 
 impl Step {
+    /// Steps that ask Trento, so they need a stack with a server.
+    pub fn needs_trento(&self) -> bool {
+        matches!(
+            self,
+            Step::HostsRegistered { .. }
+                | Step::Host { .. }
+                | Step::Cluster { .. }
+                | Step::Database { .. }
+                | Step::SelectChecks { .. }
+                | Step::StartChecks { .. }
+                | Step::CheckResult { .. }
+                | Step::Execution { .. }
+                | Step::RequestOperation { .. }
+                | Step::Operation { .. }
+        )
+    }
+
     /// Assertions poll until they hold. Actions run once, and so does `no_unmatched_calls`: a
     /// check that nothing went wrong cannot wait for something to appear.
     pub fn is_assertion(&self) -> bool {
@@ -157,25 +202,36 @@ impl Step {
 }
 
 impl Spec {
+    /// Reads a spec file. A relative `payloads_match` fixture folder is relative to the
+    /// folder of the spec file, and it must exist.
     pub fn load(path: &Path) -> Result<Spec> {
         let text =
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        Spec::parse(&text).with_context(|| format!("in {}", path.display()))
+        let base = path.parent().unwrap_or(Path::new(""));
+        Spec::parse_in(&text, base).with_context(|| format!("in {}", path.display()))
     }
 
+    /// Parses a spec text. Relative fixture folders stay relative to the working folder.
     pub fn parse(text: &str) -> Result<Spec> {
+        Spec::parse_in(text, Path::new(""))
+    }
+
+    fn parse_in(text: &str, base: &Path) -> Result<Spec> {
         let raw: RawSpec = serde_yaml_ng::from_str(text).context("reading the spec")?;
         if raw.name.trim().is_empty() {
             bail!("the spec name is empty");
         }
+        let stack = raw.stack;
         let steps = |phase: Phase, values: &[Value]| -> Result<Vec<PlannedStep>> {
             values
                 .iter()
                 .enumerate()
                 .map(|(i, v)| {
-                    parse_step(phase, v).with_context(|| {
-                        format!("{} step {} (counting from 1)", phase.name(), i + 1)
-                    })
+                    parse_step(phase, v)
+                        .and_then(|step| fit_stack(step, stack, base))
+                        .with_context(|| {
+                            format!("{} step {} (counting from 1)", phase.name(), i + 1)
+                        })
                 })
                 .collect()
         };
@@ -185,6 +241,7 @@ impl Spec {
             then: steps(Phase::Then, &raw.then)?,
             name: raw.name,
             scenario: raw.scenario,
+            stack,
             salt: raw.salt,
         })
     }
@@ -235,6 +292,35 @@ pub fn parse_duration(text: &str) -> Result<Duration> {
     }
 }
 
+/// Checks a step against the stack of the spec, and resolves a fixture folder against
+/// `base`.
+fn fit_stack(mut planned: PlannedStep, stack: StackKind, base: &Path) -> Result<PlannedStep> {
+    let key = planned
+        .label
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    match (&mut planned.step, stack) {
+        (Step::PayloadsMatch { .. }, StackKind::Server) => bail!(
+            "`payloads_match` needs the payloads that a collector stack keeps: add `stack: collector` to the spec"
+        ),
+        (Step::PayloadsMatch { fixture, .. }, StackKind::Collector) => {
+            if fixture.is_relative() && !base.as_os_str().is_empty() {
+                *fixture = base.join(&*fixture);
+            }
+            if !base.as_os_str().is_empty() && !fixture.is_dir() {
+                bail!("the fixture folder {} does not exist", fixture.display());
+            }
+        }
+        (step, StackKind::Collector) if step.needs_trento() => {
+            bail!("`{key}` asks Trento, and a `stack: collector` spec runs without a Trento server")
+        }
+        _ => {}
+    }
+    Ok(planned)
+}
+
 fn parse_step(phase: Phase, value: &Value) -> Result<PlannedStep> {
     let Value::Object(map) = value else {
         bail!("a step is a map with one key, for example `act: failover`");
@@ -259,6 +345,7 @@ fn parse_step(phase: Phase, value: &Value) -> Result<PlannedStep> {
             | "execution"
             | "operation"
             | "agent_called"
+            | "payloads_match"
     );
     if phase == Phase::When
         && let Value::Object(fields) = &body
@@ -380,6 +467,13 @@ struct OperationBody {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PayloadsMatchBody {
+    fixture: PathBuf,
+    types: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AgentCalledBody {
     host: Option<String>,
     command: String,
@@ -466,10 +560,21 @@ fn parse_body(key: &str, value: Value) -> Result<Step> {
             }
         }
         "no_unmatched_calls" => Step::NoUnmatchedCalls(body(value)?),
+        "payloads_match" => {
+            let b: PayloadsMatchBody = body(value)?;
+            if b.types.is_empty() {
+                bail!("`types` lists the discovery types to compare, for example [host_discovery]");
+            }
+            roundtrip::check_types(&b.types)?;
+            Step::PayloadsMatch {
+                fixture: b.fixture,
+                types: b.types,
+            }
+        }
         other => bail!(
             "unknown step `{other}`; known steps: hosts_registered, host, cluster, database, act, patch, \
              select_checks, start_checks, check_result, execution, request_operation, operation, \
-             agent_called, no_unmatched_calls"
+             agent_called, no_unmatched_calls, payloads_match"
         ),
     })
 }

@@ -88,6 +88,7 @@ fn hosts_of(salt: &str) -> Vec<HostInfo> {
                 machine_id: id,
                 sap_instances: vec!["00".into()],
                 synced_generation: Some(1000),
+                agent: Default::default(),
             }
         })
         .collect()

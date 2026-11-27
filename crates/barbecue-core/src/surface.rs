@@ -6,8 +6,8 @@
 //! all call this, so they never disagree.
 
 use crate::actions::{self, ActionLibrary};
+use crate::agent::agent_id_of;
 use crate::api::RenderedFile;
-use crate::identity::agent_id;
 use crate::model::{CommandRule, Effect, FileEncoding, FileRule, Rules, SoapRule};
 use crate::patch;
 use crate::render::{self, RenderContext, Renderer};
@@ -110,11 +110,7 @@ impl<'a> World<'a> {
             .iter()
             .find(|h| h.get("name").and_then(Value::as_str) == Some(name))?
             .clone();
-        let machine_id = host
-            .get("machine_id")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        host["agent_id"] = Value::from(agent_id(machine_id));
+        host["agent_id"] = Value::from(agent_id_of(&host));
         Some(host)
     }
 

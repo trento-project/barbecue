@@ -48,6 +48,7 @@ impl Scenario {
 
         apply_baselines(&mut model, templates_dir)?;
         validate_sap_instances(&model)?;
+        crate::agent::validate(&model)?;
         fill_identities(&mut model, salt.unwrap_or(&name))?;
 
         for (action, definition) in &definitions {

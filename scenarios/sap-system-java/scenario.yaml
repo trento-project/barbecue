@@ -1,0 +1,234 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Imported by `barbecue import` from the photofinish fixture folder sap-system-java. Import it
+# again rather than edit it by hand.
+#
+# Each host keeps the agent ID of its fixture (agent.force_id) and holds the inputs that agent
+# 3.2.0 reads. `barbecue roundtrip --fixture <folder>` compares the payloads of the real agent
+# with the fixtures.
+#
+# TODO (import phase 2b): payloads that this import does not map yet:
+# - a18a203d-4f2f-4d21-b9a5-e300a9c5eeee_sap_system_discovery.json (sap_system_discovery)
+
+name: sap-system-java
+hosts:
+- name: vmnwjava01
+  ip: 172.31.0.11
+  agent:
+    force_id: a18a203d-4f2f-4d21-b9a5-e300a9c5eeee
+  hardware:
+    cpus: 2
+    memory_mb: 7888
+    sockets: 1
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp5
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP5
+      VERSION: 15-SP5
+      VERSION_ID: '15.5'
+  network:
+    addresses:
+    - 10.23.0.6/24
+    hosts:
+    - ip: 10.23.0.6
+      names:
+      - vmnwjava01.ax.internal.cloudapp.net
+      - vmnwjava01
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    metadata:
+      /metadata/instance:
+        compute:
+          azEnvironment: AzurePublicCloud
+          isHostCompatibilityLayerVm: 'true'
+          location: westeurope
+          name: vmnwjava01
+          offer: sles-sap-15-sp5-byos
+          osProfile:
+            adminUsername: cloudadmin
+            computerName: vmnwjava01
+            disablePasswordAuthentication: 'true'
+          osType: Linux
+          plan: {}
+          platformFaultDomain: '0'
+          platformUpdateDomain: '0'
+          provider: Microsoft.Compute
+          publisher: suse
+          resourceGroupName: java-system
+          resourceId: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/java-system/providers/Microsoft.Compute/virtualMachines/vmnwjava01
+          securityProfile:
+            secureBootEnabled: 'true'
+            virtualTpmEnabled: 'true'
+          sku: gen2
+          storageProfile:
+            imageReference:
+              offer: sles-sap-15-sp5-byos
+              publisher: suse
+              sku: gen2
+              version: latest
+            osDisk:
+              caching: ReadWrite
+              createOption: FromImage
+              diffDiskSettings:
+                option: ''
+              diskSizeGB: '30'
+              encryptionSettings:
+                enabled: 'false'
+              image:
+                uri: ''
+              managedDisk:
+                id: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/java-system/providers/Microsoft.Compute/disks/vmnwjava01_OsDisk_1
+                storageAccountType: Premium_LRS
+              name: vmnwjava01_OsDisk_1
+              osType: Linux
+              vhd:
+                uri: ''
+              writeAcceleratorEnabled: 'false'
+          subscriptionId: 00000000-0000-0000-0000-000000000000
+          tags: ''
+          version: 2024.05.08
+          vmId: 4c94f16f-9028-4d76-9dc6-6c7894307420
+          vmSize: Standard_D2s_v3
+        network:
+          interface:
+          - ipv4:
+              ipAddress:
+              - privateIpAddress: 10.23.0.6
+              subnet:
+              - address: 10.23.0.0
+                prefix: '24'
+            ipv6: {}
+            macAddress: AEE47C8D414E
+    provider: azure
+  subscription:
+    products:
+    - arch: x86_64
+      expires_at: 2025-03-01 07:00:20 UTC
+      identifier: SLES_SAP
+      starts_at: 2021-10-18 06:23:46 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.5'
+    - arch: x86_64
+      expires_at: 2025-03-01 07:00:20 UTC
+      identifier: sle-ha
+      starts_at: 2021-10-18 06:23:46 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-containers
+      status: Not Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-development-tools
+      status: Not Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-public-cloud
+      status: Not Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-python3
+      status: Registered
+      version: '15.5'
+  packages:
+    saptune:
+      version: 3.1.2
+  saptune:
+    status:
+      $schema: file:///usr/share/saptune/schemas/1.0/saptune_status.schema.json
+      argv: saptune --format json status
+      command: status
+      exit code: 0
+      messages:
+      - message: |
+          ini.go:310: block device related section settings detected: Traversing all block devices can take a considerable amount of time.
+        priority: NOTICE
+      pid: 31089
+      publish time: 2024-06-12 15:28:31.640
+      result:
+        Notes applied:
+        - '941735'
+        - '1771258'
+        - '2578899'
+        - '2993054'
+        - '1656250'
+        - '900929'
+        Notes applied by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '2578899'
+          - '2993054'
+          - '1656250'
+          - '900929'
+          Solution ID: NETWEAVER
+        Notes enabled:
+        - '941735'
+        - '1771258'
+        - '2578899'
+        - '2993054'
+        - '1656250'
+        - '900929'
+        Notes enabled additionally: []
+        Notes enabled by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '2578899'
+          - '2993054'
+          - '1656250'
+          - '900929'
+          Solution ID: NETWEAVER
+        Solution applied:
+        - Solution ID: NETWEAVER
+          applied partially: false
+        Solution enabled:
+        - NETWEAVER
+        configured version: '3'
+        package version: 3.1.2
+        remember message: |2+
+
+
+        services:
+          sapconf:
+          - disabled
+          - inactive
+          saptune:
+          - enabled
+          - active
+          tuned:
+          - disabled
+          - inactive
+        staging:
+          Notes staged: []
+          Solutions staged: []
+          staging enabled: false
+        systemd system state: running
+        tuning state: compliant
+        virtualization: microsoft

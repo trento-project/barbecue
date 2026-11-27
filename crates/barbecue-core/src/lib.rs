@@ -4,6 +4,7 @@
 //! Model, patches, identity, rules and rendering for the barbecue fake agents.
 
 pub mod actions;
+pub mod agent;
 pub mod api;
 pub mod crypt;
 pub mod identity;
