@@ -81,7 +81,11 @@ async fn main_loop() -> Result<()> {
         }
     }
 
-    let agent = Supervisor::spawn(agent_bin);
+    // A host can start with its agent stopped, for example in the middle of a reboot.
+    if !first.agent_running {
+        println!("[fakehost] agent.running is false, the agent stays stopped");
+    }
+    let agent = Supervisor::spawn(agent_bin, first.agent_running);
     let mut term = signal(SignalKind::terminate())?;
     let mut failures = 0u32;
     loop {
@@ -95,6 +99,7 @@ async fn main_loop() -> Result<()> {
                     sync::write_all(&root, &files.files);
                     generation = files.generation;
                     net::sync(&ctl, &mut addresses, &mut network_error).await;
+                    agent.set_running(files.agent_running);
                     if files.identity_generation != identity {
                         identity = files.identity_generation;
                         println!("[fakehost] identity changed, restarting the agent");

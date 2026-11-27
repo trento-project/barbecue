@@ -734,12 +734,17 @@ impl Live {
     }
 
     fn files(&self, host: &str) -> Result<HostFiles, ApiError> {
-        self.host_object(host)?;
+        let agent_running = self
+            .host_object(host)?
+            .pointer("/agent/running")
+            .and_then(Value::as_bool)
+            != Some(false);
         let files = self.world().files(host).map_err(ApiError::from)?;
         Ok(HostFiles {
             generation: self.generation,
             identity_generation: self.identity_generation,
             files,
+            agent_running,
         })
     }
 

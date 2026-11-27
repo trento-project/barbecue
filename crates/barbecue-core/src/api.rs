@@ -36,6 +36,14 @@ pub struct HostFiles {
     pub generation: u64,
     pub identity_generation: u64,
     pub files: Vec<RenderedFile>,
+    /// False when the model has `agent.running: false` for the host. fakehost then stops
+    /// the agent and keeps it stopped until the value is true again.
+    #[serde(default = "yes")]
+    pub agent_running: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

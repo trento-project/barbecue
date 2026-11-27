@@ -39,6 +39,7 @@ impl Stub {
                 generation: 1,
                 identity_generation: 1,
                 files: vec![],
+                agent_running: true,
             }),
             ..Inner::default()
         }));
@@ -97,11 +98,22 @@ impl Stub {
                 mode,
             })
             .collect();
-        self.inner.lock().unwrap().files = Some(HostFiles {
+        let mut inner = self.inner.lock().unwrap();
+        let agent_running = inner.files.as_ref().is_none_or(|f| f.agent_running);
+        inner.files = Some(HostFiles {
             generation,
             identity_generation,
             files,
+            agent_running,
         });
+    }
+
+    /// Sets `agent_running` in a new generation with the same files.
+    pub fn set_agent_running(&self, running: bool) {
+        let mut inner = self.inner.lock().unwrap();
+        let files = inner.files.as_mut().unwrap();
+        files.generation += 1;
+        files.agent_running = running;
     }
 
     pub fn exec_log(&self) -> Vec<ExecRequest> {
