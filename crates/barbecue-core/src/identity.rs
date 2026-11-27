@@ -33,3 +33,10 @@ pub fn agent_id(machine_id: &str) -> String {
 pub fn cluster_id(authkey: &[u8]) -> String {
     hex::encode(Md5::digest(authkey))
 }
+
+/// The cluster ID web stores: UUIDv5 of the agent's cluster ID (the MD5 hex) in the same
+/// namespace as the agent ID. Source: web 3.2.0 `lib/trento/discovery/policies/cluster_policy.ex`
+/// (`generate_cluster_id`, line 1151: `UUID.uuid5(@uuid_namespace, id)`).
+pub fn web_cluster_id(authkey: &[u8]) -> String {
+    agent_id(&cluster_id(authkey))
+}

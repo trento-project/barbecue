@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: SUSE LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use barbecue_core::identity::{agent_id, authkey, cluster_id, machine_id};
+use barbecue_core::identity::{agent_id, authkey, cluster_id, machine_id, web_cluster_id};
 use uuid::Uuid;
 
 #[test]
@@ -58,4 +58,12 @@ fn cluster_id_is_md5_of_the_authkey() {
         cluster_id(b"barbecue-test-key"),
         "a82ba70c54b2230417cf10ec4d614fa6"
     );
+}
+
+#[test]
+fn web_cluster_id_is_the_uuid_web_stores_for_the_authkey() {
+    // The id web 3.2.0 returned for hana_cluster of the hana-scale-up scenario on the live
+    // stack, and the same value computed independently with Python uuid.uuid5.
+    let key = authkey("hana-scale-up", "hana_cluster");
+    assert_eq!(web_cluster_id(&key), "17a7ffc5-758f-5e8b-a3ed-13f63b9cd15f");
 }
