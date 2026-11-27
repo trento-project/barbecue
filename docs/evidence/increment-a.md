@@ -263,3 +263,69 @@ no provider and the `agent-rpm` stage fails with exit code 104.
 
 `barbecue up --agent-source git:<ref>` and `--agent-source file:<path>` pass the same
 arguments. Only the `rpm` source ran the full gate.
+
+## 9. The test runner on the live stack
+
+`barbecue test specs/increment-a --junit junit.xml` against the running stack (web 3.2.0,
+wanda 2.2.0, agent 3.2.0). Each spec resets the controller with its own salt, so each spec
+runs on new host identities. The runner waits for them in `given`. The folder runs in sorted
+order. Exit code 0.
+
+```text
+$ barbecue test specs/increment-a --junit junit.xml
+PASS Increment A failover (specs/increment-a/failover.yaml, 12.2s)
+  ok      given setup: reset to hana-scale-up with salt increment-a-failover, wait for the hosts (6.1s)
+  ok      given hosts_registered: {"count":2,"heartbeat":"passing"} (0.0s)
+  ok      given cluster: {"health":"passing","name":"hana_cluster"} (0.0s)
+  ok      given cluster: {"details.nodes":{"contains":{"hana_status":"Primary","name":"node01"}},"name":"hana_cluster"} (0.0s)
+  ok      when  act: failover (0.0s)
+  ok      then  cluster: {"details.nodes":{"contains":{"hana_status":"Primary","name":"node02"}},"name":"hana_cluster"} (6.0s)
+  ok      then  cluster: {"details.nodes":{"contains":{"hana_status":"Secondary","name":"node01"}},"name":"hana_cluster"} (0.0s)
+  ok      then  no_unmatched_calls: true (0.0s)
+PASS Increment A registration (specs/increment-a/registration.yaml, 6.2s)
+  ok      given setup: reset to hana-scale-up with salt increment-a-registration, wait for the hosts (6.1s)
+  ok      given hosts_registered: {"count":2,"heartbeat":"passing"} (0.0s)
+  ok      then  host: {"agent_version":"3.2.0","heartbeat":"passing","hostname":"node01","name":"node01"} (0.0s)
+  ok      then  host: {"agent_version":"3.2.0","heartbeat":"passing","hostname":"node02","name":"node02"} (0.0s)
+  ok      then  cluster: {"health":"passing","name":"hana_cluster","sid":"PRD","type":"hana_scale_up"} (0.0s)
+  ok      then  database: {"health":"passing","sid":"PRD"} (0.0s)
+  ok      then  no_unmatched_calls: true (0.0s)
+PASS Increment A sr broken (specs/increment-a/sr-broken.yaml, 12.2s)
+  ok      given setup: reset to hana-scale-up with salt increment-a-sr-broken, wait for the hosts (6.1s)
+  ok      given hosts_registered: {"count":2,"heartbeat":"passing"} (0.0s)
+  ok      given cluster: {"details.secondary_sync_state":"SOK","name":"hana_cluster"} (0.0s)
+  ok      when  act: sr-broken (0.0s)
+  ok      then  cluster: {"details.secondary_sync_state":"SFAIL","name":"hana_cluster"} (6.1s)
+  ok      then  no_unmatched_calls: true (0.0s)
+3 specs: 3 passed, 0 failed, 0 broken (30.5s)
+```
+
+JUnit file (one `<testcase>` per spec):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="3" failures="0" errors="0" time="30.532">
+  <testsuite name="barbecue" tests="3" failures="0" errors="0" skipped="0" time="30.532">
+    <testcase classname="specs/increment-a/failover.yaml" name="Increment A failover" time="12.200"/>
+    <testcase classname="specs/increment-a/registration.yaml" name="Increment A registration" time="6.150"/>
+    <testcase classname="specs/increment-a/sr-broken.yaml" name="Increment A sr broken" time="12.181"/>
+  </testsuite>
+</testsuites>
+```
+
+Negative control, so the pass above can fail. A spec that expects `SFAIL` on the healthy
+baseline fails with exit code 1 and names the expected and the actual value:
+
+```text
+$ barbecue test /tmp/bbq-specs/neg.yaml
+FAIL Negative control (/tmp/bbq-specs/neg.yaml, 10.2s)
+  ok      given setup: reset to hana-scale-up with salt negative-control, wait for the hosts (6.1s)
+  ok      given hosts_registered: {"count":2,"heartbeat":"passing"} (0.0s)
+  FAILED  then  cluster: {"details.secondary_sync_state":"SFAIL","name":"hana_cluster"} (4.0s)
+          cluster hana_cluster: field `details.secondary_sync_state`: expected "SFAIL", actual "SOK" (after 4s)
+1 specs: 0 passed, 1 failed, 0 broken (10.2s)
+exit code 1
+```
+
+The stack ended at the `hana-scale-up` baseline: a spec with `salt: hana-scale-up` reset it,
+and both hosts are registered with a passing heartbeat.
