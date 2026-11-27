@@ -1,3 +1,4 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
-{{ {"kvm": "kvm", "vmware": "vmware", "nutanix": "kvm", "aws": "amazon", "gcp": "google", "azure": "microsoft"}[model.provider] }}
+{% import "lib/macros.j2" as m %}
+{{ m.virt[model.provider] }}

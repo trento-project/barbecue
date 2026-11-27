@@ -23,8 +23,10 @@ isPrimarySuspended=false
 active primary site={{ m.site_nr(primary_site) }}
 primary masters={{ hana.primary }}
 {% endif %}
-mapping/{{ hana.primary }}={{ primary_site }}/{{ hana.primary }}
+{# The agent keeps the last of two equal keys: the primary's own mapping goes last, as in
+   the agent fixture test/fixtures/discovery/sap_system/hdbnsutil_srstate. #}
 mapping/{{ hana.primary }}={{ secondary_site }}/{{ hana.secondary }}
+mapping/{{ hana.primary }}={{ primary_site }}/{{ hana.primary }}
 siteTier/{{ primary_site }}={{ m.site_nr(primary_site) }}
 siteTier/{{ secondary_site }}={{ m.site_nr(secondary_site) }}
 siteReplicationMode/{{ primary_site }}=primary

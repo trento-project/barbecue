@@ -1,5 +1,6 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% import "lib/macros.j2" as m %}
 {% set s = model.saptune %}
 {{ {
   "$schema": "file:///usr/share/saptune/schemas/1.0/saptune_status.schema.json",
@@ -12,7 +13,7 @@
     "services": {"saptune": ["enabled", "active"], "sapconf": [], "tuned": []},
     "systemd system state": "running",
     "tuning state": "compliant" if s.compliant else "not compliant",
-    "virtualization": "kvm",
+    "virtualization": m.virt[model.provider],
     "configured version": "3",
     "package version": s.version,
     "Solution enabled": [s.solution],

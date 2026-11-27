@@ -323,3 +323,55 @@ fn a_hex_file_that_is_not_hex_names_its_template() {
     assert_eq!(error.template, "files/hostname.j2");
     assert!(error.to_string().contains("not hex"), "{error}");
 }
+
+/// The agent keeps the last of two equal keys, and its fixture `hdbnsutil_srstate` lists the
+/// secondary mapping first, so the primary's own mapping must come last.
+#[test]
+fn hdbnsutil_lists_the_primary_mapping_last() {
+    for (fixture, primary, secondary) in [
+        (Fixture::new(), "node01", "node02"),
+        (Fixture::new().act("failover"), "node02", "node01"),
+    ] {
+        for host in ["node01", "node02"] {
+            let out = fixture.run(
+                host,
+                &[
+                    "/usr/sap/PRD/HDB00/exe/hdbnsutil",
+                    "-sr_state",
+                    "-sapcontrol=1",
+                ],
+                Some("prdadm"),
+            );
+            let mappings: Vec<&str> = out.lines().filter(|l| l.starts_with("mapping/")).collect();
+            let primary_site = if primary == "node01" {
+                "Site1"
+            } else {
+                "Site2"
+            };
+            let secondary_site = if primary == "node01" {
+                "Site2"
+            } else {
+                "Site1"
+            };
+            assert_eq!(
+                mappings,
+                [
+                    format!("mapping/{primary}={secondary_site}/{secondary}"),
+                    format!("mapping/{primary}={primary_site}/{primary}"),
+                ],
+                "{host}"
+            );
+        }
+    }
+}
+
+#[test]
+fn saptune_virtualization_follows_the_provider() {
+    for (provider, expected) in [("kvm", "kvm"), ("vmware", "vmware"), ("azure", "microsoft")] {
+        let mut f = Fixture::new();
+        f.model["provider"] = serde_json::Value::from(provider);
+        let out = f.run("node01", &["saptune", "--format", "json", "status"], None);
+        let json: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(json["result"]["virtualization"], expected, "{provider}");
+    }
+}
