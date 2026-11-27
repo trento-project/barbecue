@@ -53,7 +53,7 @@ async fn main_loop() -> Result<()> {
 
     // `u64::MAX` is never a generation, so the controller answers at once.
     let first = retry("files", || sync::fetch(&ctl, u64::MAX)).await;
-    sync::write_all(&root, &first.files);
+    let _ = sync::write_all(&root, &first.files);
     let mut generation = first.generation;
     let mut identity = first.identity_generation;
     println!(
@@ -92,7 +92,7 @@ async fn main_loop() -> Result<()> {
                 Ok(files) => {
                     failures = 0;
                     // Any returned generation is current, also a lower one after a controller restart.
-                    sync::write_all(&root, &files.files);
+                    let _ = sync::write_all(&root, &files.files);
                     generation = files.generation;
                     net::sync(&ctl, &mut addresses, &mut network_error).await;
                     if files.identity_generation != identity {

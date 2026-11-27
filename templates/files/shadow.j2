@@ -1,0 +1,12 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{# /etc/shadow, 9 fields per line. The hash is SHA-512 crypt of the model's test-only
+   password with the fixed salt "barbecue", so every run writes the same file. No password
+   is a locked account. #}
+{% set users = host.os.users %}
+{% for name in ["root", "messagebus", "nobody"] if name not in users %}
+{{ name }}:!:20000:0:99999:7:::
+{% endfor %}
+{% for name, u in users | items %}
+{{ name }}:{{ u.password | sha512_crypt("barbecue") if u.password is defined else "!" }}:20000:0:99999:7:::
+{% endfor %}

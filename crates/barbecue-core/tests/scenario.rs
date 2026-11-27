@@ -540,3 +540,188 @@ fn metadata_rules_load_from_rules_yaml_and_the_rules_directory() {
         "{message}"
     );
 }
+
+// File rules with `each`.
+
+/// The text of every file of `host`, by path.
+fn rendered_files(
+    scenario_dir: &Path,
+    templates: &Path,
+    host: &str,
+) -> Result<Vec<(String, String)>, String> {
+    use base64::Engine as _;
+    let scenario = Scenario::load(scenario_dir, templates, None).unwrap();
+    let renderer = barbecue_core::render::Renderer::new(templates, scenario_dir).unwrap();
+    let counters = std::collections::BTreeMap::new();
+    let world = barbecue_core::surface::World {
+        rules: &scenario.rules,
+        renderer: &renderer,
+        library: &scenario.library,
+        model: &scenario.model,
+        counters: &counters,
+    };
+    let files = world.files(host).map_err(|e| e.to_string())?;
+    Ok(files
+        .into_iter()
+        .map(|f| {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&f.content_b64)
+                .unwrap();
+            (f.path, String::from_utf8(bytes).unwrap())
+        })
+        .collect())
+}
+
+#[test]
+fn a_file_rule_with_each_writes_one_file_per_item_of_a_map_or_a_list() {
+    let (_root, scenario_dir, templates) = folders(
+        "name: each\nhosts:\n  - name: n1\n    os:\n      products:\n        b.prod: { v: 2 }\n        a.prod: { v: 1 }\n    dirs: [x, y]\n  - name: n2\n",
+    );
+    write(
+        &templates.join("rules/files.yaml"),
+        r#"files:
+  - id: products
+    when: host.os is defined
+    each: host.os.products
+    path: "/etc/products.d/{{ extra.key }}"
+    template: product.j2
+  - id: dirs
+    when: host.dirs is defined
+    each: host.dirs
+    path: "/d/{{ extra.key }}/{{ extra.item }}"
+    template: item.j2
+"#,
+    );
+    write(
+        &templates.join("product.j2"),
+        "{{ extra.key }} v{{ extra.item.v }}\n",
+    );
+    write(&templates.join("item.j2"), "{{ extra.item }}\n");
+    let files = rendered_files(&scenario_dir, &templates, "n1").unwrap();
+    assert_eq!(
+        files,
+        [
+            (
+                "/etc/products.d/a.prod".to_string(),
+                "a.prod v1\n".to_string()
+            ),
+            (
+                "/etc/products.d/b.prod".to_string(),
+                "b.prod v2\n".to_string()
+            ),
+            ("/d/0/x".to_string(), "x\n".to_string()),
+            ("/d/1/y".to_string(), "y\n".to_string()),
+        ]
+    );
+    // `when` comes first, so a host without the section has none of these files.
+    assert_eq!(rendered_files(&scenario_dir, &templates, "n2").unwrap(), []);
+}
+
+#[test]
+fn an_each_that_is_not_a_map_or_a_list_is_an_error_that_names_the_rule() {
+    let (_root, scenario_dir, templates) =
+        folders("name: each\nhosts:\n  - name: n1\n    count: 3\n");
+    write(
+        &templates.join("rules/files.yaml"),
+        "files:\n  - id: counted\n    each: host.count\n    path: /c\n    template: item.j2\n",
+    );
+    write(&templates.join("item.j2"), "{{ extra.item }}\n");
+    let error = rendered_files(&scenario_dir, &templates, "n1").unwrap_err();
+    assert!(error.contains("counted:each"), "{error}");
+}
+
+/// Every file of `host` as the controller sends it.
+fn rendered(
+    scenario_dir: &Path,
+    templates: &Path,
+    host: &str,
+) -> Vec<barbecue_core::api::RenderedFile> {
+    let scenario = Scenario::load(scenario_dir, templates, None).unwrap();
+    let renderer = barbecue_core::render::Renderer::new(templates, scenario_dir).unwrap();
+    let counters = std::collections::BTreeMap::new();
+    let world = barbecue_core::surface::World {
+        rules: &scenario.rules,
+        renderer: &renderer,
+        library: &scenario.library,
+        model: &scenario.model,
+        counters: &counters,
+    };
+    world.files(host).unwrap()
+}
+
+/// `owner` and `group` are templates, and `mode_expr` is an expression: a number is the
+/// mode, a text is read as octal. An empty owner or group leaves the file as fakehost finds
+/// it, and so does a rule without them.
+#[test]
+fn a_file_rule_takes_owner_group_and_mode_from_the_model() {
+    let (_root, scenario_dir, templates) = folders(
+        r#"name: owned
+hosts:
+  - name: n1
+    files:
+      /etc/a: { content: "a\n", owner: prdadm, group: sapsys, mode: "0640" }
+      /etc/b: { content: "b\n", mode: 420 }
+      /etc/c: { content: "c\n" }
+"#,
+    );
+    write(
+        &templates.join("rules/files.yaml"),
+        r#"files:
+  - id: host-files
+    when: host.files is defined
+    each: host.files
+    path: "{{ extra.key }}"
+    template: content.j2
+    owner: "{{ extra.item.owner | default('') }}"
+    group: "{{ extra.item.group | default('') }}"
+    mode_expr: "extra.item.mode | default(420)"
+  - id: plain
+    path: /etc/plain
+    template: content.j2
+    when: "false"
+"#,
+    );
+    write(&templates.join("content.j2"), "{{ extra.item.content }}");
+    let files = rendered(&scenario_dir, &templates, "n1");
+    let summary: Vec<_> = files
+        .iter()
+        .map(|f| {
+            (
+                f.path.as_str(),
+                f.mode,
+                f.owner.as_deref(),
+                f.group.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("/etc/a", 0o640, Some("prdadm"), Some("sapsys")),
+            ("/etc/b", 0o644, None, None),
+            ("/etc/c", 0o644, None, None),
+        ]
+    );
+}
+
+#[test]
+fn a_mode_expr_that_is_not_a_mode_is_an_error_that_names_the_rule() {
+    let (_root, scenario_dir, templates) = folders("name: bad\nhosts:\n  - name: n1\n");
+    write(
+        &templates.join("rules/files.yaml"),
+        "files:\n  - id: odd\n    path: /etc/odd\n    template: t.j2\n    mode_expr: \"'rw-r--r--'\"\n",
+    );
+    write(&templates.join("t.j2"), "x\n");
+    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+    let renderer = barbecue_core::render::Renderer::new(&templates, &scenario_dir).unwrap();
+    let counters = std::collections::BTreeMap::new();
+    let world = barbecue_core::surface::World {
+        rules: &scenario.rules,
+        renderer: &renderer,
+        library: &scenario.library,
+        model: &scenario.model,
+        counters: &counters,
+    };
+    let error = world.files("n1").unwrap_err().to_string();
+    assert!(error.contains("odd:mode_expr"), "{error}");
+}

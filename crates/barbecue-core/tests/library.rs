@@ -374,8 +374,12 @@ fn a_hex_file_that_is_not_hex_names_its_template() {
         path: "/etc/bad".into(),
         template: "files/hostname.j2".into(),
         mode: 0o644,
+        mode_expr: None,
+        owner: None,
+        group: None,
         hosts: None,
         when: None,
+        each: None,
         encoding: barbecue_core::model::FileEncoding::Hex,
     }];
     let world = World {
@@ -1058,12 +1062,14 @@ fn a_stopped_hana_stops_answering_as_running() {
     assert!(roles("node02").starts_with("4:S:"), "{}", roles("node02"));
 }
 
-/// A host without SAP and outside every cluster still gets its own files: the SAP and
-/// cluster file rules only apply where the model has their data.
+/// A host without SAP, OS or network data and outside every cluster still gets its own
+/// files: the other file rules only apply where the model has their data.
 #[test]
 fn a_host_without_sap_or_cluster_gets_only_its_own_files() {
     let mut f = Fixture::new();
-    f.model["hosts"][1].as_object_mut().unwrap().remove("sap");
+    for section in ["sap", "os", "network"] {
+        f.model["hosts"][1].as_object_mut().unwrap().remove(section);
+    }
     f.model["clusters"][0]["nodes"] = serde_json::json!(["node01"]);
     let paths: Vec<String> = f
         .world()

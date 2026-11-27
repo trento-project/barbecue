@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The SAP host agent, the SAP kernel and the SAP profiles of the host (`host.sap`). Gatherers
+# of agent v3.2.0 (internal/factsengine/gatherers/):
+# - saphostctrl: `/usr/sap/hostctrl/exe/saphostctrl -function Ping|ListInstances`.
+# - disp+work: `/usr/bin/su - <sid>adm -c "\"disp+work\""` for each SAP system folder.
+#   fakehost's su shim sends argv ["disp+work"] with the user.
+# - sap_profiles: every profile in /sapmnt/<SID>/profile/ of each SAP system folder.
+# - sapcontrol: GetProcessList and GetSystemInstanceList (sap.yaml), GetVersionInfo,
+#   HACheckConfig and HAGetFailoverConfig over the SAPControl socket. A web method without a
+#   rule is a SOAP fault, which the agent logs before it leaves the instance out.
+commands:
+  # `host.sap.hostctrl` is {ping: SUCCESS or FAILED, elapsed_usec}.
+  - id: saphostctrl-ping
+    when: host.sap is defined and host.sap.hostctrl is defined
+    command: saphostctrl
+    args: { exact: ["-function", "Ping"] }
+    template: sap/saphostctrl_ping.j2
+  # One line per instance of `host.sap.instances` that has a `kernel`.
+  - id: saphostctrl-list-instances
+    when: host.sap is defined and host.sap.hostctrl is defined
+    command: saphostctrl
+    args: { exact: ["-function", "ListInstances"] }
+    template: sap/saphostctrl_list_instances.j2
+  # `host.sap.disp_work` maps a SID to {kernel_release, compilation_mode, patch_number}.
+  - id: disp-work
+    when: 'host.sap is defined and host.sap.disp_work is defined and extra.user is not none and (extra.user[:-3] | upper) in host.sap.disp_work'
+    command: disp+work
+    args: { exact: [] }
+    template: sap/disp_work.j2
+  # A SAP system without a kernel, a HANA database for example. The agent gets empty values.
+  - id: disp-work-missing
+    when: host.sap is defined and extra.user is not none
+    command: disp+work
+    args: { exact: [] }
+    stderr: "-sh: disp+work: command not found\n"
+    exit_code: 127
+
+files:
+  # `host.sap.profiles` is a list of {sid, name, content}, the content a map of profile
+  # parameters.
+  - id: sap-profiles
+    path: "/sapmnt/{{ extra.item.sid }}/profile/{{ extra.item.name }}"
+    template: files/sap_profile.j2
+    when: host.sap is defined and host.sap.profiles is defined
+    each: host.sap.profiles
+
+soap:
+  # The `kernel` of the instance: {release, patch, changelist, rks_level, build,
+  # architecture, time, filename}.
+  - id: get-version-info
+    when: 'host.sap is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", extra.instance) | selectattr("kernel", "defined") | list | length > 0'
+    operation: GetVersionInfo
+    template: soap/get_version_info.j2
+  # `ha_check_config` of the instance: a list of {state, category, description, comment}.
+  - id: ha-check-config
+    when: 'host.sap is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", extra.instance) | selectattr("ha_check_config", "defined") | list | length > 0'
+    operation: HACheckConfig
+    template: soap/ha_check_config.j2
+  # `ha_failover_config` of the instance: {ha_active, ha_product_version,
+  # ha_sap_interface_version, ha_documentation, ha_active_nodes, ha_nodes}.
+  - id: ha-get-failover-config
+    when: 'host.sap is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", extra.instance) | selectattr("ha_failover_config", "defined") | list | length > 0'
+    operation: HAGetFailoverConfig
+    template: soap/ha_get_failover_config.j2

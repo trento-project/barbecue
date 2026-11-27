@@ -96,24 +96,56 @@ next section).
 | `sbd_dump` | Reads `SBD_DEVICE` from `/etc/sysconfig/sbd`, then runs `/usr/sbin/sbd -d <device> dump` | Command rule `sbd-dump` |
 | `cibadmin` | Runs `/usr/sbin/cibadmin --query --local` | Command rule `cibadmin-query` |
 | `saptune` | Runs `rpm -q --qf %{VERSION} saptune`, then `saptune --format json status --non-compliance-check` | Command rules `rpm-saptune-version` and `saptune-status` |
+| `package_version` | Runs `/usr/bin/rpm -q --qf ... <name>` | Command rule `rpm-query-package-version`, `host.packages` |
+| `systemd@v2` | Reads unit properties over D-Bus | fakehost D-Bus service, command rule `systemd-unit-properties`, `host.units` |
+| `hosts` | Reads `/etc/hosts` | File rule `etc-hosts`: `host.network.hosts` first, then every model host and the GCP metadata name |
+| `passwd` | Reads `/etc/passwd`, 7 fields per line | File rule `etc-passwd`, `host.os.users` |
+| `groups` | Reads `/etc/group`, 4 fields per line | File rule `etc-group`, `host.os.groups` |
+| `verify_password` | Runs the real `getent shadow hacluster` and checks the hash against `linux` | File rule `etc-shadow`: SHA-512 crypt of `host.os.users.<name>.password` with the salt `barbecue` |
+| `sudoers` | Runs `/usr/bin/sudo -l -U <sid>adm` for each SAP system folder | fakehost shim, command rule `sudo-list`, `host.os.sudoers` |
+| `sysctl` | Runs `/sbin/sysctl -a` | fakehost shim, command rule `sysctl-all`, `host.os.sysctl` |
+| `fs_usage` | Runs `/usr/bin/df -k -P -- [path]` | fakehost shim, command rule `df-usage`, `host.os.filesystems` |
+| `fstab` | Reads `/etc/fstab` | File rule `etc-fstab`, `host.os.fstab` |
+| `os-release` | Reads `/etc/os-release` | File rule `etc-os-release`, `host.os.release` |
+| `products` | Reads every file of `/etc/products.d/` as XML | File rule `etc-products`, `host.os.products` (file name to XML tree) |
+| `dir_scan` | Globs a path, reads the owner and the group of each match | File rule `host-files`, `host.files` (path to content, owner, group, mode). fakehost gives each file its owner and group |
+| `ini_files` | Reads `global.ini` of each SAP system | File rule `hana-global-ini`, extra sections in `host.sap.hana.global_ini` |
+| `sap_profiles` | Reads `/sapmnt/<SID>/profile/*` of each SAP system | File rule `sap-profiles`, `host.sap.profiles` |
+| `sapservices` | Reads `/usr/sap/sapservices` | File rule `sapservices`, `host.sap.sapservices` or the derived HANA line |
+| `saphostctrl` | Runs `saphostctrl -function Ping` or `ListInstances` | Command rules `saphostctrl-ping` and `saphostctrl-list-instances`, `host.sap.hostctrl` and the `kernel` of each instance |
+| `disp+work` | Runs `su - <sid>adm -c "disp+work"` for each SAP system | Command rules `disp-work` (`host.sap.disp_work`) and `disp-work-missing` |
+| `sapcontrol` | Calls five SAPControl web methods on each instance | SOAP rules `get-process-list`, `get-system-instance-list`, `get-version-info` (`kernel`), `ha-check-config` and `ha-get-failover-config` of the instance |
+| `ascsers_cluster` | Reads the CIB, then calls GetProcessList | Command rule `cibadmin-query` and SOAP rule `get-process-list` |
+
+Each rule needs its model section. A host without the section answers like a host without
+the file or the tool: the container keeps its own file, a command gets "no rule", a web
+method gets the SOAP fault.
+
+### Limits
+
+- `mount_info`: agent 3.2.0 reads `/proc/thread-self/mountinfo` through
+  `moby/sys/mountinfo` 0.7.2, not through `HOST_PROC`. barbecue cannot fake that file, so the
+  gatherer reports the real mounts of the container. Compose mounts derived from the model
+  would need a new container for each change, so a spec could not patch them. No check of the
+  1.4.0 catalog uses this gatherer.
+- `dir_scan`: `host.files` writes files, not empty folders. A folder that a file rule creates
+  belongs to root. The ASCS/ERS checks that scan folders (`B3BD54`) need folder entries,
+  phase 2b.
+- `products`: the file sync never deletes a file, so the product files of the image stay
+  next to the model files.
+- The file sync never deletes a file. A spec that removes a model value changes the file
+  content instead.
 
 ## Checks and gatherers left out
 
-- `package_version`: the gatherer runs `/usr/bin/rpm` by its full path. The shim sits there
-  now, and the image keeps the real binary at `/usr/lib/barbecue/rpm.real`. The rule
-  `rpm-query-package-version` reads `packages.<name>` of the host model. The checks wait for
-  the package values of the model.
-- `sysctl` and `os-release`: no check in the 1.4.0 catalog uses these gatherers.
 - saptune checks with `target_type: host` (for example `3A361F`, `3AF270`): a cluster execution
   does not run them.
 - `3A9890`, `3ADBCB`, `3ADE17`: they need `saptune note-verify`, which has no template yet.
 - `53D035`, `FB0E0D` and the other runtime corosync checks: they work with the same template.
   They are left out to keep the drift to one check. `53D035` reads the runtime token and turns
   critical with the drift too.
-- `systemd@v2`: fakehost serves `org.freedesktop.systemd1` on the system bus now, and the
-  rule `systemd-unit-properties` reads `units.<name>` of the host model. The checks wait for
-  the unit values of the model.
-- `passwd`, `groups`, `hosts` and `dir_scan`: these come later (design section 11).
+- `sysctl`, `os-release`, `products`, `mount_info` and `fs_usage`: no check in the 1.4.0
+  catalog uses these gatherers.
 
 ## Run the checks
 

@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Any other file of the host (`host.files`): a map from the absolute path to {content,
+# owner, group, mode}. The owner and the group are names (or numbers) that fakehost looks up
+# in the /etc/passwd and /etc/group of the host. The mode is a number or an octal text such
+# as "0640", 0644 by default. dir_scan@v1 (agent v3.2.0 gatherers/dir_scan.go) globs paths
+# and reads the owner and the group of each match.
+files:
+  - id: host-files
+    path: "{{ extra.key }}"
+    template: files/host_file.j2
+    when: host.files is defined
+    each: host.files
+    owner: "{{ extra.item.owner | default('') }}"
+    group: "{{ extra.item.group | default('') }}"
+    mode_expr: "extra.item.mode | default(420)"

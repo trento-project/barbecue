@@ -3,7 +3,7 @@
 
 //! Template rendering with minijinja. Scenario templates override library templates by name.
 
-use crate::{patch, xml};
+use crate::{crypt, patch, xml};
 use anyhow::{Context, Result};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -58,6 +58,20 @@ impl Renderer {
             .with_context(|| format!("rendering {source:?}"))
     }
 
+    /// Evaluates a minijinja expression, for example a `FileRule.each`, to a value.
+    pub fn eval(&self, expr: &str, ctx: &RenderContext) -> Result<Json> {
+        let value = self
+            .env
+            .compile_expression(expr)
+            .with_context(|| format!("compiling expression {expr:?}"))?
+            .eval(template_context(ctx))
+            .with_context(|| format!("evaluating expression {expr:?}"))?;
+        if value.is_undefined() {
+            anyhow::bail!("expression {expr:?} is undefined");
+        }
+        serde_json::to_value(&value).with_context(|| format!("evaluating expression {expr:?}"))
+    }
+
     /// Evaluates a minijinja expression, for example a `FileRule.when`, to a boolean.
     pub fn eval_when(&self, expr: &str, ctx: &RenderContext) -> Result<bool> {
         let value = self
@@ -74,8 +88,8 @@ impl Renderer {
 }
 
 /// The environment of every template and library action: strict about undefined values,
-/// friendly to text output, with the barbecue filters (`md5_hex`, `b64`, `hex`, `xml`) and
-/// the `at(value, "path")` function.
+/// friendly to text output, with the barbecue filters (`md5_hex`, `b64`, `hex`, `xml`,
+/// `sha512_crypt(salt)`) and the `at(value, "path")` function.
 pub(crate) fn environment() -> Result<Environment<'static>> {
     let mut env = Environment::new();
     env.set_undefined_behavior(UndefinedBehavior::Strict);
@@ -92,6 +106,9 @@ pub(crate) fn environment() -> Result<Environment<'static>> {
     env.add_filter("b64", |s: &str| STANDARD.encode(s.as_bytes()));
     env.add_filter("hex", |s: &str| hex::encode(s.as_bytes()));
     env.add_filter("xml", xml_filter);
+    env.add_filter("sha512_crypt", |password: &str, salt: &str| {
+        crypt::sha512_crypt(password, salt).map_err(template_error)
+    });
     env.add_function("at", at);
     Ok(env)
 }

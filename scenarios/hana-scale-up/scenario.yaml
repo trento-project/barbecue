@@ -35,6 +35,53 @@ hosts:
     units: &units
       saptune.service: { unit_file_state: enabled, active_state: active }
       pacemaker.service: { description: Pacemaker High Availability Cluster Manager, load_state: loaded, unit_file_state: enabled, active_state: active }
+    # The operating system as the checks gatherers read it: accounts, sudo, kernel
+    # parameters, file systems, products and the release (templates/rules/os.yaml).
+    os: &os
+      release: { NAME: SLES, VERSION: "16.0", VERSION_ID: "16.0", PRETTY_NAME: SUSE Linux Enterprise Server 16.0, ID: sles, ID_LIKE: suse, ANSI_COLOR: "0;32", CPE_NAME: "cpe:/o:suse:sles:16:16.0" }
+      sysctl: { kernel.numa_balancing: 0, kernel.pid_max: 4194304, vm.max_map_count: 2147483647 }
+      # `password` is a test-only value: /etc/shadow gets its SHA-512 crypt hash with a fixed
+      # salt. Check 790926 fails when the hacluster password is the setup default `linux`.
+      users:
+        hacluster: { uid: 90, gid: 90, description: heartbeat processes, home: /var/lib/heartbeat/cores/hacluster, shell: /bin/bash, password: barbecue-test-only }
+        prdadm: { uid: 1001, gid: 79, description: SAP System Administrator, home: /home/prdadm, shell: /bin/sh }
+      groups:
+        haclient: { gid: 90, users: [hacluster] }
+        sapsys: { gid: 79, users: [] }
+        sapinst: { gid: 1001, users: [prdadm] }
+      # The SAPHanaSR hooks need these entries (checks 8F6362 and 8F6363). sudo prints the
+      # escaped `=` of the sudoers file.
+      sudoers:
+        prdadm:
+          - { run_as: ALL, nopasswd: true, commands: ["/usr/sbin/crm_attribute -n hana_prd_site_srHook_*"] }
+          - { run_as: ALL, nopasswd: true, commands: ['/usr/sbin/SAPHanaSR-hookHelper --sid\=PRD --case\=checkTakeover'] }
+      fstab:
+        - { device: /dev/vda2, mount_point: /, fs_type: btrfs, options: [defaults], backup: 0, check_order: 0 }
+        - { device: /dev/mapper/vg_hana-lv_data, mount_point: /hana/data, fs_type: xfs, options: [defaults], backup: 0, check_order: 0 }
+        - { device: /dev/mapper/vg_hana-lv_log, mount_point: /hana/log, fs_type: xfs, options: [defaults], backup: 0, check_order: 0 }
+        - { device: /dev/mapper/vg_hana-lv_shared, mount_point: /hana/shared, fs_type: xfs, options: [defaults], backup: 0, check_order: 0 }
+      filesystems:
+        - { filesystem: /dev/vda2, blocks: 41922560, used: 12582912, available: 29339648, capacity: 31, mountpoint: / }
+        - { filesystem: /dev/mapper/vg_hana-lv_data, blocks: 268304384, used: 53660876, available: 214643508, capacity: 21, mountpoint: /hana/data }
+        - { filesystem: /dev/mapper/vg_hana-lv_log, blocks: 134152192, used: 26830438, available: 107321754, capacity: 21, mountpoint: /hana/log }
+        - { filesystem: /dev/mapper/vg_hana-lv_shared, blocks: 268304384, used: 80491315, available: 187813069, capacity: 31, mountpoint: /hana/shared }
+      products:
+        SLES_SAP.prod:
+          tag: product
+          declaration: { version: "1.0", encoding: UTF-8 }
+          attrs: { schemeversion: "0" }
+          children:
+            - { tag: vendor, text: SUSE }
+            - { tag: name, text: SLES_SAP }
+            - { tag: version, text: "16.0" }
+            - { tag: release, text: "0" }
+            - { tag: arch, text: x86_64 }
+            - { tag: productline, text: sles_sap }
+            - { tag: summary, text: SUSE Linux Enterprise Server for SAP applications 16.0 }
+    # /etc/hosts names every host of the model, the same on each node (check 438525).
+    # `network.hosts` adds entries before them, none here.
+    network: &network
+      hosts: []
     saptune:
       # null means that no solution is applied.
       solution: HANA
@@ -48,6 +95,8 @@ hosts:
           number: "00"
           features: HDB|HDB_WORKER
           dispstatus: SAPControl-GREEN
+          # The kernel of sapstartsrv: GetVersionInfo and `saphostctrl -function ListInstances`.
+          kernel: &kernel { release: "793", patch: "400", changelist: "2103456", rks_level: "1", build: "optU (Jan 15 2026, 10:00:00)", architecture: linuxx86_64, time: "2026 01 15 10:00:00" }
           processes: &processes
             - { name: hdbdaemon, description: HDB Daemon, dispstatus: SAPControl-GREEN, textstatus: Running, starttime: "2026 11 26 08:42:57", elapsedtime: "24:30:39", pid: 16386 }
             - { name: hdbcompileserver, description: HDB Compileserver, dispstatus: SAPControl-GREEN, textstatus: Running, starttime: "2026 11 26 08:43:04", elapsedtime: "24:30:32", pid: 16579 }
@@ -69,6 +118,19 @@ hosts:
           mode: sync
           operation_mode: logreplay
           status: SOK
+        # More global.ini sections: the classic SAPHanaSR hooks (checks 2A4BEE, 2A4BEF and
+        # 2A4BF0). Section names are lower case, like HANA writes them.
+        global_ini: &global_ini
+          ha_dr_provider_saphanasr: { provider: SAPHanaSR, path: /usr/share/SAPHanaSR, execution_order: 1 }
+          ha_dr_provider_sustkover: { provider: susTkOver, path: /usr/share/SAPHanaSR, execution_order: 2 }
+          ha_dr_provider_suschksrv: { provider: susChkSrv, path: /usr/share/SAPHanaSR, execution_order: 3, action_on_lost: stop }
+          trace: { ha_dr_saphanasr: info, ha_dr_sustkover: info, ha_dr_suschksrv: info }
+      # The SAP host agent answers Ping (check ABA3CA).
+      hostctrl: &hostctrl { ping: SUCCESS, elapsed_usec: 543 }
+      # /sapmnt/<SID>/profile/ of the sap_profiles gatherer.
+      profiles:
+        - { sid: PRD, name: DEFAULT.PFL, content: { SAPSYSTEMNAME: PRD, SAPGLOBALHOST: node01, SAPDBHOST: node01 } }
+        - { sid: PRD, name: PRD_HDB00_node01, content: { SAPSYSTEMNAME: PRD, SAPSYSTEM: "00", INSTANCE_NAME: HDB00, SAPLOCALHOST: node01 } }
   - name: node02
     ip: 172.31.0.12
     sap_instances: ["00"]
@@ -76,6 +138,8 @@ hosts:
     subscription: *subscription
     packages: *packages
     units: *units
+    os: *os
+    network: *network
     saptune:
       solution: HANA
       compliant: true
@@ -86,12 +150,18 @@ hosts:
           number: "00"
           features: HDB|HDB_WORKER
           dispstatus: SAPControl-GREEN
+          kernel: *kernel
           processes: *processes
       hana:
         sid: PRD
         instance: "00"
         site: Site2
         sr: *sr
+        global_ini: *global_ini
+      hostctrl: *hostctrl
+      profiles:
+        - { sid: PRD, name: DEFAULT.PFL, content: { SAPSYSTEMNAME: PRD, SAPGLOBALHOST: node01, SAPDBHOST: node01 } }
+        - { sid: PRD, name: PRD_HDB00_node02, content: { SAPSYSTEMNAME: PRD, SAPSYSTEM: "00", INSTANCE_NAME: HDB00, SAPLOCALHOST: node02 } }
 clusters:
   - name: hana_cluster
     nodes: [node01, node02]

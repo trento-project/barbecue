@@ -1,0 +1,824 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The inputs of the checks gatherers of agent v3.2.0
+//! (`internal/factsengine/gatherers/`), rendered for the hosts of `hana-scale-up` and parsed
+//! the way the agent parses them. Where the agent's parsing is small, these tests copy it.
+
+use barbecue_core::crypt::sha512_crypt;
+use barbecue_core::model::{Patch, Scenario};
+use barbecue_core::patch::apply;
+use barbecue_core::render::Renderer;
+use barbecue_core::surface::World;
+use base64::Engine as _;
+use regex::Regex;
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+struct Fixture {
+    scenario: Scenario,
+    renderer: Renderer,
+    model: serde_json::Value,
+    counters: BTreeMap<String, u64>,
+}
+
+struct Answer {
+    rule: String,
+    stdout: String,
+    exit_code: i32,
+}
+
+impl Fixture {
+    fn new() -> Fixture {
+        let dir = root().join("scenarios/hana-scale-up");
+        let templates = root().join("templates");
+        let scenario = Scenario::load(&dir, &templates, None).unwrap();
+        let renderer = Renderer::new(&templates, &dir).unwrap();
+        let model = scenario.model.clone();
+        Fixture {
+            scenario,
+            renderer,
+            model,
+            counters: BTreeMap::new(),
+        }
+    }
+
+    fn patched(mut self, patches: &[Patch]) -> Fixture {
+        for p in patches {
+            apply(&mut self.model, p).unwrap();
+        }
+        self
+    }
+
+    fn world(&self) -> World<'_> {
+        World {
+            rules: &self.scenario.rules,
+            renderer: &self.renderer,
+            library: &self.scenario.library,
+            model: &self.model,
+            counters: &self.counters,
+        }
+    }
+
+    /// The answer of the rule that matches, or `None` when no rule matches.
+    fn try_run(&self, host: &str, argv: &[&str], user: Option<&str>) -> Option<Answer> {
+        let argv: Vec<String> = argv.iter().map(ToString::to_string).collect();
+        let world = self.world();
+        let rule = world.find_command(host, &argv, user, None).unwrap()?;
+        Some(Answer {
+            rule: rule.id.clone(),
+            stdout: world.command(rule, host, &argv, user, None).unwrap(),
+            exit_code: world.exit_code(rule, host, &argv, user, None).unwrap(),
+        })
+    }
+
+    fn run(&self, host: &str, argv: &[&str]) -> Answer {
+        self.try_run(host, argv, None)
+            .unwrap_or_else(|| panic!("no rule for {argv:?} on {host}"))
+    }
+
+    fn files(&self, host: &str) -> BTreeMap<String, barbecue_core::api::RenderedFile> {
+        self.world()
+            .files(host)
+            .unwrap()
+            .into_iter()
+            .map(|f| (f.path.clone(), f))
+            .collect()
+    }
+
+    fn try_file(&self, host: &str, path: &str) -> Option<String> {
+        let file = self.files(host).remove(path)?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&file.content_b64)
+            .unwrap();
+        Some(String::from_utf8(bytes).unwrap())
+    }
+
+    fn file(&self, host: &str, path: &str) -> String {
+        self.try_file(host, path)
+            .unwrap_or_else(|| panic!("{host} has no {path}"))
+    }
+
+    /// The response element of a SOAP operation, or `None` for the SOAP fault.
+    fn soap(&self, host: &str, instance: &str, operation: &str) -> Option<String> {
+        let world = self.world();
+        let rule = world.find_soap(host, instance, operation).unwrap()?;
+        Some(world.soap(rule, host, instance, operation).unwrap())
+    }
+}
+
+fn set(path: &str, value: serde_json::Value) -> Patch {
+    Patch::Set {
+        path: path.into(),
+        value,
+    }
+}
+
+/// A host with a name and nothing else, in no cluster: the new rules must leave it alone.
+fn bare() -> Fixture {
+    Fixture::new().patched(&[
+        set(
+            "hosts",
+            json!([{"name": "node01", "ip": "172.31.0.11", "machine_id": "0"}]),
+        ),
+        set("clusters", json!([])),
+    ])
+}
+
+// hosts@v1 (hostsfile.go): the lines of /etc/hosts without comments and blank lines, each
+// matched by `(\S+)\s+(.+)`. Every name maps to the list of its addresses.
+
+fn hosts_map(text: &str) -> BTreeMap<String, Vec<String>> {
+    let re = Regex::new(r"(?m)(?P<ip>\S+)\s+(?P<hostnames>.+)").unwrap();
+    let mut map: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for line in text.lines() {
+        if line.starts_with('#') || line.is_empty() {
+            continue;
+        }
+        let m = re.captures(line).expect("invalid hosts file structure");
+        for name in m["hostnames"].split_whitespace() {
+            map.entry(name.to_string())
+                .or_default()
+                .push(m["ip"].to_string());
+        }
+    }
+    map
+}
+
+/// Like the file that compose writes, /etc/hosts names every host of the model with its
+/// stack address, and the GCP metadata name.
+#[test]
+fn hosts_lists_every_cluster_node_with_the_same_address_on_both_nodes() {
+    let f = Fixture::new();
+    let maps: Vec<_> = ["node01", "node02"]
+        .iter()
+        .map(|h| hosts_map(&f.file(h, "/etc/hosts")))
+        .collect();
+    assert_eq!(maps[0]["node01"], ["172.31.0.11"]);
+    assert_eq!(maps[0]["node02"], ["172.31.0.12"]);
+    assert_eq!(maps[0]["localhost"], ["127.0.0.1", "::1"]);
+    assert_eq!(maps[0]["metadata.google.internal"], ["169.254.169.254"]);
+    // Check 438525 compares the addresses of the cluster nodes across the nodes.
+    assert_eq!(maps[0], maps[1]);
+}
+
+/// An entry of `network.hosts` comes first and replaces the line of a host it names, so an
+/// FQDN line wins (go-fqdn takes the first line that holds the host name).
+#[test]
+fn a_network_hosts_entry_comes_first_and_replaces_the_line_of_the_host_it_names() {
+    let f = Fixture::new().patched(&[set(
+        "hosts[name=node02].network.hosts",
+        json!([{"ip": "172.31.0.111", "names": ["node01.example.com", "node01"]}]),
+    )]);
+    let text = f.file("node02", "/etc/hosts");
+    let map = hosts_map(&text);
+    assert_eq!(map["node01"], ["172.31.0.111"]);
+    assert_eq!(map["node01.example.com"], ["172.31.0.111"]);
+    assert_eq!(map["node02"], ["172.31.0.12"]);
+    let first = text.lines().position(|l| l.contains("node01")).unwrap();
+    let second = text.lines().position(|l| l.contains("node02")).unwrap();
+    assert!(first < second, "{text}");
+}
+
+#[test]
+fn a_host_without_network_hosts_keeps_the_hosts_file_of_its_container() {
+    assert!(bare().try_file("node01", "/etc/hosts").is_none());
+}
+
+// passwd@v1 (passwd.go): every line of /etc/passwd has 7 fields. groups@v1 (groups.go): every
+// line of /etc/group has 4 fields and a numeric group id.
+
+#[test]
+fn passwd_has_the_image_accounts_and_the_sap_and_cluster_users() {
+    let f = Fixture::new();
+    let text = f.file("node01", "/etc/passwd");
+    let users: BTreeMap<String, Vec<String>> = text
+        .lines()
+        .map(|line| {
+            let fields: Vec<String> = line.split(':').map(str::to_string).collect();
+            assert_eq!(fields.len(), 7, "invalid passwd line {line:?}");
+            (fields[0].clone(), fields)
+        })
+        .collect();
+    for name in ["root", "messagebus", "nobody", "hacluster", "prdadm"] {
+        assert!(users.contains_key(name), "{name} missing from {text}");
+    }
+    assert_eq!(
+        users["prdadm"][2..],
+        [
+            "1001",
+            "79",
+            "SAP System Administrator",
+            "/home/prdadm",
+            "/bin/sh"
+        ]
+    );
+    assert_eq!(users["hacluster"][3], "90");
+}
+
+#[test]
+fn group_has_the_sap_and_cluster_groups_with_their_members() {
+    let f = Fixture::new();
+    let text = f.file("node02", "/etc/group");
+    let groups: BTreeMap<String, (u64, Vec<String>)> = text
+        .lines()
+        .map(|line| {
+            let fields: Vec<&str> = line.split(':').collect();
+            assert_eq!(fields.len(), 4, "invalid group line {line:?}");
+            let gid: u64 = fields[2].parse().expect("numeric gid");
+            let users: Vec<String> = fields[3]
+                .split(',')
+                .filter(|u| !u.is_empty())
+                .map(str::to_string)
+                .collect();
+            (fields[0].to_string(), (gid, users))
+        })
+        .collect();
+    assert_eq!(groups["sapsys"].0, 79);
+    assert_eq!(groups["haclient"], (90, vec!["hacluster".to_string()]));
+    assert!(groups.contains_key("root") && groups.contains_key("messagebus"));
+}
+
+#[test]
+fn a_host_without_users_keeps_the_account_files_of_its_container() {
+    let f = bare();
+    for path in ["/etc/passwd", "/etc/group", "/etc/shadow"] {
+        assert!(f.try_file("node01", path).is_none(), "{path}");
+    }
+}
+
+// verify_password@v1 (verifypassword.go) runs the image's real `getent shadow hacluster`,
+// which reads /etc/shadow. It wants 9 fields, a hash without `!*:;\`, and checks the hash
+// against the unsafe password `linux`.
+
+fn shadow_hash(text: &str, user: &str) -> String {
+    let line = text
+        .lines()
+        .find(|l| l.starts_with(&format!("{user}:")))
+        .unwrap_or_else(|| panic!("{user} missing from shadow"));
+    let fields: Vec<&str> = line.split(':').collect();
+    assert_eq!(
+        fields.len(),
+        9,
+        "shadow output does not have 9 fields: {line}"
+    );
+    fields[1].to_string()
+}
+
+#[test]
+fn shadow_holds_a_test_password_for_hacluster_that_is_not_linux() {
+    let f = Fixture::new();
+    let hash = shadow_hash(&f.file("node01", "/etc/shadow"), "hacluster");
+    assert!(hash.starts_with("$6$barbecue$"), "{hash}");
+    assert!(!hash.contains(['!', '*', ':', ';', '\\']), "{hash}");
+    assert_ne!(hash, sha512_crypt("linux", "barbecue").unwrap());
+    assert_eq!(
+        hash,
+        sha512_crypt("barbecue-test-only", "barbecue").unwrap()
+    );
+    // Accounts without a password are locked, like the image accounts.
+    assert_eq!(shadow_hash(&f.file("node01", "/etc/shadow"), "prdadm"), "!");
+    assert_eq!(f.files("node01")["/etc/shadow"].mode, 0o640);
+}
+
+#[test]
+fn shadow_with_the_password_linux_is_what_the_agent_calls_unsafe() {
+    let f = Fixture::new().patched(&[set(
+        "hosts[name=node01].os.users.hacluster.password",
+        json!("linux"),
+    )]);
+    let hash = shadow_hash(&f.file("node01", "/etc/shadow"), "hacluster");
+    assert_eq!(hash, sha512_crypt("linux", "barbecue").unwrap());
+}
+
+// sudoers@v1 (sudoers.go) runs `/usr/bin/sudo -l -U <sid>adm` for each SAP system folder.
+
+#[derive(Debug, PartialEq)]
+struct Privilege {
+    run_as_user: String,
+    run_as_group: String,
+    no_password: bool,
+    commands: Vec<String>,
+}
+
+/// `parseUserPrivileges` of the agent. `None` is the agent's parse error.
+fn parse_sudo(output: &str) -> Option<Vec<Privilege>> {
+    let start = Regex::new(r"^User\s+\S+\s+may run the following commands on").unwrap();
+    let entry = Regex::new(r"^\s*\(([^)]+)\)\s*(?:(([A-Z]+:)+)\s*)?(.*)$").unwrap();
+    let mut inside = false;
+    let mut privileges = Vec::new();
+    for line in output.lines() {
+        if start.is_match(line) {
+            inside = true;
+            continue;
+        }
+        if !inside || line.trim().is_empty() {
+            continue;
+        }
+        let Some(m) = entry.captures(line) else {
+            continue;
+        };
+        let parts: Vec<&str> = m[1].split(':').collect();
+        let flags = m.get(2).map_or("", |f| f.as_str());
+        privileges.push(Privilege {
+            run_as_user: parts[0].trim().to_string(),
+            run_as_group: parts.get(1).map_or("", |g| g.trim()).to_string(),
+            no_password: flags.split(':').any(|f| f.trim() == "NOPASSWD"),
+            commands: m[4]
+                .split(',')
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .map(str::to_string)
+                .collect(),
+        });
+    }
+    inside.then_some(privileges)
+}
+
+#[test]
+fn sudo_lists_the_hook_commands_of_the_sid_admin_that_checks_8f6362_and_8f6363_want() {
+    let f = Fixture::new();
+    let answer = f.run("node01", &["/usr/bin/sudo", "-l", "-U", "prdadm"]);
+    assert_eq!(answer.rule, "sudo-list");
+    assert_eq!(answer.exit_code, 0);
+    let privileges = parse_sudo(&answer.stdout).expect("a privileges section");
+    let commands: Vec<&str> = privileges
+        .iter()
+        .flat_map(|p| p.commands.iter().map(String::as_str))
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            "/usr/sbin/crm_attribute -n hana_prd_site_srHook_*",
+            r"/usr/sbin/SAPHanaSR-hookHelper --sid\=PRD --case\=checkTakeover",
+        ]
+    );
+    assert!(
+        privileges
+            .iter()
+            .all(|p| p.no_password && p.run_as_user == "ALL")
+    );
+    assert!(privileges.iter().all(|p| p.run_as_group.is_empty()));
+}
+
+#[test]
+fn sudo_for_a_user_without_privileges_is_a_parse_error_for_the_agent() {
+    let f = Fixture::new().patched(&[set("hosts[name=node01].os.sudoers.prdadm", json!([]))]);
+    let answer = f.run("node01", &["/usr/bin/sudo", "-l", "-U", "prdadm"]);
+    assert_eq!(parse_sudo(&answer.stdout), None, "{}", answer.stdout);
+    let other = f.run("node01", &["/usr/bin/sudo", "-l", "-U", "nobody"]);
+    assert_eq!(parse_sudo(&other.stdout), None, "{}", other.stdout);
+}
+
+#[test]
+fn a_host_without_sudoers_has_no_sudo() {
+    assert!(
+        bare()
+            .try_run("node01", &["/usr/bin/sudo", "-l", "-U", "prdadm"], None)
+            .is_none()
+    );
+}
+
+// ini_files@v1 (ini_files.go) reads global.ini of every SAP system with go-ini, which is case
+// sensitive.
+
+fn parse_ini(text: &str) -> BTreeMap<String, BTreeMap<String, String>> {
+    let mut sections: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    let mut current = String::from("DEFAULT");
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with(['#', ';']) {
+            continue;
+        }
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            current = name.to_string();
+            continue;
+        }
+        let (k, v) = line.split_once('=').expect("key = value");
+        sections
+            .entry(current.clone())
+            .or_default()
+            .insert(k.trim().to_string(), v.trim().to_string());
+    }
+    sections
+}
+
+#[test]
+fn global_ini_has_the_classic_sr_hooks_of_checks_2a4bee_2a4bef_and_2a4bf0() {
+    let f = Fixture::new();
+    for host in ["node01", "node02"] {
+        let ini = parse_ini(&f.file(host, "/usr/sap/PRD/SYS/global/hdb/custom/config/global.ini"));
+        for (section, provider, order) in [
+            ("ha_dr_provider_saphanasr", "SAPHanaSR", "1"),
+            ("ha_dr_provider_sustkover", "susTkOver", "2"),
+            ("ha_dr_provider_suschksrv", "susChkSrv", "3"),
+        ] {
+            let s = &ini[section];
+            assert_eq!(s["provider"], provider, "{host} {section}");
+            assert_eq!(s["path"], "/usr/share/SAPHanaSR", "{host} {section}");
+            assert_eq!(s["execution_order"], order, "{host} {section}");
+        }
+        assert!(ini["system_replication"].contains_key("site_name"));
+    }
+}
+
+// os-release@v1 (osrelease.go) parses /etc/os-release with go-envparse.
+
+fn parse_env(text: &str) -> BTreeMap<String, String> {
+    text.lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let (k, v) = l.split_once('=').expect("KEY=value");
+            let v = v
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap_or(v);
+            (k.to_string(), v.replace("\\\"", "\""))
+        })
+        .collect()
+}
+
+#[test]
+fn os_release_comes_from_the_model() {
+    let f = Fixture::new();
+    let release = parse_env(&f.file("node01", "/etc/os-release"));
+    assert_eq!(release["NAME"], "SLES");
+    assert_eq!(release["VERSION"], "16.0");
+    assert_eq!(release["VERSION_ID"], "16.0");
+    assert_eq!(release["ID"], "sles");
+    assert!(bare().try_file("node01", "/etc/os-release").is_none());
+}
+
+// sysctl@v1 (sysctl.go) runs `/sbin/sysctl -a` and splits each line at the first `=`.
+
+#[test]
+fn sysctl_prints_the_kernel_parameters_of_the_model() {
+    let f = Fixture::new();
+    let answer = f.run("node01", &["/sbin/sysctl", "-a"]);
+    assert_eq!(answer.rule, "sysctl-all");
+    let values: BTreeMap<&str, &str> = answer
+        .stdout
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.trim(), v.trim()))
+        .collect();
+    assert_eq!(values["kernel.numa_balancing"], "0");
+    assert_eq!(values["vm.max_map_count"], "2147483647");
+    assert!(
+        bare()
+            .try_run("node01", &["/sbin/sysctl", "-a"], None)
+            .is_none()
+    );
+}
+
+// fs_usage@v1 (fs_usage.go) runs `/usr/bin/df -k -P -- [path]`. The first line can be the
+// header, every other line must match the agent's expression.
+
+fn parse_df(output: &str) -> Vec<(String, u64, u64, i64, u64, String)> {
+    let re = Regex::new(r"^(.*?) +(\d+) +(\d+) +(-?\d+) +(\d+)% +(.*)$").unwrap();
+    let mut rows = Vec::new();
+    for (i, line) in output.split('\n').enumerate() {
+        let line = line.trim();
+        let m = re.captures(line);
+        if (m.is_none() && i == 0) || line.is_empty() {
+            continue;
+        }
+        let m = m.unwrap_or_else(|| panic!("parse df: unexpected format: {line:?}"));
+        rows.push((
+            m[1].trim().to_string(),
+            m[2].parse().unwrap(),
+            m[3].parse().unwrap(),
+            m[4].parse().unwrap(),
+            m[5].parse().unwrap(),
+            m[6].trim().to_string(),
+        ));
+    }
+    rows
+}
+
+#[test]
+fn df_prints_every_file_system_or_the_one_that_holds_a_path() {
+    let f = Fixture::new();
+    let all = parse_df(&f.run("node01", &["/usr/bin/df", "-k", "-P", "--"]).stdout);
+    let mounts: Vec<&str> = all.iter().map(|r| r.5.as_str()).collect();
+    assert_eq!(mounts, ["/", "/hana/data", "/hana/log", "/hana/shared"]);
+    let one = parse_df(
+        &f.run(
+            "node01",
+            &["/usr/bin/df", "-k", "-P", "--", "/hana/data/PRD/mnt00001"],
+        )
+        .stdout,
+    );
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].5, "/hana/data");
+    let root = parse_df(
+        &f.run("node01", &["/usr/bin/df", "-k", "-P", "--", "/usr/sap"])
+            .stdout,
+    );
+    assert_eq!(root[0].5, "/");
+    assert!(
+        bare()
+            .try_run("node01", &["/usr/bin/df", "-k", "-P", "--"], None)
+            .is_none()
+    );
+}
+
+// fstab@v1 (fstab.go) parses /etc/fstab with go-fstab: six fields per line.
+
+#[test]
+fn fstab_lists_the_mounts_of_the_model() {
+    let f = Fixture::new();
+    let text = f.file("node01", "/etc/fstab");
+    let rows: Vec<Vec<&str>> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    assert!(rows.iter().all(|r| r.len() == 6), "{text}");
+    let hana_data = rows.iter().find(|r| r[1] == "/hana/data").unwrap();
+    assert_eq!(hana_data[2], "xfs");
+    assert_eq!(hana_data[3].split(',').collect::<Vec<_>>(), ["defaults"]);
+}
+
+// products@v1 (products.go) parses every file of /etc/products.d/ as XML.
+
+#[test]
+fn products_writes_one_xml_file_per_product_of_the_model() {
+    let f = Fixture::new();
+    let text = f.file("node01", "/etc/products.d/SLES_SAP.prod");
+    let tree = barbecue_core::xml::tree_from_xml(&text).unwrap();
+    assert_eq!(tree["tag"], "product");
+    let child = |tag: &str| {
+        tree["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["tag"] == tag)
+            .unwrap()["text"]
+            .clone()
+    };
+    assert_eq!(child("name"), "SLES_SAP");
+    assert_eq!(child("version"), "16.0");
+}
+
+// saphostctrl@v1 (saphostctrl.go) runs `saphostctrl -function Ping|ListInstances`.
+
+#[test]
+fn saphostctrl_answers_ping_and_list_instances_from_the_model() {
+    let f = Fixture::new();
+    let ping = f.run(
+        "node01",
+        &["/usr/sap/hostctrl/exe/saphostctrl", "-function", "Ping"],
+    );
+    let re = Regex::new(r"(SUCCESS|FAILED) \( *(\d+) usec\)").unwrap();
+    let m = re.captures(&ping.stdout).expect(&ping.stdout);
+    assert_eq!(&m[1], "SUCCESS");
+
+    let list = f.run(
+        "node01",
+        &[
+            "/usr/sap/hostctrl/exe/saphostctrl",
+            "-function",
+            "ListInstances",
+        ],
+    );
+    let re = Regex::new(
+        r"^\s+Inst Info\s*:\s*([^-]+?)\s*-\s*(\d+)\s*-\s*([^,]+?)\s*-\s*(\d+),\s*patch\s*(\d+),\s*changelist\s*(\d+)$",
+    )
+    .unwrap();
+    let instances: Vec<Vec<String>> = list
+        .stdout
+        .split('\n')
+        .filter_map(|l| re.captures(l))
+        .map(|c| (1..=6).map(|i| c[i].to_string()).collect())
+        .collect();
+    assert_eq!(
+        instances,
+        [["PRD", "00", "node01", "793", "400", "2103456"]]
+    );
+
+    let failed = Fixture::new()
+        .patched(&[set("hosts[name=node01].sap.hostctrl.ping", json!("FAILED"))])
+        .run(
+            "node01",
+            &["/usr/sap/hostctrl/exe/saphostctrl", "-function", "Ping"],
+        );
+    assert_eq!(&re_ping(&failed.stdout), "FAILED");
+}
+
+fn re_ping(stdout: &str) -> String {
+    Regex::new(r"(SUCCESS|FAILED) \( *(\d+) usec\)")
+        .unwrap()
+        .captures(stdout)
+        .expect(stdout)[1]
+        .to_string()
+}
+
+// disp+work@v1 (dispwork.go) runs `/usr/bin/su - <sid>adm -c "\"disp+work\""` per SAP
+// system. fakehost's su shim sends argv ["disp+work"] with the user.
+
+fn disp_work_fields(output: &str) -> BTreeMap<String, String> {
+    let re = Regex::new(
+        r"(?m)^kernel release\s+(?P<kernel_release>.*)$|^compilation mode\s+(?P<compilation_mode>.*)$|^patch number\s+(?P<patch_number>.*)$",
+    )
+    .unwrap();
+    let mut out = BTreeMap::new();
+    for c in re.captures_iter(output) {
+        for name in ["kernel_release", "compilation_mode", "patch_number"] {
+            if let Some(m) = c.name(name) {
+                out.entry(name.to_string())
+                    .or_insert(m.as_str().to_string());
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn disp_work_is_missing_on_a_hana_host_and_answers_from_the_model_on_others() {
+    let f = Fixture::new();
+    let hana = f
+        .try_run("node01", &["disp+work"], Some("prdadm"))
+        .expect("a rule");
+    assert_eq!(hana.exit_code, 127);
+    assert!(disp_work_fields(&hana.stdout).is_empty());
+
+    let f = Fixture::new().patched(&[set(
+        "hosts[name=node01].sap.disp_work",
+        json!({"PRD": {"kernel_release": "793", "compilation_mode": "UNICODE", "patch_number": "400"}}),
+    )]);
+    let app = f
+        .try_run("node01", &["disp+work"], Some("prdadm"))
+        .expect("a rule");
+    assert_eq!(app.exit_code, 0);
+    let fields = disp_work_fields(&app.stdout);
+    assert_eq!(fields["kernel_release"], "793");
+    assert_eq!(fields["compilation_mode"], "UNICODE");
+    assert_eq!(fields["patch_number"], "400");
+}
+
+// sapcontrol@v1 (sapcontrol.go) calls five SAPControl web methods. GetProcessList and
+// GetSystemInstanceList have rules in sap.yaml. A web method without a rule is a SOAP fault:
+// the agent logs it and leaves the instance out.
+
+#[test]
+fn sapcontrol_get_version_info_reads_the_kernel_of_the_instance() {
+    let f = Fixture::new();
+    let xml = f.soap("node01", "00", "GetVersionInfo").expect("a rule");
+    let tree = barbecue_core::xml::tree_from_xml(&xml).unwrap();
+    assert_eq!(tree["tag"], "GetVersionInfoResponse");
+    let item = &tree["children"][0]["children"][0];
+    let field = |tag: &str| {
+        item["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["tag"] == tag)
+            .unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let re = Regex::new(
+        r"^(\d+), patch (\d+), changelist (\d+), RKS compatibility level (\d+), (.*), (.*)$",
+    )
+    .unwrap();
+    let version = field("VersionInfo");
+    let m = re.captures(&version).expect("7 fields");
+    assert_eq!((&m[1], &m[2], &m[3]), ("793", "400", "2103456"));
+    assert!(field("Filename").ends_with("sapstartsrv"));
+}
+
+#[test]
+fn sapcontrol_ha_methods_answer_only_for_an_instance_with_the_ha_interface() {
+    let f = Fixture::new();
+    assert!(f.soap("node01", "00", "HACheckConfig").is_none());
+    assert!(f.soap("node01", "00", "HAGetFailoverConfig").is_none());
+
+    let f = Fixture::new().patched(&[
+        set(
+            "hosts[name=node01].sap.instances[number=00].ha_check_config",
+            json!([{"state": "SAPControl-HA-SUCCESS", "category": "SAPControl-SAP-CONFIGURATION", "description": "Redundant ABAP instance configuration", "comment": "0 ABAP instances detected"}]),
+        ),
+        set(
+            "hosts[name=node01].sap.instances[number=00].ha_failover_config",
+            json!({"ha_active": true, "ha_product_version": "SUSE Linux Enterprise Server for SAP Applications 16.0", "ha_sap_interface_version": "sap_suse_cluster_connector 3.1.3", "ha_documentation": "https://www.suse.com/products/sles-for-sap/resource-library/sap-best-practices/", "ha_active_nodes": "", "ha_nodes": ["node01", "node02"]}),
+        ),
+    ]);
+    let check =
+        barbecue_core::xml::tree_from_xml(&f.soap("node01", "00", "HACheckConfig").unwrap())
+            .unwrap();
+    assert_eq!(check["tag"], "HACheckConfigResponse");
+    let item = &check["children"][0]["children"][0];
+    assert_eq!(item["children"][0]["tag"], "state");
+    assert_eq!(item["children"][0]["text"], "SAPControl-HA-SUCCESS");
+
+    let failover = f.soap("node01", "00", "HAGetFailoverConfig").unwrap();
+    let tree = barbecue_core::xml::tree_from_xml(&failover).unwrap();
+    let field = |tag: &str| {
+        tree["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["tag"] == tag)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(field("HAActive")["text"], "true");
+    let ha_nodes = field("HANodes");
+    let nodes: Vec<&str> = ha_nodes["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(nodes, ["node01", "node02"]);
+}
+
+// sap_profiles@v1 (sapprofiles.go) reads /sapmnt/<SID>/profile/ for each SAP system: the
+// names that match `^(DEFAULT\.PFL|[^.]*)$`, each split at the first `=`.
+
+#[test]
+fn sap_profiles_writes_the_profiles_of_the_model_under_sapmnt() {
+    let f = Fixture::new();
+    let name = Regex::new(r"^(DEFAULT\.PFL|[^.]*)$").unwrap();
+    let files = f.files("node01");
+    let profiles: Vec<&str> = files
+        .keys()
+        .filter_map(|p| p.strip_prefix("/sapmnt/PRD/profile/"))
+        .collect();
+    assert_eq!(profiles, ["DEFAULT.PFL", "PRD_HDB00_node01"]);
+    assert!(profiles.iter().all(|p| name.is_match(p)));
+    let text = f.file("node01", "/sapmnt/PRD/profile/DEFAULT.PFL");
+    let content: BTreeMap<&str, &str> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .map(|l| {
+            let (k, v) = l.split_once('=').unwrap();
+            (k.trim(), v.trim())
+        })
+        .collect();
+    assert_eq!(content["SAPSYSTEMNAME"], "PRD");
+}
+
+// sapservices@v1 (sapservices.go) reads /usr/sap/sapservices and extracts the SID and the
+// instance number of each sapstartsrv or systemctl line.
+
+#[test]
+fn sapservices_derives_the_hana_line_or_takes_the_lines_of_the_model() {
+    let sapstart = Regex::new(r"(?s)pf=[^[:space:]]+/(.*?)_(.*(\d{2}))_.*").unwrap();
+    let systemd = Regex::new(r"(?s)start SAP(.*?)_(\d{2})").unwrap();
+    let f = Fixture::new();
+    let text = f.file("node01", "/usr/sap/sapservices");
+    let line = text.lines().find(|l| l.contains("sapstartsrv")).unwrap();
+    let m = sapstart.captures(line).unwrap();
+    assert_eq!((&m[1], &m[3]), ("PRD", "00"));
+
+    let f = Fixture::new().patched(&[set(
+        "hosts[name=node01].sap.sapservices",
+        json!(["systemctl --no-ask-password start SAPPRD_00 # sapstartsrv pf=/usr/sap/PRD/SYS/profile/PRD_HDB00_node01"]),
+    )]);
+    let text = f.file("node01", "/usr/sap/sapservices");
+    let m = systemd.captures(text.lines().next().unwrap()).unwrap();
+    assert_eq!((&m[1], &m[2]), ("PRD", "00"));
+}
+
+// dir_scan@v1 (dir_scan.go) globs a path and reads the owner and the group of each match.
+// `host.files` writes any file with an owner, a group and a mode from the model.
+
+#[test]
+fn host_files_carry_their_owner_group_and_mode() {
+    let f = Fixture::new().patched(&[set(
+        "hosts[name=node01].files",
+        json!({"/etc/polkit-1/rules.d/10-SAPPRD-00.rules": {"content": "polkit.addRule(function(action, subject) {});\n", "owner": "root", "group": "sapsys", "mode": "0640"}}),
+    )]);
+    let files = f.files("node01");
+    let file = &files["/etc/polkit-1/rules.d/10-SAPPRD-00.rules"];
+    assert_eq!(file.owner.as_deref(), Some("root"));
+    assert_eq!(file.group.as_deref(), Some("sapsys"));
+    assert_eq!(file.mode, 0o640);
+    assert!(
+        !Fixture::new()
+            .files("node02")
+            .keys()
+            .any(|p| p.starts_with("/etc/polkit-1"))
+    );
+}
+
+// ascsers_cluster@v1 (ascsers_cluster.go) reads `cibadmin --query --local` and calls
+// GetProcessList on the instances it finds there. Both answer from the model already.
+
+#[test]
+fn ascsers_cluster_inputs_answer_from_the_model() {
+    let f = Fixture::new();
+    assert_eq!(
+        f.run("node01", &["/usr/sbin/cibadmin", "--query", "--local"])
+            .rule,
+        "cibadmin-query"
+    );
+    assert!(f.soap("node01", "00", "GetProcessList").is_some());
+}

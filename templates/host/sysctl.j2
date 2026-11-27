@@ -1,0 +1,5 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% for key, value in host.os.sysctl | items %}
+{{ key }} = {{ value }}
+{% endfor %}
