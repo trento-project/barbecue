@@ -14,6 +14,8 @@ use barbecue_core::model::Scenario;
 use barbecue_core::patch::apply;
 use barbecue_core::render::Renderer;
 use barbecue_core::surface::{Call, World};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -80,6 +82,33 @@ impl Ops {
 
     fn host(&self, name: &str) -> Value {
         self.world().host(name).unwrap()
+    }
+
+    /// Moves the fake clock and applies the deferred effects that are due.
+    fn advance(&mut self, seconds: u64) {
+        self.now += Duration::from_secs(seconds);
+        let world = World {
+            rules: &self.scenario.rules,
+            renderer: &self.renderer,
+            library: &self.scenario.library,
+            model: &self.model,
+            counters: &self.counters,
+        };
+        let applied = deferred::tick(&mut self.pending, &world, self.now);
+        assert!(applied.errors.is_empty(), "{:?}", applied.errors);
+        if let Some(model) = applied.model {
+            self.model = model;
+        }
+    }
+
+    /// The content of a file of the host, `None` when the host does not have it.
+    fn file(&self, host: &str, path: &str) -> Option<String> {
+        self.world()
+            .files(host)
+            .unwrap()
+            .into_iter()
+            .find(|f| f.path == path)
+            .map(|f| String::from_utf8(STANDARD.decode(f.content_b64).unwrap()).unwrap())
     }
 
     /// Answers a command like the controller: the stdout and the exit code, then the effects
@@ -202,6 +231,32 @@ fn unit_enabled(f: &mut Ops, host: &str, unit: &str) -> bool {
         .get("UnitFileState")
         .map(String::as_str)
         == Some("enabled")
+}
+
+/// Agent v3.2.0 `isRebootScheduled` (hostreboot_v1.go), the parts that reach the controller
+/// or the files: a job for a shutdown target, an active shutdown timer, the scheduled file.
+/// `pgrep` runs for real in the container and finds no shutdown process.
+fn reboot_scheduled(f: &mut Ops, host: &str) -> bool {
+    let jobs = f.exec(host, &["@systemd", "ListJobs"]);
+    assert_eq!(jobs.code, 0, "{jobs:?}");
+    let job = records(&jobs.out).iter().any(|j| {
+        [
+            "reboot.target",
+            "shutdown.target",
+            "poweroff.target",
+            "halt.target",
+        ]
+        .contains(&j.get("Unit").map_or("", String::as_str))
+    });
+    let units = f.exec(host, &["@systemd", "ListUnits"]);
+    assert_eq!(units.code, 0, "{units:?}");
+    let timer = records(&units.out).iter().any(|u| {
+        u.get("LoadState").map(String::as_str) == Some("loaded")
+            && u.get("ActiveState").map(String::as_str) == Some("active")
+            && ["shutdown.timer", "reboot.timer"]
+                .contains(&u.get("Name").map_or("", String::as_str))
+    });
+    job || timer || f.file(host, "/run/systemd/shutdown/scheduled").is_some()
 }
 
 const REFRESH_DONE: &str = "got reply (done)";
@@ -356,4 +411,67 @@ fn pacemaker_disable_and_enable_pass_the_operator_checks() {
     assert!(enable.out.contains("Type=symlink"), "{enable:?}");
     assert_eq!(f.exec("node02", &["@systemd", "Reload"]).code, 0);
     assert!(unit_enabled(&mut f, "node02", unit));
+}
+
+/// hostreboot@v1: PLAN finds no reboot, COMMIT runs `shutdown -r +1`, VERIFY finds the
+/// scheduled file. 10 s later the host goes down: the agent stops and the schedule is gone.
+/// 30 s after that it is up again with its agent.
+#[test]
+fn host_reboot_schedules_then_bounces_the_agent() {
+    let mut f = Ops::new();
+    assert!(!reboot_scheduled(&mut f, "node02"));
+    let commit = f.exec(
+        "node02",
+        &[
+            "shutdown",
+            "-r",
+            "+1",
+            "Host reboot scheduled by automation",
+        ],
+    );
+    assert_eq!(commit.code, 0);
+    assert!(reboot_scheduled(&mut f, "node02"));
+    let file = f.file("node02", "/run/systemd/shutdown/scheduled").unwrap();
+    assert!(file.contains("MODE=reboot\n"), "{file}");
+    assert!(
+        file.contains("WALL_MESSAGE=Host reboot scheduled by automation\n"),
+        "{file}"
+    );
+    assert!(!reboot_scheduled(&mut f, "node01"), "node01 keeps running");
+
+    f.advance(9);
+    assert_ne!(f.host("node02")["agent"]["running"], false);
+    f.advance(1);
+    assert_eq!(f.host("node02")["agent"]["running"], false);
+    assert!(
+        f.file("node02", "/run/systemd/shutdown/scheduled")
+            .is_none()
+    );
+    f.advance(29);
+    assert_eq!(f.host("node02")["agent"]["running"], false);
+    f.advance(1);
+    assert_eq!(f.host("node02")["agent"]["running"], true);
+    assert!(f.pending.is_empty());
+    assert!(!reboot_scheduled(&mut f, "node02"));
+}
+
+/// The ROLLBACK of hostreboot@v1, `shutdown -c`, cancels the reboot: the agent never stops.
+#[test]
+fn a_cancelled_reboot_keeps_the_agent_running() {
+    let mut f = Ops::new();
+    f.exec(
+        "node02",
+        &[
+            "shutdown",
+            "-r",
+            "+1",
+            "Host reboot scheduled by automation",
+        ],
+    );
+    assert_eq!(f.exec("node02", &["shutdown", "-c"]).code, 0);
+    assert!(!reboot_scheduled(&mut f, "node02"));
+    for _ in 0..40 {
+        f.advance(1);
+        assert_ne!(f.host("node02")["agent"]["running"], false);
+    }
 }

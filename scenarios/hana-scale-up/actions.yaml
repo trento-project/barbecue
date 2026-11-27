@@ -26,3 +26,8 @@ hana-stop-node01:
 cluster-stop-node02:
   use: cluster-host-stop
   with: { cluster: hana_cluster, host: node02, dc: node01 }
+
+# The HANA instance of node02 stops, as web requires before a reboot of node02.
+hana-stop-node02:
+  use: hana-instance-stop
+  with: { cluster: hana_cluster, host: node02, sid: PRD, instance: "00" }

@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# `shutdown -r` schedules a reboot of `host`. logind keeps the schedule at once (the file rule
+# systemd-shutdown-scheduled reads `shutdown`). 10 s later the host goes down: the schedule is
+# gone, and the agent stops unless `shutdown -c` cancelled the reboot before. 30 s after that
+# the host is up again and its agent runs. Web marks a heartbeat critical after 6 s without
+# one and checks every 10 s (web 3.2.0 config/config.exs, lib/trento/heartbeats.ex), so 30 s
+# down is enough for web to see it. The agent must not stop at once: it reports the operation
+# to wanda first. A real host waits for the time that `shutdown` got (+1 is one minute); the
+# fake is faster so that specs stay short. Nothing else changes: web requires the cluster
+# stack offline, pacemaker disabled and every instance stopped before a reboot, and they stay
+# so after it.
+host-reboot:
+  - set: { path: "hosts[name={{ params.host }}].shutdown", value: { mode: reboot, message: "{{ params.message }}" } }
+  - set: { path: "hosts[name={{ params.host }}].agent.running", value: "{{ at(model, 'hosts[name=' ~ params.host ~ '].shutdown') is none }}" }
+    after: { seconds: 10 }
+  - unset: { path: "hosts[name={{ params.host }}].shutdown" }
+    after: { seconds: 10 }
+  - set: { path: "hosts[name={{ params.host }}].agent.running", value: true }
+    after: { seconds: 40 }
+
+# `shutdown -c` cancels the scheduled shutdown of `host`.
+host-shutdown-cancel:
+  - unset: { path: "hosts[name={{ params.host }}].shutdown" }

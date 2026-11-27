@@ -17,6 +17,13 @@
 # still finds the stack down, as on a real node that takes a moment to join. The `dc`
 # parameter is the DC after the change, read from crm_mon before it.
 #
+# hostreboot@v1 (hostreboot_v1.go) runs `shutdown -r +1 <message>` and rolls back with
+# `shutdown -c`, both by name: fakehost shims shutdown. Its checks, before and after, are a
+# shutdown job or timer over D-Bus (the systemd rules answer none), pgrep (real, and no
+# shutdown process runs), and `test -f /run/systemd/shutdown/scheduled` on the real file that
+# the file rule below writes while `host.shutdown` is set. The library action host-reboot
+# then takes the host down and up again.
+#
 # saptuneapplysolution@v1 and saptunechangesolution@v1 (internal/core/saptune/saptune.go)
 # read the applied solution before and after the change (VERIFY). The solution is the last
 # argument, so any solution works. The revert and the change back are the rollbacks of the
@@ -98,3 +105,23 @@ commands:
           host: "{{ host.name }}"
           dc: "{% set dc = at(cluster.crm_mon, 'summary.current_dc.@name') %}{{ dc if at(cluster.crm_mon, 'nodes.node[name=' ~ dc ~ '].@online') != 'false' else host.name }}"
         after: { calls: 1, rule: crm-mon-once }
+  - id: shutdown-reboot
+    command: shutdown
+    args: { regex: '^-r \+\d+( .*)?$' }
+    stdout: "Reboot scheduled, use 'shutdown -c' to cancel.\n"
+    effects:
+      - use: host-reboot
+        with: { host: "{{ host.name }}", message: "{{ args[2:] | join(' ') }}" }
+  - id: shutdown-cancel
+    command: shutdown
+    args: { exact: ["-c"] }
+    stdout: ""
+    effects:
+      - use: host-shutdown-cancel
+        with: { host: "{{ host.name }}" }
+
+files:
+  - id: systemd-shutdown-scheduled
+    path: /run/systemd/shutdown/scheduled
+    template: files/systemd_shutdown_scheduled.j2
+    when: host.shutdown is defined and host.shutdown is not none

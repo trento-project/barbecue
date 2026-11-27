@@ -38,3 +38,14 @@ commands:
     command: "@systemd"
     args: { exact: ["Reload"] }
     stdout: ""
+  # hostreboot@v1 (agent v3.2.0 hostreboot_v1.go) looks for a job of a shutdown target, then
+  # for an active shutdown or reboot timer. A scheduled `shutdown` makes neither on a real
+  # host: logind keeps it in /run/systemd/shutdown/scheduled (see the operations rules).
+  - id: systemd-list-jobs
+    command: "@systemd"
+    args: { exact: ["ListJobs"] }
+    stdout: ""
+  - id: systemd-list-units
+    command: "@systemd"
+    args: { exact: ["ListUnits"] }
+    template: host/systemd_list_units.j2
