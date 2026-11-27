@@ -73,12 +73,15 @@ async fn main_loop() -> Result<()> {
 
     // The agent connects to the system bus at its start, so D-Bus comes first. The bus has
     // fixed paths, so it runs only on a real root.
+    let mut bus_up_again = None;
     if root == std::path::Path::new("/") {
         let exec: dbus::Exec = Arc::new(|argv| Box::pin(shim::forward(argv)));
-        match dbus::start(exec).await {
+        let (result, ups) = dbus::start(exec).await;
+        match result {
             Ok(()) => println!("[fakehost] serving {} on the system bus", dbus::BUS_NAME),
             Err(e) => eprintln!("fakehost: D-Bus: {e:#}"),
         }
+        bus_up_again = Some(ups);
     }
 
     let agent = Supervisor::spawn(agent_bin);
@@ -88,6 +91,11 @@ async fn main_loop() -> Result<()> {
         tokio::select! {
             _ = term.recv() => break,
             _ = tokio::signal::ctrl_c() => break,
+            Some(()) = next(&mut bus_up_again) => {
+                // The agent connects to the bus once, at its start.
+                println!("[fakehost] the system bus is up again, restarting the agent");
+                agent.restart();
+            }
             result = sync::fetch(&ctl, generation) => match result {
                 Ok(files) => {
                     failures = 0;
@@ -115,6 +123,17 @@ async fn main_loop() -> Result<()> {
     }
     agent.stop().await;
     Ok(())
+}
+
+/// The next event of an optional receiver. Without a receiver, or after its end, never.
+async fn next(events: &mut Option<tokio::sync::mpsc::UnboundedReceiver<()>>) -> Option<()> {
+    match events {
+        Some(rx) => match rx.recv().await {
+            Some(event) => Some(event),
+            None => std::future::pending().await,
+        },
+        None => std::future::pending().await,
+    }
 }
 
 fn backoff(failures: u32) -> Duration {

@@ -31,7 +31,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use zbus::export::futures_core::Stream;
 use zbus::message::Type as MessageType;
 use zbus::{Connection, Message, MessageStream, OwnedObjectPath, Variant};
@@ -93,7 +93,12 @@ const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
 /// fails to come up. It waits at most 10 s for the first start, because the agent connects
 /// at its start. The bus runs in its own task, so a stalled daemon never holds up the file
 /// sync or the agent supervisor.
-pub async fn start(exec: Exec) -> Result<()> {
+///
+/// The receiver gets one `()` each time the bus comes up after `start` returned: a daemon
+/// that started again, or a first start after the timeout. The agent keeps the connection it
+/// opened at its start (agent v3.2.0 `internal/core/dbus/dbus.go` has no reconnect), so the
+/// caller restarts the agent then.
+pub async fn start(exec: Exec) -> (Result<()>, mpsc::UnboundedReceiver<()>) {
     supervise(
         move |ready| life(exec.clone(), ready),
         restart_delay,
@@ -142,25 +147,36 @@ fn restart_delay(failures: u32) -> Duration {
 
 /// Runs `life` in a task of its own, again after each exit or failure, `delay` later. A life
 /// gets a sender that it fires once the bus is up. Returns when the first life is up, or
-/// with an error after `timeout`; the lives go on in the background either way.
-async fn supervise<L, F>(life: L, delay: fn(u32) -> Duration, timeout: Duration) -> Result<()>
+/// with an error after `timeout`; the lives go on in the background either way. Each time the
+/// bus comes up after that, the receiver gets one `()`.
+async fn supervise<L, F>(
+    life: L,
+    delay: fn(u32) -> Duration,
+    timeout: Duration,
+) -> (Result<()>, mpsc::UnboundedReceiver<()>)
 where
     L: FnMut(oneshot::Sender<()>) -> F + Send + 'static,
     F: Future<Output = Result<()>> + Send + 'static,
 {
     let (first, up) = oneshot::channel();
-    tokio::spawn(keep_alive(life, delay, first));
-    match tokio::time::timeout(timeout, up).await {
+    let (again, ups) = mpsc::unbounded_channel();
+    tokio::spawn(keep_alive(life, delay, first, again));
+    let result = match tokio::time::timeout(timeout, up).await {
         Ok(Ok(())) => Ok(()),
-        Ok(Err(_)) => anyhow::bail!("the bus supervisor stopped"),
-        Err(_) => anyhow::bail!(
+        Ok(Err(_)) => Err(anyhow::anyhow!("the bus supervisor stopped")),
+        Err(_) => Err(anyhow::anyhow!(
             "the system bus is not ready after {timeout:?}; it keeps starting in the background"
-        ),
-    }
+        )),
+    };
+    (result, ups)
 }
 
-async fn keep_alive<L, F>(mut life: L, delay: fn(u32) -> Duration, first: oneshot::Sender<()>)
-where
+async fn keep_alive<L, F>(
+    mut life: L,
+    delay: fn(u32) -> Duration,
+    first: oneshot::Sender<()>,
+    again: mpsc::UnboundedSender<()>,
+) where
     L: FnMut(oneshot::Sender<()>) -> F,
     F: Future<Output = Result<()>>,
 {
@@ -176,8 +192,11 @@ where
                 result = &mut run => break result,
                 Ok(()) = &mut up, if !was_up => {
                     was_up = true;
-                    if let Some(first) = first.take() {
-                        let _ = first.send(());
+                    // `start` waits for the first life. When it gave up waiting, this life
+                    // is news too.
+                    let waited = first.take().is_some_and(|first| first.send(()).is_ok());
+                    if !waited {
+                        let _ = again.send(());
                     }
                 }
             }
@@ -1139,7 +1158,7 @@ mod supervision_tests {
     #[tokio::test]
     async fn start_returns_once_the_first_life_is_ready() {
         let started = tokio::time::Instant::now();
-        let result = supervise(
+        let (result, _ups) = supervise(
             |ready: oneshot::Sender<()>| async move {
                 let _ = ready.send(());
                 std::future::pending::<Result<()>>().await
@@ -1156,7 +1175,7 @@ mod supervision_tests {
     async fn a_stalled_bus_gives_up_after_the_timeout_and_keeps_trying() {
         let lives = Arc::new(AtomicU32::new(0));
         let counted = lives.clone();
-        let result = supervise(
+        let (result, _ups) = supervise(
             move |_ready: oneshot::Sender<()>| {
                 counted.fetch_add(1, Ordering::SeqCst);
                 async { std::future::pending::<Result<()>>().await }
@@ -1178,7 +1197,7 @@ mod supervision_tests {
     async fn a_failing_start_is_retried_with_the_back_off() {
         let lives = Arc::new(AtomicU32::new(0));
         let counted = lives.clone();
-        let result = supervise(
+        let (result, _ups) = supervise(
             move |ready: oneshot::Sender<()>| {
                 let n = counted.fetch_add(1, Ordering::SeqCst) + 1;
                 async move {
@@ -1215,11 +1234,51 @@ mod supervision_tests {
             Duration::from_secs(5),
         )
         .await
+        .0
         .unwrap();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         while lives.load(Ordering::SeqCst) < 3 {
             assert!(tokio::time::Instant::now() < deadline, "no restart");
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+    }
+
+    /// The agent keeps the bus connection it opened at its start, so fakehost restarts the
+    /// agent when the bus is up again. The first life is what `start` waits for: it sends
+    /// nothing.
+    #[tokio::test]
+    async fn each_life_after_the_first_reports_that_the_bus_is_up_again() {
+        let (result, mut ups) = supervise(
+            |ready: oneshot::Sender<()>| async move {
+                let _ = ready.send(());
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                Ok(())
+            },
+            quick,
+            Duration::from_secs(5),
+        )
+        .await;
+        result.unwrap();
+        for n in 0..2 {
+            let up = tokio::time::timeout(Duration::from_secs(5), ups.recv()).await;
+            assert_eq!(up, Ok(Some(())), "restart {n}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bus_that_comes_up_after_the_timeout_reports_it() {
+        let (result, mut ups) = supervise(
+            |ready: oneshot::Sender<()>| async move {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let _ = ready.send(());
+                std::future::pending::<Result<()>>().await
+            },
+            quick,
+            Duration::from_millis(20),
+        )
+        .await;
+        assert!(result.is_err());
+        let up = tokio::time::timeout(Duration::from_secs(5), ups.recv()).await;
+        assert_eq!(up, Ok(Some(())));
     }
 }
