@@ -59,6 +59,9 @@ COPY --from=agent --chmod=0755 trento-agent /usr/bin/trento-agent
 
 FROM agent-${AGENT_SOURCE}
 COPY --from=fakehost-build /fakehost /usr/local/bin/fakehost
+# fakehost runs dbus-daemon --system and serves systemd on it. On SLE 16, dbus-1 pulls
+# dbus-broker; dbus-1-daemon has dbus-daemon, dbus-1-common the bus config and messagebus.
+RUN zypper -n in --no-recommends dbus-1-daemon dbus-1-common && zypper clean -a
 # The agent runs /usr/bin/rpm, so the shim takes that path. No package install may follow.
 RUN mkdir -p /usr/lib/barbecue && mv /usr/bin/rpm /usr/lib/barbecue/rpm.real
 RUN ["/usr/local/bin/fakehost", "install-shims", "--dir", "/"]

@@ -107,8 +107,10 @@ next section).
 - `53D035`, `FB0E0D` and the other runtime corosync checks: they work with the same template.
   They are left out to keep the drift to one check. `53D035` reads the runtime token and turns
   critical with the drift too.
-- `systemd@v2`, `passwd`, `groups`, `hosts` and `dir_scan`: these come later (design
-  section 11).
+- `systemd@v2`: fakehost serves `org.freedesktop.systemd1` on the system bus now, and the
+  rule `systemd-unit-properties` reads `units.<name>` of the host model. The checks wait for
+  the unit values of the model.
+- `passwd`, `groups`, `hosts` and `dir_scan`: these come later (design section 11).
 
 ## Run the checks
 

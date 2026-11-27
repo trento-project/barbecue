@@ -76,6 +76,18 @@ fn read_stdin() -> Option<String> {
     (!buf.is_empty()).then(|| String::from_utf8_lossy(&buf).into_owned())
 }
 
+/// Forwards one argv like a shim does, for the D-Bus service. The error is the message.
+pub(crate) async fn forward(argv: Vec<String>) -> Result<ExecResponse, String> {
+    let request = ExecRequest {
+        argv,
+        user: None,
+        stdin: None,
+    };
+    exec(&request)
+        .await
+        .map_err(|(Failure::Unreachable(msg) | Failure::Other(msg))| msg)
+}
+
 /// One request, with connect retries, inside a single 5 s budget.
 async fn exec(request: &ExecRequest) -> Result<ExecResponse, Failure> {
     let ctl = Ctl::from_env(Duration::from_secs(1))

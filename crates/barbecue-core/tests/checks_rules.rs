@@ -176,3 +176,66 @@ fn rpm_still_answers_the_saptune_version_by_name() {
     assert_eq!(answer.stdout, "3.1.2");
     assert_eq!(answer.exit_code, 0);
 }
+
+/// The `Key=value` lines of a `@systemd GetAll` answer.
+fn unit_properties(stdout: &str) -> BTreeMap<String, String> {
+    stdout
+        .lines()
+        .map(|line| {
+            let (k, v) = line.split_once('=').expect("Key=value");
+            (k.to_string(), v.to_string())
+        })
+        .collect()
+}
+
+/// The unit properties that fakehost serves, see crates/fakehost/src/dbus.rs.
+const SERVED: [&str; 7] = [
+    "ActiveState",
+    "Description",
+    "Id",
+    "LoadState",
+    "NeedDaemonReload",
+    "UnitFilePreset",
+    "UnitFileState",
+];
+
+#[test]
+fn systemd_get_all_reads_the_unit_of_the_model() {
+    let f = Fixture::new();
+    let answer = f.run("node01", &["@systemd", "GetAll", "pacemaker.service"]);
+    assert_eq!(answer.rule, "systemd-unit-properties");
+    assert_eq!(answer.exit_code, 0);
+    let props = unit_properties(&answer.stdout);
+    assert_eq!(props.keys().map(String::as_str).collect::<Vec<_>>(), SERVED);
+    assert_eq!(props["Id"], "pacemaker.service");
+    assert_eq!(
+        props["Description"],
+        "Pacemaker High Availability Cluster Manager"
+    );
+    assert_eq!(props["LoadState"], "loaded");
+    assert_eq!(props["ActiveState"], "active");
+    assert_eq!(props["UnitFileState"], "enabled");
+    assert_eq!(props["UnitFilePreset"], "disabled");
+    assert_eq!(props["NeedDaemonReload"], "false");
+}
+
+#[test]
+fn systemd_get_all_of_a_unit_missing_from_the_model_is_not_found() {
+    let f = Fixture::new();
+    for (host, unit) in [
+        ("node02", "pacemaker.service"),
+        ("node01", "sapping.service"),
+    ] {
+        let answer = f.run(host, &["@systemd", "GetAll", unit]);
+        assert_eq!(answer.exit_code, 0);
+        let props = unit_properties(&answer.stdout);
+        assert_eq!(props.keys().map(String::as_str).collect::<Vec<_>>(), SERVED);
+        assert_eq!(props["Id"], unit);
+        assert_eq!(props["Description"], unit);
+        assert_eq!(props["LoadState"], "not-found");
+        assert_eq!(props["ActiveState"], "inactive");
+        assert_eq!(props["UnitFileState"], "");
+        assert_eq!(props["UnitFilePreset"], "");
+        assert_eq!(props["NeedDaemonReload"], "false");
+    }
+}

@@ -5,7 +5,7 @@
 
 use crate::ctl::{self, Ctl};
 use crate::supervise::Supervisor;
-use crate::{soap, sync};
+use crate::{dbus, shim, soap, sync};
 use anyhow::Result;
 use barbecue_core::api::HostInfo;
 use std::sync::Arc;
@@ -60,6 +60,16 @@ async fn main_loop() -> Result<()> {
         "[fakehost] synced {} files (generation {generation})",
         first.files.len()
     );
+
+    // The agent connects to the system bus at its start, so D-Bus comes first. The bus has
+    // fixed paths, so it runs only on a real root.
+    if root == std::path::Path::new("/") {
+        let exec: dbus::Exec = Arc::new(|argv| Box::pin(shim::forward(argv)));
+        match dbus::start(exec).await {
+            Ok(()) => println!("[fakehost] serving {} on the system bus", dbus::BUS_NAME),
+            Err(e) => eprintln!("fakehost: D-Bus: {e:#}"),
+        }
+    }
 
     let agent = Supervisor::spawn(agent_bin);
     let mut term = signal(SignalKind::terminate())?;
