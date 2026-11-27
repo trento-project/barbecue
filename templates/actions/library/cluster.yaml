@@ -54,3 +54,17 @@ cluster-host-start:
   - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.host }}].@in_ccm", value: "true" }
   - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.host }}].@join", value: "member" }
   - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.host }}].@expected", value: "member" }
+
+# Maintenance of one resource (`on: true`) or not. `kind` is resource, clone or group: the
+# top-level element of crm_mon with id `resource`. It and the resources inside it show as
+# unmanaged while it is on, which web reads.
+cluster-resource-maintenance:
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.{{ params.kind }}[id={{ params.resource }}].@maintenance", value: "{{ 'true' if params.on else 'false' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.{{ params.kind }}[id={{ params.resource }}].@managed", value: "{{ 'false' if params.on else 'true' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.{{ params.kind }}[id={{ params.resource }}].resource[*].@managed", value: "{{ 'false' if params.on else 'true' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.{{ params.kind }}[id={{ params.resource }}].group[*].@managed", value: "{{ 'false' if params.on else 'true' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.{{ params.kind }}[id={{ params.resource }}].group[*].resource[*].@managed", value: "{{ 'false' if params.on else 'true' }}" }
+
+# Maintenance of one node (`on: true`) or not. Web shows the node's status as Maintenance.
+cluster-node-maintenance:
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.nodes.node[name={{ params.node }}].@maintenance", value: "{{ 'true' if params.on else 'false' }}" }

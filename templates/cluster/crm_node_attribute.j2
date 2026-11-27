@@ -1,0 +1,11 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{# `crm node attribute <node> show maintenance`. The fake keeps the maintenance of a node in
+   crm_mon (`maintenance` of the node). crm_attribute prints `true` for a node in maintenance
+   and `off` after `crm node ready`. An unknown node cannot be mapped. #}
+{% set node = args[2] %}
+{% if at(cluster.crm_mon, "nodes.node[name=" ~ node ~ "]") is none %}
+Could not map name={{ node }} to a UUID
+{% else %}
+scope=nodes  name=maintenance value={{ "true" if at(cluster.crm_mon, "nodes.node[name=" ~ node ~ "].@maintenance") == "true" else "off" }}
+{% endif %}

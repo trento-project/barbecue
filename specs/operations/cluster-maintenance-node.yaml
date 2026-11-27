@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Operations phase 1: maintenance of one node, on and then off, through web
+# (clustermaintenancechange@v1 with node_id, the pacemaker node name). Web runs the operator on
+# one node that it picks itself, so `agent_called` names no host.
+# `crm --force node maintenance node02` marks the node in maintenance in crm_mon, which the
+# operator reads back with `crm node attribute` and web shows as the node status. Off
+# refreshes every resource first, then runs `crm --force node ready node02`.
+name: Operations cluster maintenance of a node
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  # The baseline after the reset.
+  - cluster:
+      name: hana_cluster
+      details.nodes: { contains: { name: node02, status: Online } }
+      within: 120s
+when:
+  - request_operation:
+      operation: cluster_maintenance_change
+      target: { cluster: hana_cluster }
+      params: { maintenance: true, node_id: node02 }
+then:
+  - operation: { target: { cluster: hana_cluster }, result: updated, within: 120s }
+  - cluster:
+      name: hana_cluster
+      details.nodes: { contains: { name: node02, status: Maintenance } }
+      within: 120s
+  - cluster: { name: hana_cluster, details.nodes: { contains: { name: node01, status: Online } } }
+  - agent_called: { command: crm, args_contain: ["node maintenance node02"] }
+  - request_operation:
+      operation: cluster_maintenance_change
+      target: { cluster: hana_cluster }
+      params: { maintenance: false, node_id: node02 }
+  - operation: { target: { cluster: hana_cluster }, result: updated, within: 120s }
+  - cluster:
+      name: hana_cluster
+      details.nodes: { contains: { name: node02, status: Online } }
+      within: 120s
+  - agent_called: { command: crm, args_contain: ["node ready node02"] }
+  - no_unmatched_calls: true

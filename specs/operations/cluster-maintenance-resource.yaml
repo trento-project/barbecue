@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Operations phase 1: maintenance of one resource, on and then off, through web
+# (clustermaintenancechange@v1 with resource_id). Web runs the operator on one node that it
+# picks itself, so `agent_called` names no host. `crm maintenance on <resource>` marks the
+# resource unmanaged in crm_mon, which the operator reads back and web shows. Off refreshes
+# the resource first. The request to turn it off sits in `then`, because it can only start
+# when the first operation is complete.
+name: Operations cluster maintenance of a resource
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  # The baseline after the reset.
+  - cluster:
+      name: hana_cluster
+      details.resources: { contains: { id: rsc_ip_PRD_HDB00, managed: true } }
+      within: 120s
+when:
+  - request_operation:
+      operation: cluster_maintenance_change
+      target: { cluster: hana_cluster }
+      params: { maintenance: true, resource_id: rsc_ip_PRD_HDB00 }
+then:
+  - operation: { target: { cluster: hana_cluster }, result: updated, within: 120s }
+  - cluster:
+      name: hana_cluster
+      details.resources: { contains: { id: rsc_ip_PRD_HDB00, managed: false } }
+      within: 120s
+  - cluster: { name: hana_cluster, details.maintenance_mode: false }
+  - agent_called: { command: crm, args_contain: ["maintenance on rsc_ip_PRD_HDB00"] }
+  - request_operation:
+      operation: cluster_maintenance_change
+      target: { cluster: hana_cluster }
+      params: { maintenance: false, resource_id: rsc_ip_PRD_HDB00 }
+  - operation: { target: { cluster: hana_cluster }, result: updated, within: 120s }
+  - cluster:
+      name: hana_cluster
+      details.resources: { contains: { id: rsc_ip_PRD_HDB00, managed: true } }
+      within: 120s
+  - agent_called: { command: crm, args_contain: ["resource refresh rsc_ip_PRD_HDB00"] }
+  - agent_called: { command: crm, args_contain: ["maintenance off rsc_ip_PRD_HDB00"] }
+  - no_unmatched_calls: true

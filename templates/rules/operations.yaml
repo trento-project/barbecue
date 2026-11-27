@@ -10,6 +10,13 @@
 # turns maintenance off. IsHostOnline (crm_mon -1) and IsIdle (crmadmin -qD, then -qS <dc>)
 # use the cluster rules.
 #
+# The resource and node scopes of clustermaintenancechange@v1 (getMaintenanceState and
+# setMaintenanceState) keep their state in crm_mon, which web reads: `maintenance` and
+# `managed` of the top-level resource, clone or group, and `maintenance` of the node. The web
+# UI offers only top-level resources: a child id has no rule. crmsh would keep the meta and
+# node attributes in the CIB, which the fake leaves alone. While the whole cluster is in
+# maintenance mode, every resource and node also reads as in maintenance.
+#
 # crmclusterstop@v1 and crmclusterstart@v1 (crmclusterstop_v1.go, crmclusterstart_v1.go) on
 # one host: PLAN and VERIFY poll `crm_mon -1` (rule crm-mon-once), whose exit code follows the
 # node's `online` in crm_mon. Each one rolls back with the other command. A stop applies at
@@ -82,6 +89,41 @@ commands:
     effects:
       - use: saptune-solution
         with: { host: "{{ host.name }}", solution: "{{ args | last }}" }
+  - id: crm-resource-meta
+    when: cluster is not none
+    command: crm
+    args: { regex: '^resource meta \S+ show (maintenance|is-managed)$' }
+    template: cluster/crm_resource_meta.j2
+  - id: crm-maintenance-resource
+    when: >-
+      cluster is not none and (at(cluster.crm_mon, 'resources.resource[id=' ~ args[2] ~ ']') is not none
+      or at(cluster.crm_mon, 'resources.clone[id=' ~ args[2] ~ ']') is not none
+      or at(cluster.crm_mon, 'resources.group[id=' ~ args[2] ~ ']') is not none)
+    command: crm
+    args: { regex: '^maintenance (on|off) \S+$' }
+    stdout: ""
+    effects:
+      - use: cluster-resource-maintenance
+        with:
+          cluster: "{{ cluster.name }}"
+          resource: "{{ args[2] }}"
+          kind: "{{ 'clone' if at(cluster.crm_mon, 'resources.clone[id=' ~ args[2] ~ ']') is not none else ('group' if at(cluster.crm_mon, 'resources.group[id=' ~ args[2] ~ ']') is not none else 'resource') }}"
+          "on": "{{ args[1] == 'on' }}"
+  # A node that the cluster does not know fails with "Could not map": crmsh exits 1.
+  - id: crm-node-attribute-maintenance
+    when: cluster is not none
+    command: crm
+    args: { regex: '^node attribute \S+ show maintenance$' }
+    template: cluster/crm_node_attribute.j2
+    exit_code_expr: "0 if at(cluster.crm_mon, 'nodes.node[name=' ~ args[2] ~ ']') is not none else 1"
+  - id: crm-node-maintenance
+    when: cluster is not none and at(cluster.crm_mon, 'nodes.node[name=' ~ args[3] ~ ']') is not none
+    command: crm
+    args: { regex: '^--force node (maintenance|ready) \S+$' }
+    stdout: ""
+    effects:
+      - use: cluster-node-maintenance
+        with: { cluster: "{{ cluster.name }}", node: "{{ args[3] }}", "on": "{{ args[2] == 'maintenance' }}" }
   - id: crm-cluster-stop
     when: cluster is not none
     command: crm

@@ -111,6 +111,15 @@ impl Ops {
             .map(|f| String::from_utf8(STANDARD.decode(f.content_b64).unwrap()).unwrap())
     }
 
+    /// Whether some rule answers the command.
+    fn has_rule(&self, host: &str, argv: &[&str]) -> bool {
+        let argv: Vec<String> = argv.iter().map(ToString::to_string).collect();
+        self.world()
+            .find_command(host, &argv, None, None)
+            .unwrap()
+            .is_some()
+    }
+
     /// Answers a command like the controller: the stdout and the exit code, then the effects
     /// of the rule and the deferred effects that the call made due.
     fn exec(&mut self, host: &str, argv: &[&str]) -> Answer {
@@ -257,6 +266,53 @@ fn reboot_scheduled(f: &mut Ops, host: &str) -> bool {
                 .contains(&u.get("Name").map_or("", String::as_str))
     });
     job || timer || f.file(host, "/run/systemd/shutdown/scheduled").is_some()
+}
+
+/// Agent v3.2.0 `parseStateOutput` (clustermaintenancechange_v1.go): the last line of the
+/// trimmed output, read as a Go bool.
+fn parse_state_output(out: &str) -> bool {
+    match out.trim().lines().last().unwrap_or("") {
+        "1" | "t" | "T" | "true" | "TRUE" | "True" => true,
+        "0" | "f" | "F" | "false" | "FALSE" | "False" => false,
+        other => panic!("the agent cannot read {other:?} as a bool"),
+    }
+}
+
+/// Agent v3.2.0 `getMaintenanceState` (clustermaintenancechange_v1.go), resource scope.
+fn resource_maintenance(f: &mut Ops, host: &str, resource: &str) -> bool {
+    let answer = f.exec(
+        host,
+        &["crm", "resource", "meta", resource, "show", "maintenance"],
+    );
+    assert_eq!(answer.code, 0, "{answer:?}");
+    if !answer.out.contains("not found") {
+        return parse_state_output(&answer.out);
+    }
+    let answer = f.exec(
+        host,
+        &["crm", "resource", "meta", resource, "show", "is-managed"],
+    );
+    assert_eq!(answer.code, 0, "{answer:?}");
+    if answer.out.contains("not found") {
+        return false;
+    }
+    !parse_state_output(&answer.out)
+}
+
+/// Agent v3.2.0 `getMaintenanceState`, node scope: fails only on "Could not map", else
+/// `value=(.*)` must be `true`.
+fn node_maintenance(f: &mut Ops, host: &str, node: &str) -> Result<bool, String> {
+    let answer = f.exec(
+        host,
+        &["crm", "node", "attribute", node, "show", "maintenance"],
+    );
+    if answer.code != 0 && answer.out.contains("Could not map") {
+        return Err(answer.out);
+    }
+    Ok(answer
+        .out
+        .split_once("value=")
+        .is_some_and(|(_, v)| v.lines().next() == Some("true")))
 }
 
 const REFRESH_DONE: &str = "got reply (done)";
@@ -474,4 +530,91 @@ fn a_cancelled_reboot_keeps_the_agent_running() {
         f.advance(1);
         assert_ne!(f.host("node02")["agent"]["running"], false);
     }
+}
+
+/// clustermaintenancechange@v1, resource scope, on a primitive: read the maintenance meta
+/// attribute (or else is-managed), set it, read it again. Off refreshes the resource first.
+#[test]
+fn resource_maintenance_passes_the_operator_checks() {
+    let mut f = Ops::new();
+    let rsc = "rsc_ip_PRD_HDB00";
+    assert!(!resource_maintenance(&mut f, "node01", rsc));
+    assert_eq!(f.exec("node01", &["crm", "maintenance", "on", rsc]).code, 0);
+    assert!(resource_maintenance(&mut f, "node01", rsc));
+    let mon = crm_mon(&mut f, "node02");
+    let line = line_with(&mon, &format!(r#"id="{rsc}""#));
+    assert!(line.contains(r#"managed="false""#), "{line}");
+    assert!(line.contains(r#"maintenance="true""#), "{line}");
+    let stonith = line_with(&mon, r#"id="stonith-sbd""#);
+    assert!(stonith.contains(r#"managed="true""#), "only {rsc} changes");
+
+    let refresh = f.exec("node02", &["/usr/sbin/crm", "resource", "refresh", rsc]);
+    assert!(refresh.out.contains(REFRESH_DONE));
+    f.exec("node02", &["crm", "maintenance", "off", rsc]);
+    assert!(!resource_maintenance(&mut f, "node02", rsc));
+    let mon = crm_mon(&mut f, "node01");
+    assert!(line_with(&mon, &format!(r#"id="{rsc}""#)).contains(r#"managed="true""#));
+}
+
+/// The web UI offers clones too. A clone and its instances turn unmanaged.
+#[test]
+fn clone_maintenance_covers_its_instances() {
+    let mut f = Ops::new();
+    let clone = "msl_SAPHana_PRD_HDB00";
+    assert!(!resource_maintenance(&mut f, "node01", clone));
+    f.exec("node01", &["crm", "maintenance", "on", clone]);
+    assert!(resource_maintenance(&mut f, "node01", clone));
+    let mon = crm_mon(&mut f, "node01");
+    assert!(line_with(&mon, &format!(r#"id="{clone}""#)).contains(r#"managed="false""#));
+    for line in mon
+        .lines()
+        .filter(|l| l.contains(r#"<resource "#) && l.contains(r#"id="rsc_SAPHana_PRD_HDB00""#))
+    {
+        assert!(line.contains(r#"managed="false""#), "{line}");
+    }
+    let topology = line_with(&mon, r#"id="cln_SAPHanaTopology_PRD_HDB00""#);
+    assert!(topology.contains(r#"managed="true""#));
+    // An id that is not a top-level resource has no rule, as the web UI never sends one.
+    assert!(!f.has_rule(
+        "node01",
+        &["crm", "maintenance", "on", "rsc_SAPHana_PRD_HDB00"]
+    ));
+}
+
+/// clustermaintenancechange@v1, node scope: `crm node attribute` reads the node attribute,
+/// `crm --force node maintenance|ready` changes it.
+#[test]
+fn node_maintenance_passes_the_operator_checks() {
+    let mut f = Ops::new();
+    assert_eq!(node_maintenance(&mut f, "node01", "node02"), Ok(false));
+    assert_eq!(
+        f.exec(
+            "node01",
+            &["crm", "--force", "node", "maintenance", "node02"]
+        )
+        .code,
+        0
+    );
+    assert_eq!(node_maintenance(&mut f, "node01", "node02"), Ok(true));
+    assert_eq!(node_maintenance(&mut f, "node02", "node01"), Ok(false));
+    let mon = crm_mon(&mut f, "node01");
+    assert!(line_with(&mon, r#"name="node02" online="#).contains(r#"maintenance="true""#));
+    assert!(line_with(&mon, r#"name="node01" online="#).contains(r#"maintenance="false""#));
+
+    // Off: the operator refreshes every resource, then sets the node ready.
+    assert!(
+        f.exec("node01", &["/usr/sbin/crm", "resource", "refresh"])
+            .out
+            .contains(REFRESH_DONE)
+    );
+    f.exec("node01", &["crm", "--force", "node", "ready", "node02"]);
+    assert_eq!(node_maintenance(&mut f, "node01", "node02"), Ok(false));
+    let answer = f.exec(
+        "node01",
+        &["crm", "node", "attribute", "node02", "show", "maintenance"],
+    );
+    assert_eq!(answer.out.trim(), "scope=nodes  name=maintenance value=off");
+
+    // A node that the cluster does not know.
+    assert!(node_maintenance(&mut f, "node01", "node09").is_err());
 }
