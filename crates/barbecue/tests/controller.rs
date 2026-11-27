@@ -3,7 +3,8 @@
 
 use barbecue::controller::{self, Config};
 use barbecue_core::api::{
-    CallRecord, CollectedPayload, ExecRequest, ExecResponse, HostFiles, HostInfo, StateView,
+    CallRecord, CollectedPayload, ExecRequest, ExecResponse, HostFiles, HostInfo, HostNetwork,
+    StateView,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -18,6 +19,12 @@ hosts:
   - name: node01
     ip: 10.10.0.11
     sap_instances: ["00"]
+    network:
+      addresses: ["10.90.1.27/24", "10.90.1.100/24"]
+    cloud:
+      metadata:
+        /metadata/instance: { compute: { name: vm01 } }
+        /latest/meta-data/ami-id: ami-0123
   - name: node02
     ip: 10.10.0.12
 cluster:
@@ -59,6 +66,21 @@ soap:
   - id: process-list
     operation: GetProcessList
     template: plist.j2
+metadata:
+  - id: token
+    method: PUT
+    path: '^/latest/api/token$'
+    body: "token-of-{{ host.name }}"
+  - id: instance
+    path: '^/metadata/'
+    headers: { Metadata: "true" }
+    when: "host.cloud is defined and extra.path in host.cloud.metadata"
+    body: "{{ host.cloud.metadata[extra.path] | tojson }}"
+    content_type: application/json
+  - id: plain
+    path: '^/latest/meta-data/'
+    when: "host.cloud is defined and extra.path in host.cloud.metadata"
+    template: metadata.j2
 "#;
 
 fn write(path: &Path, text: &str) {
@@ -99,6 +121,10 @@ impl Server {
             "maintenance={{ model.cluster.maintenance }} host={{ host.name }} agent={{ host.agent_id }} calls={{ counters.crm | default(0) }}",
         );
         write(&scenario.join("templates/broken.j2"), "{{ nope.nothing }}");
+        write(
+            &scenario.join("templates/metadata.j2"),
+            "{{ host.cloud.metadata[extra.path] }} via {{ extra.method }} {{ extra.query }}",
+        );
         write(
             &scenario.join("templates/motd.j2"),
             "hello {{ host.name }} {{ model.cluster.maintenance }}",
@@ -902,4 +928,124 @@ async fn a_reset_forgets_the_collected_payloads() {
     let _: StateView = server.post("/v1/reset", json!({ "salt": "next" })).await;
     let collected: Vec<CollectedPayload> = server.get("/v1/collected").await;
     assert!(collected.is_empty());
+}
+
+#[tokio::test]
+async fn a_host_lists_its_extra_addresses() {
+    let server = Server::start().await;
+    let network: HostNetwork = server.get("/v1/hosts/node01/network").await;
+    assert_eq!(network.addresses, ["10.90.1.27/24", "10.90.1.100/24"]);
+    let none: HostNetwork = server.get("/v1/hosts/node02/network").await;
+    assert!(none.addresses.is_empty());
+
+    let _: StateView = server
+        .post(
+            "/v1/patches",
+            json!([{ "set": { "path": "hosts.0.network.addresses", "value": ["10.90.1.27/24"] } }]),
+        )
+        .await;
+    let after: HostNetwork = server.get("/v1/hosts/node01/network").await;
+    assert_eq!(after.addresses, ["10.90.1.27/24"]);
+    assert!(after.generation > network.generation);
+}
+
+impl Server {
+    async fn metadata(
+        &self,
+        method: reqwest::Method,
+        host: &str,
+        path_and_query: &str,
+        headers: &[(&str, &str)],
+    ) -> (u16, String, String) {
+        let mut request = self.client.request(
+            method,
+            self.url(&format!("/v1/hosts/{host}/metadata{path_and_query}")),
+        );
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = request.send().await.unwrap();
+        let status = response.status().as_u16();
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        (status, content_type, response.text().await.unwrap())
+    }
+}
+
+/// The controller answers a metadata request from `cloud.metadata` of the host, through
+/// the first metadata rule whose method, path and headers match.
+#[tokio::test]
+async fn metadata_comes_from_the_model_through_a_rule() {
+    let server = Server::start().await;
+    let get = reqwest::Method::GET;
+    let (status, content_type, body) = server
+        .metadata(
+            get.clone(),
+            "node01",
+            "/metadata/instance?api-version=2021-02-01&format=json",
+            &[("Metadata", "True")],
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        content_type.starts_with("application/json"),
+        "{content_type}"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({ "compute": { "name": "vm01" } })
+    );
+
+    // A template sees the method and the query.
+    let (status, _, body) = server
+        .metadata(get.clone(), "node01", "/latest/meta-data/ami-id?x=1", &[])
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(body, "ami-0123 via GET x=1");
+
+    let (status, _, body) = server
+        .metadata(reqwest::Method::PUT, "node01", "/latest/api/token", &[])
+        .await;
+    assert_eq!((status, body.as_str()), (200, "token-of-node01"));
+}
+
+#[tokio::test]
+async fn metadata_without_model_data_is_404() {
+    let server = Server::start().await;
+    let get = reqwest::Method::GET;
+    // node02 has no cloud metadata.
+    let (status, _, _) = server
+        .metadata(
+            get.clone(),
+            "node02",
+            "/metadata/instance",
+            &[("Metadata", "true")],
+        )
+        .await;
+    assert_eq!(status, 404);
+    // A path the model does not hold.
+    let (status, _, _) = server
+        .metadata(
+            get.clone(),
+            "node01",
+            "/metadata/other",
+            &[("Metadata", "true")],
+        )
+        .await;
+    assert_eq!(status, 404);
+    // Azure answers only with the Metadata header: without it no rule matches.
+    let (status, _, body) = server
+        .metadata(get.clone(), "node01", "/metadata/instance", &[])
+        .await;
+    assert_eq!(status, 404);
+    assert!(body.contains("/metadata/instance"), "{body}");
+    // An unknown host.
+    let (status, _, _) = server
+        .metadata(get, "nope", "/metadata/instance", &[("Metadata", "true")])
+        .await;
+    assert_eq!(status, 404);
 }

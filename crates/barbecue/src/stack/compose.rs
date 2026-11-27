@@ -44,6 +44,10 @@ const DEFAULT_PROJECT: &str = "default";
 pub const AGENT_VERSION: &str = "3.2.0";
 /// BEAM under amd64 emulation on arm64 runs stale JIT code unless it maps code once.
 const ERL_FLAGS: &str = "+JMsingle true";
+/// The cloud metadata address. fakehost serves it inside each fake host.
+const METADATA_ADDRESS: &str = "169.254.169.254";
+/// The name the GCP discovery of the agent asks for (internal/core/cloud/gcp.go).
+const GCP_METADATA_HOST: &str = "metadata.google.internal";
 /// The folder the wanda image reads checks from. The checks image copies its catalog there.
 const CHECKS_DIR: &str = "/usr/share/trento/checks";
 
@@ -561,7 +565,11 @@ fn fake_host(spec: &ComposeSpec, host: &FakeHost) -> Service {
             .hosts
             .iter()
             .map(|h| format!("{}:{}", h.name, h.ip))
+            .chain([format!("{GCP_METADATA_HOST}:{METADATA_ADDRESS}")])
             .collect(),
+        // fakehost adds the model addresses and routes the metadata address to itself.
+        // NET_ADMIN applies to the network namespace of the container only.
+        cap_add: vec!["NET_ADMIN".to_string()],
         depends_on: depends(&[("controller", "service_started")]),
         ..Service::default()
     }
@@ -741,6 +749,8 @@ struct Service {
     networks: BTreeMap<String, Attach>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     extra_hosts: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    cap_add: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     depends_on: BTreeMap<String, Depends>,
     #[serde(skip_serializing_if = "Option::is_none")]

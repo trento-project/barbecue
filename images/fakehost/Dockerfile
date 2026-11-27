@@ -59,6 +59,8 @@ FROM registry.suse.com/bci/bci-base:16.0 AS agent-file
 COPY --from=agent --chmod=0755 trento-agent /usr/bin/trento-agent
 
 FROM agent-${AGENT_SOURCE}
+# fakehost adds the model addresses and routes the cloud metadata address with `ip`.
+RUN zypper -n in --no-recommends iproute2 && zypper clean -a
 COPY --from=fakehost-build /fakehost /usr/local/bin/fakehost
 RUN ["/usr/local/bin/fakehost", "install-shims", "--dir", "/"]
 ENTRYPOINT ["/usr/local/bin/fakehost", "run"]

@@ -5,7 +5,7 @@
 
 use crate::ctl::{self, Ctl};
 use crate::supervise::Supervisor;
-use crate::{soap, sync};
+use crate::{metadata, net, soap, sync};
 use anyhow::Result;
 use barbecue_core::api::HostInfo;
 use std::sync::Arc;
@@ -51,6 +51,11 @@ async fn main_loop() -> Result<()> {
         }
     }
 
+    match metadata::start(ctl.clone()).await {
+        Ok(()) => println!("[fakehost] cloud metadata on {}:80", metadata::ADDRESS),
+        Err(e) => eprintln!("fakehost: no cloud metadata endpoint: {e:#}"),
+    }
+
     // `u64::MAX` is never a generation, so the controller answers at once.
     let first = retry("files", || sync::fetch(&ctl, u64::MAX)).await;
     sync::write_all(&root, &first.files);
@@ -60,6 +65,11 @@ async fn main_loop() -> Result<()> {
         "[fakehost] synced {} files (generation {generation})",
         first.files.len()
     );
+
+    // The extra addresses are in place before the first host discovery.
+    let mut addresses = net::Reconciler::new(net::DEVICE);
+    let mut network_error = None;
+    net::sync(&ctl, &mut addresses, &mut network_error).await;
 
     let agent = Supervisor::spawn(agent_bin);
     let mut term = signal(SignalKind::terminate())?;
@@ -74,6 +84,7 @@ async fn main_loop() -> Result<()> {
                     // Any returned generation is current, also a lower one after a controller restart.
                     sync::write_all(&root, &files.files);
                     generation = files.generation;
+                    net::sync(&ctl, &mut addresses, &mut network_error).await;
                     if files.identity_generation != identity {
                         identity = files.identity_generation;
                         println!("[fakehost] identity changed, restarting the agent");

@@ -98,3 +98,13 @@ pub struct CollectedPayload {
     pub received_at: String,
     pub payload: Value,
 }
+
+/// The extra addresses of a host (`network.addresses` in the model), which fakehost adds
+/// inside the container. `GET /v1/hosts/{host}/network`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostNetwork {
+    /// The model generation the addresses belong to.
+    pub generation: u64,
+    /// Addresses with a prefix length, for example `10.90.1.27/24`.
+    pub addresses: Vec<String>,
+}

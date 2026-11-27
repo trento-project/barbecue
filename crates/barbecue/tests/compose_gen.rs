@@ -98,7 +98,15 @@ fn compose_extra_hosts_cover_all_hosts() {
     for host in hosts() {
         let mut extra = strings(&service(&compose, &host.name)["extra_hosts"]);
         extra.sort();
-        assert_eq!(extra, ["node01:172.31.0.11", "node02:172.31.0.12"]);
+        // The GCP discovery asks metadata.google.internal, which fakehost serves locally.
+        assert_eq!(
+            extra,
+            [
+                "metadata.google.internal:169.254.169.254",
+                "node01:172.31.0.11",
+                "node02:172.31.0.12"
+            ]
+        );
     }
 }
 
@@ -479,4 +487,20 @@ fn a_stack_is_either_a_collector_or_has_a_server() {
     s.collector = true;
     let error = compose::render(&s).unwrap_err().to_string();
     assert!(error.contains("collector"), "{error}");
+}
+
+/// fakehost adds the model addresses inside the container and routes the metadata address
+/// to itself: that needs NET_ADMIN, which stays inside the container network namespace.
+#[test]
+fn fake_hosts_may_change_their_own_network() {
+    let compose = generate(&spec(false, false));
+    for host in hosts() {
+        assert_eq!(
+            strings(&service(&compose, &host.name)["cap_add"]),
+            ["NET_ADMIN"],
+            "{}",
+            host.name
+        );
+    }
+    assert!(service(&compose, "controller").get("cap_add").is_none());
 }

@@ -8,12 +8,12 @@ use crate::stack::compose::Subnet;
 use anyhow::{Context as _, Result};
 use barbecue_core::api::{
     AgentSettings, CallKind, CallRecord, CollectedPayload, ExecRequest, ExecResponse, HostFiles,
-    HostInfo, StateView,
+    HostInfo, HostNetwork, StateView,
 };
 use barbecue_core::identity::agent_id;
-use barbecue_core::model::{Patch, Scenario};
+use barbecue_core::model::{MetadataRule, Patch, Scenario};
 use barbecue_core::patch;
-use barbecue_core::render::Renderer;
+use barbecue_core::render::{RenderContext, Renderer};
 use barbecue_core::rules::override_path;
 use barbecue_core::surface::{RenderError, World};
 use serde_json::Value;
@@ -60,6 +60,23 @@ impl From<RenderError> for ApiError {
 pub enum SoapOutcome {
     Response(String),
     NoRule(String),
+}
+
+/// A cloud metadata request as fakehost forwards it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct MetadataRequest {
+    pub method: String,
+    /// The path below 169.254.169.254, with its leading `/`.
+    pub path: String,
+    /// The raw query string, empty without one.
+    pub query: String,
+    /// Header names in lowercase.
+    pub headers: BTreeMap<String, String>,
+}
+
+pub enum MetadataOutcome {
+    Answer { content_type: String, body: String },
+    NotFound(String),
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -181,6 +198,11 @@ fn load(
     subnet: Option<Subnet>,
 ) -> Result<(Scenario, Renderer, String)> {
     let mut scenario = Scenario::load(scenario_dir, templates, salt)?;
+    for rule in &scenario.rules.metadata {
+        regex::Regex::new(&rule.path).with_context(|| {
+            format!("metadata rule {}: bad path regex {:?}", rule.id, rule.path)
+        })?;
+    }
     if let Some(subnet) = subnet {
         relocate_host_ips(&mut scenario.model, subnet)?;
     }
@@ -429,6 +451,34 @@ impl Controller {
 
     pub async fn calls(&self, filter: &CallFilter) -> Vec<CallRecord> {
         self.live.read().await.calls.query(filter)
+    }
+
+    /// The extra addresses of a host, `network.addresses` in the model.
+    pub async fn network(&self, host: &str) -> Result<HostNetwork, ApiError> {
+        let live = self.live.read().await;
+        let addresses = live
+            .host_object(host)?
+            .pointer("/network/addresses")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|a| a.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(HostNetwork {
+            generation: live.generation,
+            addresses,
+        })
+    }
+
+    pub async fn metadata(
+        &self,
+        host: &str,
+        request: &MetadataRequest,
+    ) -> Result<MetadataOutcome, ApiError> {
+        self.live.read().await.metadata(host, request)
     }
 
     /// True when `given` is the API key of the agent settings. Without settings no key is.
@@ -759,6 +809,80 @@ impl Live {
         self.calls
             .push(host, CallKind::Soap, summary, Some(rule.id), None);
         Ok(SoapOutcome::Response(soap::envelope(&element)))
+    }
+}
+
+/// The method, the path regex and the headers of the rule match. An invalid regex never
+/// matches; the controller rejects one at load.
+fn metadata_rule_matches(rule: &MetadataRule, request: &MetadataRequest) -> bool {
+    rule.method.eq_ignore_ascii_case(&request.method)
+        && regex::Regex::new(&rule.path).is_ok_and(|re| re.is_match(&request.path))
+        && rule.headers.iter().all(|(name, value)| {
+            request
+                .headers
+                .get(&name.to_ascii_lowercase())
+                .is_some_and(|given| given.eq_ignore_ascii_case(value))
+        })
+}
+
+impl Live {
+    /// Answers from the model through the first metadata rule that matches.
+    fn metadata(&self, host: &str, request: &MetadataRequest) -> Result<MetadataOutcome, ApiError> {
+        self.host_object(host)?;
+        let what = format!("{} {}", request.method, request.path);
+        let Some(rule) = self
+            .scenario
+            .rules
+            .metadata
+            .iter()
+            .find(|r| metadata_rule_matches(r, request))
+        else {
+            return Ok(MetadataOutcome::NotFound(format!(
+                "barbecue: no metadata rule for {what}"
+            )));
+        };
+        let host_value = self
+            .world()
+            .host(host)
+            .ok_or_else(|| ApiError::NotFound(format!("no host named {host:?}")))?;
+        let extra = serde_json::to_value(request).map_err(|e| ApiError::Internal(e.to_string()))?;
+        let ctx = RenderContext {
+            model: &self.model,
+            host: &host_value,
+            args: &[],
+            counters: &self.counters,
+            extra,
+        };
+        let fail = |part: &str, error: anyhow::Error| ApiError::Template {
+            template: format!("{}:{part}", rule.id),
+            error: format!("{error:#}"),
+        };
+        if let Some(when) = &rule.when {
+            let on = self
+                .renderer
+                .eval_when(when, &ctx)
+                .map_err(|e| fail("when", e))?;
+            if !on {
+                return Ok(MetadataOutcome::NotFound(format!(
+                    "barbecue: no metadata for {what} on {host}"
+                )));
+            }
+        }
+        let body = match (&rule.template, &rule.body) {
+            (Some(template), _) => self
+                .renderer
+                .render(template, &ctx)
+                .map_err(|e| fail(template, e))?,
+            (None, Some(body)) => self
+                .renderer
+                .render_str(body, &ctx)
+                .map_err(|e| fail("body", e))?,
+            (None, None) => String::new(),
+        };
+        Ok(MetadataOutcome::Answer {
+            content_type: rule.content_type.clone(),
+            body,
+        })
     }
 }
 

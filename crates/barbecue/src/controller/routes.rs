@@ -5,18 +5,19 @@
 
 use super::soap;
 use super::state::{
-    ApiError, CallFilter, CollectRequest, Controller, ResetRequest, SoapOutcome, constant_time_eq,
+    ApiError, CallFilter, CollectRequest, Controller, MetadataOutcome, MetadataRequest,
+    ResetRequest, SoapOutcome, constant_time_eq,
 };
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::extract::{DefaultBodyLimit, Path, Query, RawQuery, Request, State};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{any, get, post, put};
 use axum::{Json, Router};
 use barbecue_core::api::{
     AgentSettings, CallRecord, CollectedPayload, ExecRequest, ExecResponse, HostFiles, HostInfo,
-    StateView,
+    HostNetwork, StateView,
 };
 use barbecue_core::model::Patch;
 use serde::Deserialize;
@@ -52,6 +53,8 @@ pub fn router(controller: Arc<Controller>, token: Option<String>) -> Router {
         .route("/v1/hosts/{host}/exec", post(exec))
         .route("/v1/hosts/{host}/soap/{instance}", post(soap_call))
         .route("/v1/hosts/{host}/agent-config", get(agent_config))
+        .route("/v1/hosts/{host}/network", get(network))
+        .route("/v1/hosts/{host}/metadata/{*path}", any(metadata))
         .route("/v1/agent-settings", put(agent_settings))
         .route("/v1/calls", get(calls))
         .route("/v1/collected", get(collected))
@@ -248,4 +251,42 @@ async fn collected_one(
     Path((host, discovery_type)): Path<(String, String)>,
 ) -> ApiResult<Json<CollectedPayload>> {
     Ok(Json(c.collected_one(&host, &discovery_type).await?))
+}
+
+async fn network(State(c): Shared, Path(host): Path<String>) -> ApiResult<Json<HostNetwork>> {
+    Ok(Json(c.network(&host).await?))
+}
+
+/// A cloud metadata request that fakehost forwards, with the method, query and headers of
+/// the agent's request. The controller token never reaches the templates.
+async fn metadata(
+    State(c): Shared,
+    method: Method,
+    Path((host, path)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let request = MetadataRequest {
+        method: method.to_string(),
+        path: format!("/{path}"),
+        query: query.unwrap_or_default(),
+        headers: headers
+            .iter()
+            .filter(|(name, _)| *name != header::AUTHORIZATION)
+            .filter_map(|(name, value)| {
+                Some((name.as_str().to_string(), value.to_str().ok()?.to_string()))
+            })
+            .collect(),
+    };
+    Ok(match c.metadata(&host, &request).await? {
+        MetadataOutcome::Answer { content_type, body } => {
+            ([(header::CONTENT_TYPE, content_type)], body).into_response()
+        }
+        MetadataOutcome::NotFound(message) => (
+            StatusCode::NOT_FOUND,
+            [(header::CONTENT_TYPE, "text/plain".to_string())],
+            message,
+        )
+            .into_response(),
+    })
 }
