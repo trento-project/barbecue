@@ -40,6 +40,8 @@ enum Command {
     Test(cli::test::TestArgs),
     /// Compare the payloads the agents sent (collector mode) with a fixture folder.
     Roundtrip(cli::roundtrip::RoundtripArgs),
+    /// Query the Trento web API of the stack with its admin credentials.
+    Trento(cli::trento::TrentoArgs),
 }
 
 #[derive(Args)]
@@ -131,6 +133,7 @@ async fn main() -> Result<()> {
         Command::Status(args) => cli::status::run(args).await,
         Command::Act(args) => cli::act::run(args).await,
         Command::Calls(args) => cli::calls::run(args).await,
+        Command::Trento(args) => cli::trento::run(args).await,
         Command::Test(args) => match cli::test::run(args).await {
             Ok(code) => std::process::exit(code),
             Err(e) => {
