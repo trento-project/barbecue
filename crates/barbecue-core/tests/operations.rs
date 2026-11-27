@@ -68,6 +68,20 @@ impl Ops {
         self
     }
 
+    fn world(&self) -> World<'_> {
+        World {
+            rules: &self.scenario.rules,
+            renderer: &self.renderer,
+            library: &self.scenario.library,
+            model: &self.model,
+            counters: &self.counters,
+        }
+    }
+
+    fn host(&self, name: &str) -> Value {
+        self.world().host(name).unwrap()
+    }
+
     /// Answers a command like the controller: the stdout and the exit code, then the effects
     /// of the rule and the deferred effects that the call made due.
     fn exec(&mut self, host: &str, argv: &[&str]) -> Answer {
@@ -163,6 +177,31 @@ fn assert_node_state(cib: &str, node: &str, running: bool) {
     for attr in expected {
         assert!(line.contains(attr), "{attr} in {line}");
     }
+}
+
+/// `Key=value` records split by an empty line, the `@systemd` answer format
+/// (crates/fakehost/src/dbus.rs).
+fn records(out: &str) -> Vec<BTreeMap<String, String>> {
+    out.split("\n\n")
+        .filter(|r| !r.trim().is_empty())
+        .map(|r| {
+            r.lines()
+                .filter_map(|l| l.split_once('='))
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        })
+        .collect()
+}
+
+/// Agent v3.2.0 `IsEnabled` (internal/core/systemd/systemd.go): the `UnitFileState` of
+/// `Properties.Get` is exactly `enabled`.
+fn unit_enabled(f: &mut Ops, host: &str, unit: &str) -> bool {
+    let answer = f.exec(host, &["@systemd", "GetAll", unit]);
+    assert_eq!(answer.code, 0, "{answer:?}");
+    records(&answer.out)[0]
+        .get("UnitFileState")
+        .map(String::as_str)
+        == Some("enabled")
 }
 
 const REFRESH_DONE: &str = "got reply (done)";
@@ -281,4 +320,40 @@ fn the_first_node_to_start_in_a_stopped_cluster_is_the_dc() {
     assert!(line_with(&mon, "<current_dc").contains(r#"name="node02""#));
     assert!(line_with(&mon, r#"name="node02" online="#).contains(r#"is_dc="true""#));
     assert!(line_with(&mon, r#"name="node01" online="#).contains(r#"is_dc="false""#));
+}
+
+/// pacemakerdisable@v1 and pacemakerenable@v1 (servicedisable_v1.go, serviceenable_v1.go):
+/// read UnitFileState, change the unit file, reload systemd, read again. Only the calling
+/// host changes.
+#[test]
+fn pacemaker_disable_and_enable_pass_the_operator_checks() {
+    let mut f = Ops::new();
+    let unit = "pacemaker.service";
+    assert!(unit_enabled(&mut f, "node02", unit));
+    let disable = f.exec("node02", &["@systemd", "DisableUnitFiles", unit, "false"]);
+    assert_eq!(disable.code, 0);
+    assert!(
+        records(&disable.out)
+            .iter()
+            .all(|r| r.get("Type").map(String::as_str) == Some("unlink"))
+    );
+    assert_eq!(f.exec("node02", &["@systemd", "Reload"]).code, 0);
+    assert!(!unit_enabled(&mut f, "node02", unit));
+    assert_eq!(
+        f.host("node02")["units"][unit]["unit_file_state"],
+        "disabled"
+    );
+    assert!(
+        unit_enabled(&mut f, "node01", unit),
+        "node01 keeps its unit"
+    );
+
+    let enable = f.exec(
+        "node02",
+        &["@systemd", "EnableUnitFiles", unit, "false", "true"],
+    );
+    assert_eq!(enable.code, 0);
+    assert!(enable.out.contains("Type=symlink"), "{enable:?}");
+    assert_eq!(f.exec("node02", &["@systemd", "Reload"]).code, 0);
+    assert!(unit_enabled(&mut f, "node02", unit));
 }
