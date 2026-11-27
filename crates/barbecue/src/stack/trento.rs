@@ -8,12 +8,15 @@ use super::checked;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::Mutex;
 use std::time::Duration;
 
 pub struct Trento {
     base: String,
     http: reqwest::Client,
-    access_token: Option<String>,
+    access_token: Mutex<Option<String>>,
+    /// Kept in memory to log in again: web access tokens expire after 180 s.
+    credentials: Option<(String, String)>,
 }
 
 #[derive(Deserialize)]
@@ -35,7 +38,8 @@ impl Trento {
         Ok(Trento {
             base: base.trim_end_matches('/').to_string(),
             http,
-            access_token: None,
+            access_token: Mutex::new(None),
+            credentials: None,
         })
     }
 
@@ -58,6 +62,13 @@ impl Trento {
 
     /// `POST /api/session` with the user name and password.
     pub async fn login(&mut self, user: &str, password: &str) -> Result<()> {
+        let token = self.session(user, password).await?;
+        self.set_token(token);
+        self.credentials = Some((user.to_string(), password.to_string()));
+        Ok(())
+    }
+
+    async fn session(&self, user: &str, password: &str) -> Result<String> {
         let response = self
             .http
             .post(self.url("/api/session"))
@@ -66,22 +77,43 @@ impl Trento {
             .await
             .with_context(|| format!("logging in to {}", self.base))?;
         let session: Session = checked(response, "POST /api/session").await?.json().await?;
-        self.access_token = Some(session.access_token);
-        Ok(())
+        Ok(session.access_token)
     }
 
-    async fn get(&self, path: &str) -> Result<Value> {
-        let token = self
+    fn token(&self) -> Option<String> {
+        self.access_token
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set_token(&self, token: String) {
+        *self
             .access_token
-            .as_deref()
-            .context("log in to Trento first")?;
-        let response = self
-            .http
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token);
+    }
+
+    async fn send_get(&self, path: &str, token: &str) -> Result<reqwest::Response> {
+        self.http
             .get(self.url(path))
             .bearer_auth(token)
             .send()
             .await
-            .with_context(|| format!("GET {}{path}", self.base))?;
+            .with_context(|| format!("GET {}{path}", self.base))
+    }
+
+    /// A GET with the access token. On 401 it logs in again once and retries.
+    async fn get(&self, path: &str) -> Result<Value> {
+        let token = self.token().context("log in to Trento first")?;
+        let mut response = self.send_get(path, &token).await?;
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED
+            && let Some((user, password)) = &self.credentials
+        {
+            let fresh = self.session(user, password).await?;
+            self.set_token(fresh.clone());
+            response = self.send_get(path, &fresh).await?;
+        }
         Ok(checked(response, &format!("GET {path}"))
             .await?
             .json()

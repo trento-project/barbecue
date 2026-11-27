@@ -479,14 +479,14 @@ fn rabbitmq(spec: &ComposeSpec) -> Service {
     }
 }
 
-/// Runs once: the image's entrypoint copies its catalog into the `checks` volume.
+/// Runs once (compose restarts nothing by default): the image's entrypoint copies its
+/// catalog into the `checks` volume.
 fn checks() -> Service {
     Service {
         image: CHECKS_IMAGE.into(),
         platform: Some(PLATFORM),
         volumes: vec![format!("checks:{CHECKS_DIR}")],
         networks: on_network(),
-        restart: Some("no"),
         ..Service::default()
     }
 }
@@ -599,8 +599,6 @@ struct Service {
     depends_on: BTreeMap<String, Depends>,
     #[serde(skip_serializing_if = "Option::is_none")]
     healthcheck: Option<Healthcheck>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    restart: Option<&'static str>,
 }
 
 #[derive(Serialize)]

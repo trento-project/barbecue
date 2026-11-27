@@ -269,6 +269,41 @@ async fn trento_is_not_ready_when_nothing_listens() {
     assert!(!Trento::new(&base).unwrap().ready().await);
 }
 
+/// Web access tokens expire after 180 s (web 3.2.0 config.exs). The client logs in again
+/// once when web answers 401.
+#[tokio::test]
+async fn trento_logs_in_again_when_the_token_expired() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let logins = Arc::new(AtomicUsize::new(0));
+    let counter = logins.clone();
+    let router = Router::new()
+        .route(
+            "/api/session",
+            post(move || {
+                let n = counter.fetch_add(1, Ordering::SeqCst) + 1;
+                async move { Json(json!({ "access_token": format!("tok{n}"), "expires_in": 180 })) }
+            }),
+        )
+        .route(
+            "/api/v1/hosts",
+            // Only the second token is still valid.
+            get(|headers: HeaderMap| async move {
+                if headers.get("authorization").and_then(|v| v.to_str().ok()) == Some("Bearer tok2")
+                {
+                    Ok(Json(json!([])))
+                } else {
+                    Err(StatusCode::UNAUTHORIZED)
+                }
+            }),
+        );
+    let base = spawn(router).await;
+    let mut trento = Trento::new(&base).unwrap();
+    trento.login("admin", "Pa55wOrdX").await.unwrap();
+    assert!(trento.hosts().await.unwrap().is_empty());
+    assert_eq!(logins.load(Ordering::SeqCst), 2);
+}
+
 // --- Controller client against the real controller --------------------------------
 
 const SCENARIO: &str = r#"
