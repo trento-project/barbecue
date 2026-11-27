@@ -87,11 +87,61 @@ fn own(root: &Path, file: &RenderedFile) -> Result<()> {
     Ok(())
 }
 
+/// The image build keeps a copy of its account files here (images/fakehost/Dockerfile).
+const IMAGE_ACCOUNTS: &str = "/usr/lib/barbecue/accounts";
+const ACCOUNT_FILES: [&str; 3] = ["/etc/passwd", "/etc/group", "/etc/shadow"];
+
 fn write_rendered(root: &Path, file: &RenderedFile) -> Result<()> {
-    let content = base64::engine::general_purpose::STANDARD
+    let mut content = base64::engine::general_purpose::STANDARD
         .decode(&file.content_b64)
         .context("content is not base64")?;
+    if let Some(image) = image_accounts(root, &file.path)
+        && let Ok(model) = std::str::from_utf8(&content)
+    {
+        content = merge_accounts(&image, model).into_bytes();
+    }
     write_file(&under(root, &file.path), &content, file.mode)
+}
+
+/// The image's copy of an account file, or `None` for another file or without a copy.
+fn image_accounts(root: &Path, path: &str) -> Option<String> {
+    if !ACCOUNT_FILES.contains(&path) {
+        return None;
+    }
+    let name = Path::new(path).file_name()?;
+    fs::read_to_string(under(root, IMAGE_ACCOUNTS).join(name)).ok()
+}
+
+/// The image lines, each replaced in place by the model line with the same name (the text
+/// before the first `:`), then the model lines with new names. The image keeps its system
+/// accounts (dbus-daemon runs as messagebus), and the model wins for a name it has.
+fn merge_accounts(image: &str, model: &str) -> String {
+    let name = |line: &str| line.split_once(':').map(|(name, _)| name.to_string());
+    let model_lines: Vec<&str> = model.lines().collect();
+    let by_name: std::collections::BTreeMap<String, &str> = model_lines
+        .iter()
+        .filter_map(|line| Some((name(line)?, *line)))
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = String::new();
+    for line in image.lines() {
+        let merged = match name(line) {
+            Some(n) => {
+                seen.insert(n.clone());
+                by_name.get(&n).copied().unwrap_or(line)
+            }
+            None => line,
+        };
+        out.push_str(merged);
+        out.push('\n');
+    }
+    for line in model_lines {
+        if name(line).is_some_and(|n| !seen.contains(&n)) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// Writes `content` with `mode`, replacing the file in one step so the agent never reads half a file.
@@ -173,6 +223,55 @@ mod tests {
         assert_eq!(account_id(root.path(), Account::User, "42").unwrap(), 42);
         let error = account_id(root.path(), Account::Group, "ghosts").unwrap_err();
         assert!(format!("{error:#}").contains("ghosts"), "{error:#}");
+    }
+
+    /// The image's accounts stay: a model account replaces the image line with its name in
+    /// place, and new model accounts follow. Other files are written as rendered, and so are
+    /// the account files when the image left no copy.
+    #[test]
+    fn account_files_keep_the_image_accounts_under_the_model_accounts() {
+        let root = tempfile::tempdir().unwrap();
+        let image = root.path().join("usr/lib/barbecue/accounts");
+        fs::create_dir_all(&image).unwrap();
+        fs::write(
+            image.join("passwd"),
+            "root:x:0:0:root:/root:/bin/bash\nmessagebus:x:481:481:User for D-Bus:/run/dbus:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/var/lib/nobody:/bin/bash\n",
+        )
+        .unwrap();
+        fs::write(image.join("group"), "root:x:0:\nmessagebus:x:481:\n").unwrap();
+        let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+        let rendered = |path: &str, text: &str| RenderedFile {
+            path: path.into(),
+            content_b64: b64(text),
+            mode: 0o644,
+            owner: None,
+            group: None,
+        };
+        let errors = write_all(
+            root.path(),
+            &[
+                rendered(
+                    "/etc/passwd",
+                    "nobody:x:65534:65534:changed:/:/bin/false\nhacluster:x:90:90:heartbeat processes:/var/lib/heartbeat/cores/hacluster:/bin/bash\n",
+                ),
+                rendered("/etc/group", "haclient:x:90:hacluster\n"),
+                rendered("/etc/shadow", "hacluster:!:20000:0:99999:7:::\n"),
+                rendered("/etc/hosts", "127.0.0.1\tlocalhost\n"),
+            ],
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let read = |path: &str| fs::read_to_string(root.path().join(path)).unwrap();
+        assert_eq!(
+            read("etc/passwd"),
+            "root:x:0:0:root:/root:/bin/bash\nmessagebus:x:481:481:User for D-Bus:/run/dbus:/usr/sbin/nologin\nnobody:x:65534:65534:changed:/:/bin/false\nhacluster:x:90:90:heartbeat processes:/var/lib/heartbeat/cores/hacluster:/bin/bash\n"
+        );
+        assert_eq!(
+            read("etc/group"),
+            "root:x:0:\nmessagebus:x:481:\nhaclient:x:90:hacluster\n"
+        );
+        // No image copy of shadow: the rendered file as it is.
+        assert_eq!(read("etc/shadow"), "hacluster:!:20000:0:99999:7:::\n");
+        assert_eq!(read("etc/hosts"), "127.0.0.1\tlocalhost\n");
     }
 
     /// A test does not run as root, so it can only give a file to its own user. The names come

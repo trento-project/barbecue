@@ -1,16 +1,7 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
-{# /etc/passwd: name:x:uid:gid:description:home:shell. The image accounts come first. #}
-{% set users = host.os.users %}
-{% if "root" not in users %}
-root:x:0:0:root:/root:/bin/bash
-{% endif %}
-{% if "messagebus" not in users %}
-messagebus:x:499:499:User for D-Bus:/run/dbus:/usr/sbin/nologin
-{% endif %}
-{% if "nobody" not in users %}
-nobody:x:65534:65534:nobody:/var/lib/nobody:/bin/bash
-{% endif %}
-{% for name, u in users | items %}
+{# /etc/passwd of the model: name:x:uid:gid:description:home:shell. fakehost puts these lines
+   over the image's own accounts (root, messagebus, ...), which keep their real ids. #}
+{% for name, u in host.os.users | items %}
 {{ name }}:x:{{ u.uid }}:{{ u.gid }}:{{ u.description | default("") }}:{{ u.home }}:{{ u.shell | default("/bin/bash") }}
 {% endfor %}

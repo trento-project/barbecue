@@ -39,9 +39,10 @@ commands:
     template: host/df.j2
 
 files:
-  # `host.os.users` maps a name to {uid, gid, description, home, shell, password}. The
-  # image accounts root, messagebus (dbus-daemon runs as messagebus) and nobody are always
-  # written, unless the model has them.
+  # `host.os.users` maps a name to {uid, gid, description, home, shell, password}. fakehost
+  # writes these accounts over the image's own accounts (a copy from the image build in
+  # /usr/lib/barbecue/accounts/): a model account replaces the image account with its name,
+  # and the others stay with their real ids (dbus-daemon runs as messagebus).
   - id: etc-passwd
     path: /etc/passwd
     template: files/passwd.j2
@@ -54,8 +55,8 @@ files:
     template: files/shadow.j2
     mode: 0o640
     when: host.os is defined and host.os.users is defined
-  # `host.os.groups` maps a name to {gid, users}. root, messagebus and nobody are always
-  # written, unless the model has them.
+  # `host.os.groups` maps a name to {gid, users}. fakehost merges them with the image's
+  # groups, like the users.
   - id: etc-group
     path: /etc/group
     template: files/group.j2

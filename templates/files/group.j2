@@ -1,16 +1,7 @@
 {#- SPDX-FileCopyrightText: SUSE LLC -#}
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
-{# /etc/group: name:x:gid:members. The image groups come first. #}
-{% set groups = host.os.groups %}
-{% if "root" not in groups %}
-root:x:0:
-{% endif %}
-{% if "messagebus" not in groups %}
-messagebus:x:499:
-{% endif %}
-{% if "nobody" not in groups %}
-nobody:x:65534:
-{% endif %}
-{% for name, g in groups | items %}
+{# /etc/group of the model: name:x:gid:members. fakehost puts these lines over the image's
+   own groups. #}
+{% for name, g in host.os.groups | items %}
 {{ name }}:x:{{ g.gid }}:{{ g.users | default([]) | join(",") }}
 {% endfor %}

@@ -119,7 +119,7 @@ next section).
 | `package_version` | Runs `/usr/bin/rpm -q --qf ... <name>` | Command rule `rpm-query-package-version`, `host.packages` |
 | `systemd@v2` | Reads unit properties over D-Bus | fakehost D-Bus service, command rule `systemd-unit-properties`, `host.units` |
 | `hosts` | Reads `/etc/hosts` | File rule `etc-hosts`: `host.network.hosts` first, then every model host and the GCP metadata name |
-| `passwd` | Reads `/etc/passwd`, 7 fields per line | File rule `etc-passwd`, `host.os.users` |
+| `passwd` | Reads `/etc/passwd`, 7 fields per line | File rule `etc-passwd`, `host.os.users`. fakehost writes the model's accounts over the image's own (`/usr/lib/barbecue/accounts/`), for `/etc/group` and `/etc/shadow` too |
 | `groups` | Reads `/etc/group`, 4 fields per line | File rule `etc-group`, `host.os.groups` |
 | `verify_password` | Runs the real `getent shadow hacluster` and checks the hash against `linux` | File rule `etc-shadow`: SHA-512 crypt of `host.os.users.<name>.password` with the salt `barbecue` |
 | `sudoers` | Runs `/usr/bin/sudo -l -U <sid>adm` for each SAP system folder | fakehost shim, command rule `sudo-list`, `host.os.sudoers` |

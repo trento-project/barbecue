@@ -193,8 +193,11 @@ fn a_host_without_network_hosts_keeps_the_hosts_file_of_its_container() {
 // passwd@v1 (passwd.go): every line of /etc/passwd has 7 fields. groups@v1 (groups.go): every
 // line of /etc/group has 4 fields and a numeric group id.
 
+/// The rendered account files hold the model's accounts only. fakehost puts them over the
+/// image's own accounts (crates/fakehost/src/sync.rs), so the image keeps root, messagebus
+/// and the others with their real ids.
 #[test]
-fn passwd_has_the_image_accounts_and_the_sap_and_cluster_users() {
+fn passwd_has_the_sap_and_cluster_users_and_leaves_the_image_accounts_to_fakehost() {
     let f = Fixture::new();
     let text = f.file("node01", "/etc/passwd");
     let users: BTreeMap<String, Vec<String>> = text
@@ -205,9 +208,10 @@ fn passwd_has_the_image_accounts_and_the_sap_and_cluster_users() {
             (fields[0].clone(), fields)
         })
         .collect();
-    for name in ["root", "messagebus", "nobody", "hacluster", "prdadm"] {
-        assert!(users.contains_key(name), "{name} missing from {text}");
-    }
+    assert_eq!(
+        users.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["hacluster", "prdadm"]
+    );
     assert_eq!(
         users["prdadm"][2..],
         [
@@ -241,7 +245,10 @@ fn group_has_the_sap_and_cluster_groups_with_their_members() {
         .collect();
     assert_eq!(groups["sapsys"].0, 79);
     assert_eq!(groups["haclient"], (90, vec!["hacluster".to_string()]));
-    assert!(groups.contains_key("root") && groups.contains_key("messagebus"));
+    assert_eq!(
+        groups.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["haclient", "sapinst", "sapsys"]
+    );
 }
 
 #[test]
@@ -281,8 +288,11 @@ fn shadow_holds_a_test_password_for_hacluster_that_is_not_linux() {
         hash,
         sha512_crypt("barbecue-test-only", "barbecue").unwrap()
     );
-    // Accounts without a password are locked, like the image accounts.
-    assert_eq!(shadow_hash(&f.file("node01", "/etc/shadow"), "prdadm"), "!");
+    // Accounts without a password are locked. The image accounts come from fakehost.
+    let shadow = f.file("node01", "/etc/shadow");
+    assert_eq!(shadow_hash(&shadow, "prdadm"), "!");
+    let names: Vec<&str> = shadow.lines().filter_map(|l| l.split(':').next()).collect();
+    assert_eq!(names, ["hacluster", "prdadm"]);
     assert_eq!(f.files("node01")["/etc/shadow"].mode, 0o640);
 }
 
