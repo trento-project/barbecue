@@ -81,6 +81,9 @@ pub struct CommandRule {
     #[serde(default)]
     pub exit_code: i32,
     pub hosts: Option<Vec<String>>,
+    /// A minijinja expression with the context of the rule's template. A false `when` means
+    /// that the rule does not match: the call falls through to the next rule.
+    pub when: Option<String>,
     #[serde(default)]
     pub effects: Vec<Effect>,
     #[serde(default)]
@@ -135,6 +138,8 @@ pub struct SoapRule {
     /// Name of the SOAP body element, for example `GetProcessList`.
     pub operation: String,
     pub template: String,
+    /// Like the `when` of a command rule. With no matching rule, the call gets the SOAP fault.
+    pub when: Option<String>,
     #[serde(default)]
     pub effects: Vec<Effect>,
 }

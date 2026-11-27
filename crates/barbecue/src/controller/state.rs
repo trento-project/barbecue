@@ -511,11 +511,22 @@ impl Live {
             });
         }
 
-        let rule = self
-            .scenario
-            .rules
-            .match_command(host, &request.argv, request.user.as_deref())
-            .cloned();
+        let found = self
+            .world()
+            .find_command(
+                host,
+                &request.argv,
+                request.user.as_deref(),
+                request.stdin.as_deref(),
+            )
+            .map(|rule| rule.cloned());
+        let rule = match found {
+            Ok(rule) => rule,
+            Err(error) => {
+                self.calls.push(host, CallKind::Exec, summary, None, None);
+                return Err(ApiError::from(error));
+            }
+        };
         let Some(rule) = rule else {
             self.calls
                 .push(host, CallKind::Exec, summary.clone(), None, Some(127));
@@ -612,13 +623,17 @@ impl Live {
         self.host_object(host)?;
         let operation = soap::operation(xml).map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
         let summary = format!("{instance} {operation}");
-        let rule = self
-            .scenario
-            .rules
-            .soap
-            .iter()
-            .find(|r| r.operation == operation)
-            .cloned();
+        let found = self
+            .world()
+            .find_soap(host, instance, &operation)
+            .map(|rule| rule.cloned());
+        let rule = match found {
+            Ok(rule) => rule,
+            Err(error) => {
+                self.calls.push(host, CallKind::Soap, summary, None, None);
+                return Err(ApiError::from(error));
+            }
+        };
         let Some(rule) = rule else {
             self.calls.push(host, CallKind::Soap, summary, None, None);
             return Ok(SoapOutcome::NoRule(operation));

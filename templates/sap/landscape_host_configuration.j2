@@ -2,8 +2,8 @@
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
 {% set hana = host.sap.hana %}
 {% set sr = hana.sr %}
-{% set instance = host.sap.instances | selectattr("number", "equalto", hana.instance) | first %}
-{% set running = instance.dispstatus != "SAPControl-GRAY" %}
+{% set instance = host.sap.instances | default([]) | selectattr("number", "equalto", hana.instance) | first %}
+{% set running = instance is defined and instance.dispstatus != "SAPControl-GRAY" %}
 {# A stopped database is not active and has no actual roles. #}
 SAPCONTROL-OK: <begin>
 hostActualRoles={{ "worker" if running else "" }}

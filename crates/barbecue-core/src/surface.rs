@@ -83,7 +83,7 @@ impl Call<'_> {
     }
 }
 
-impl World<'_> {
+impl<'a> World<'a> {
     /// The model's host object plus its `agent_id`, as templates see it.
     pub fn host(&self, name: &str) -> Option<Value> {
         let mut host = self
@@ -167,6 +167,65 @@ impl World<'_> {
             });
         }
         Ok(files)
+    }
+
+    /// Whether a rule's `when` holds for `call` on `host`. No `when` holds.
+    fn when_holds(
+        &self,
+        id: &str,
+        when: Option<&str>,
+        host_value: &Value,
+        call: &Call,
+    ) -> Result<bool, RenderError> {
+        let Some(when) = when else {
+            return Ok(true);
+        };
+        let ctx = self.context(host_value, call.args(), call.extra());
+        self.renderer
+            .eval_when(when, &ctx)
+            .map_err(|e| fail(&format!("{id}:when"), e))
+    }
+
+    /// The rule that answers a command on `host`: the first rule in file order whose
+    /// command, args, user and hosts match and whose `when` holds. `None` means no rule.
+    pub fn find_command(
+        &self,
+        host: &str,
+        argv: &[String],
+        user: Option<&str>,
+        stdin: Option<&str>,
+    ) -> Result<Option<&'a CommandRule>, RenderError> {
+        let host_value = self.host_or_fail(host)?;
+        let call = Call::Exec { argv, user, stdin };
+        let rules: &'a Rules = self.rules;
+        for rule in rules.command_candidates(host, argv, user) {
+            if self.when_holds(&rule.id, rule.when.as_deref(), &host_value, &call)? {
+                return Ok(Some(rule));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The rule that answers a SOAP operation on an instance of `host`: the first rule for
+    /// the operation whose `when` holds. `None` means the SOAP fault.
+    pub fn find_soap(
+        &self,
+        host: &str,
+        instance: &str,
+        operation: &str,
+    ) -> Result<Option<&'a SoapRule>, RenderError> {
+        let host_value = self.host_or_fail(host)?;
+        let call = Call::Soap {
+            instance,
+            operation,
+        };
+        let rules: &'a Rules = self.rules;
+        for rule in rules.soap.iter().filter(|r| r.operation == operation) {
+            if self.when_holds(&rule.id, rule.when.as_deref(), &host_value, &call)? {
+                return Ok(Some(rule));
+            }
+        }
+        Ok(None)
     }
 
     /// The stdout of a command rule. A rule with an inline `stdout` needs no template.

@@ -17,16 +17,19 @@
 # test/fixtures/saptune/. The agent only checks the exit code.
 commands:
   - id: crm-maintenance-mode
+    when: cluster is not none
     command: crm
     args: { exact: ["configure", "get_property", "-t", "maintenance-mode"] }
     template: cluster/crm_maintenance_mode.j2
   - id: crm-maintenance-on
+    when: cluster is not none
     command: crm
     args: { exact: ["maintenance", "on"] }
     effects:
       - use: cluster-maintenance
         with: { cluster: "{{ cluster.name }}", on: true }
   - id: crm-maintenance-off
+    when: cluster is not none
     command: crm
     args: { exact: ["maintenance", "off"] }
     effects:
@@ -34,10 +37,12 @@ commands:
         with: { cluster: "{{ cluster.name }}", on: false }
   # The agent needs "got reply (done)" in the output (internal/core/cluster/cmdclient.go).
   - id: crm-resource-refresh
+    when: cluster is not none
     command: crm
     args: { exact: ["resource", "refresh"] }
     stdout: "Waiting for 1 reply from the controller\n... got reply (done)\n"
   - id: saptune-solution-apply
+    when: host.saptune is defined
     command: saptune
     args: { regex: '^solution apply \S+$' }
     stdout: "All tuning options for the SAP solution have been applied successfully.\n"
@@ -45,6 +50,7 @@ commands:
       - use: saptune-solution
         with: { host: "{{ host.name }}", solution: "{{ args | last }}" }
   - id: saptune-solution-revert
+    when: host.saptune is defined
     command: saptune
     args: { regex: '^solution revert \S+$' }
     stdout: "Parameters tuned by the notes referred by the SAP solution have been successfully reverted.\n"
@@ -52,6 +58,7 @@ commands:
       - use: saptune-solution
         with: { host: "{{ host.name }}", solution: null }
   - id: saptune-solution-change
+    when: host.saptune is defined
     command: saptune
     args: { regex: '^solution change (--force )?\S+$' }
     stdout: "All tuning options for the SAP solution have been applied successfully.\n"

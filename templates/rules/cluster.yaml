@@ -5,35 +5,43 @@
 # crm_mon are XML trees in the model.
 commands:
   - id: crm-mon-xml
+    when: cluster is not none
     command: crm_mon
     args: { exact: ["-X", "--inactive"] }
     template: cluster/crm_mon.xml.j2
   - id: crm-mon-once
+    when: cluster is not none
     command: crm_mon
     args: { prefix: ["-1"] }
     template: cluster/crm_mon_text.j2
   - id: cibadmin-query
+    when: cluster is not none
     command: cibadmin
     args: { exact: ["--query", "--local"] }
     template: cluster/cib.xml.j2
   - id: crmadmin-dc
+    when: cluster is not none
     command: crmadmin
     args: { exact: ["-qD"] }
     template: cluster/crmadmin_dc.j2
   - id: crmadmin-state
+    when: cluster is not none
     command: crmadmin
     args: { prefix: ["-qS"] }
     stdout: "S_IDLE\n"
   - id: sbd-dump
+    when: cluster is not none
     command: sbd
     args: { regex: '^-d \S+ dump$' }
     template: cluster/sbd_dump.j2
   - id: sbd-list
+    when: cluster is not none
     command: sbd
     args: { regex: '^-d \S+ list$' }
     template: cluster/sbd_list.j2
   # The corosync-cmapctl gatherer of the checks reads the runtime configuration.
   - id: corosync-cmapctl
+    when: cluster is not none
     command: corosync-cmapctl
     args: { exact: ["-b"] }
     template: cluster/corosync_cmapctl.j2

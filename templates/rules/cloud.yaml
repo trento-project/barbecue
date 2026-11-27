@@ -4,17 +4,21 @@
 # Cloud provider discovery: what dmidecode and systemd-detect-virt print on the host's
 # provider (`host.cloud.provider`).
 # Rules load from rules.yaml (if any), then rules/*.yaml in file name order. The first
-# matching rule wins, and a rule id is unique across all files.
+# matching rule wins, and a rule id is unique across all files. A rule with `when` matches
+# only where the expression holds, so a host without the data answers "no rule".
 # `fakehost` sends `su -lc "<cmd>" <user>` as argv = the split command with `user` set.
 commands:
   - id: dmidecode-string
+    when: host.cloud is defined and host.cloud.provider is defined
     command: dmidecode
     args: { prefix: ["-s"] }
     template: host/dmidecode_s.j2
   - id: dmidecode-all
+    when: host.cloud is defined and host.cloud.provider is defined
     command: dmidecode
     args: { exact: [] }
     template: host/dmidecode.j2
   - id: systemd-detect-virt
+    when: host.cloud is defined and host.cloud.provider is defined
     command: systemd-detect-virt
     template: host/systemd_detect_virt.j2

@@ -3,8 +3,8 @@
 {% import "lib/macros.j2" as m %}
 {% set hana = host.sap.hana %}
 {% set sr = hana.sr %}
-{% set instance = host.sap.instances | selectattr("number", "equalto", hana.instance) | first %}
-{% set running = instance.dispstatus != "SAPControl-GRAY" %}
+{% set instance = host.sap.instances | default([]) | selectattr("number", "equalto", hana.instance) | first %}
+{% set running = instance is defined and instance.dispstatus != "SAPControl-GRAY" %}
 {% set nr = hana.instance %}
 {% if host.name != sr.primary.host or not running %}
 {# A secondary, or a stopped primary, reports only its own site. Web needs local_site_id

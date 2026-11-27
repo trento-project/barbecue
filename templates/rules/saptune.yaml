@@ -6,10 +6,12 @@
 # `status --non-compliance-check`. The solution operations are in operations.yaml.
 commands:
   - id: saptune-status
+    when: host.saptune is defined and host.packages is defined and "saptune" in host.packages and host.cloud is defined and host.cloud.provider is defined
     command: saptune
     args: { regex: '^--format json status( --non-compliance-check)?$' }
     template: host/saptune_status.json.j2
   - id: saptune-solution-applied
+    when: host.saptune is defined
     command: saptune
     args: { exact: ["--format", "json", "solution", "applied"] }
     template: host/saptune_solution_applied.json.j2

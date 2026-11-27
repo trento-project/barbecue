@@ -5,7 +5,7 @@
 //! model can change without a change here:
 //!
 //! ```yaml
-//! - {label: "DC", path: "cluster.dc"}
+//! - {label: "DC", path: "clusters.0.crm_mon.summary.current_dc.@name"}
 //! - {label: "First host", path: "hosts.0.name"}
 //! - {label: "Primary", path: "hosts[name=node01].sap.hana.sr.primary.host"}
 //! ```

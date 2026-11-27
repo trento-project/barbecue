@@ -74,8 +74,8 @@ impl Fixture {
         let argv: Vec<String> = argv.iter().map(ToString::to_string).collect();
         let world = self.world();
         let rule = world
-            .rules
-            .match_command(host, &argv, user)
+            .find_command(host, &argv, user, None)
+            .unwrap()
             .unwrap_or_else(|| panic!("no rule for {argv:?} as {user:?}"));
         world.command(rule, host, &argv, user, None).unwrap()
     }
@@ -85,9 +85,9 @@ impl Fixture {
     fn exec(&mut self, host: &str, argv: &[&str]) -> String {
         let argv_owned: Vec<String> = argv.iter().map(ToString::to_string).collect();
         let effects = self
-            .scenario
-            .rules
-            .match_command(host, &argv_owned, None)
+            .world()
+            .find_command(host, &argv_owned, None, None)
+            .unwrap()
             .unwrap_or_else(|| panic!("no rule for {argv:?}"))
             .effects
             .clone();
@@ -113,11 +113,9 @@ impl Fixture {
     fn soap(&self, host: &str, operation: &str) -> String {
         let world = self.world();
         let rule = world
-            .rules
-            .soap
-            .iter()
-            .find(|r| r.operation == operation)
-            .unwrap();
+            .find_soap(host, "00", operation)
+            .unwrap()
+            .unwrap_or_else(|| panic!("no rule for {operation}"));
         world.soap(rule, host, "00", operation).unwrap()
     }
 }
@@ -1075,4 +1073,55 @@ fn a_host_without_sap_or_cluster_gets_only_its_own_files() {
         .map(|file| file.path)
         .collect();
     assert_eq!(paths, ["/etc/hostname", "/etc/machine-id"]);
+}
+
+/// The agent finds its instance through the file name, whose status code must match the
+/// dispstatus of GetSystemInstanceList: GRAY 1, GREEN 2, YELLOW 3, RED 4 (agent v3.2.0
+/// `DispstatusCodeFromStr`). An instance that SAPControl does not list has no file.
+#[test]
+fn the_sapcontrol_file_covers_every_dispstatus() {
+    let sapcontrol_file = |f: &Fixture| -> Option<String> {
+        f.world()
+            .files("node01")
+            .unwrap()
+            .into_iter()
+            .map(|file| file.path)
+            .find(|path| path.starts_with("/usr/sap/PRD/SYS/global/sapcontrol/"))
+    };
+    for (dispstatus, code) in [
+        ("SAPControl-GRAY", 1),
+        ("SAPControl-GREEN", 2),
+        ("SAPControl-YELLOW", 3),
+        ("SAPControl-RED", 4),
+    ] {
+        let f = Fixture::new().patch(&[set(
+            "hosts[name=node01].sap.instances[number=00].dispstatus",
+            serde_json::json!(dispstatus),
+        )]);
+        let file = sapcontrol_file(&f).unwrap();
+        assert!(
+            file.ends_with(&format!("_HDB|HDB_WORKER_{code}_00_node01")),
+            "{file}"
+        );
+        assert!(
+            f.soap("node01", "GetSystemInstanceList")
+                .contains(&format!("<dispstatus>{dispstatus}</dispstatus>"))
+        );
+    }
+    let f = Fixture::new().patch(&[set(
+        "hosts[name=node01].sap.instances",
+        serde_json::json!([]),
+    )]);
+    assert_eq!(sapcontrol_file(&f), None);
+    // The database of an instance that SAPControl does not list does not run.
+    let state = f.run(
+        "node01",
+        &[
+            "/usr/sap/PRD/HDB00/exe/hdbnsutil",
+            "-sr_state",
+            "-sapcontrol=1",
+        ],
+        Some("prdadm"),
+    );
+    assert!(state.contains("\nonline=false\n"), "{state}");
 }

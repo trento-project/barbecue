@@ -4,10 +4,12 @@
 # The host itself: identity files, subscription and packages.
 commands:
   - id: suseconnect-status
+    when: host.subscription is defined
     command: SUSEConnect
     args: { exact: ["-s"] }
     template: host/suseconnect.json.j2
   - id: rpm-saptune-version
+    when: host.packages is defined and "saptune" in host.packages
     command: rpm
     args: { exact: ["-q", "--qf", "%{VERSION}", "saptune"] }
     template: host/rpm_saptune_version.j2

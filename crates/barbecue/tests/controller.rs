@@ -828,3 +828,183 @@ async fn a_rule_effect_uses_a_library_action_with_the_call_arguments() {
         json!("HANA")
     );
 }
+
+/// A rule whose `when` is false does not match: the call falls through to the next rule, or
+/// to "no rule".
+#[tokio::test]
+async fn a_false_when_lets_the_call_fall_through() {
+    use barbecue::controller::{Controller, LONG_POLL, SoapOutcome};
+    let dir = TempDir::new().unwrap();
+    let scenario = dir.path().join("scenarios/when");
+    let templates = dir.path().join("templates");
+    write(&scenario.join("scenario.yaml"), SCENARIO);
+    write(
+        &templates.join("rules/when.yaml"),
+        r#"commands:
+  - id: only-node01
+    command: tool
+    when: host.name == "node01"
+    stdout: "first\n"
+  - id: everyone-else
+    command: tool
+    stdout: "second\n"
+  - id: never
+    command: never
+    when: "false"
+    stdout: "never\n"
+  - id: broken-when
+    command: broken-when
+    when: host.missing.key
+    stdout: "unreachable\n"
+soap:
+  - id: plist-node01
+    operation: GetProcessList
+    when: host.name == "node01" and extra.instance == "00"
+    template: plist.j2
+"#,
+    );
+    write(&templates.join("plist.j2"), "<GetProcessListResponse/>");
+    let controller = Controller::load(&scenario, &templates, None, None, LONG_POLL).unwrap();
+    let exec = |host: &'static str, program: &'static str| {
+        let controller = &controller;
+        async move {
+            let request = ExecRequest {
+                argv: vec![program.into()],
+                user: None,
+                stdin: None,
+            };
+            controller.exec(host, request).await.unwrap()
+        }
+    };
+    let reply = exec("node01", "tool").await;
+    assert_eq!(
+        (reply.stdout.as_str(), reply.rule.as_deref()),
+        ("first\n", Some("only-node01"))
+    );
+    let reply = exec("node02", "tool").await;
+    assert_eq!(
+        (reply.stdout.as_str(), reply.rule.as_deref()),
+        ("second\n", Some("everyone-else"))
+    );
+    let reply = exec("node01", "never").await;
+    assert_eq!((reply.exit_code, reply.rule), (127, None));
+    // A `when` that cannot be evaluated is an error that names the rule, not "no rule".
+    let request = ExecRequest {
+        argv: vec!["broken-when".into()],
+        user: None,
+        stdin: None,
+    };
+    let error = controller.exec("node01", request).await.unwrap_err();
+    assert!(
+        format!("{error:?}").contains("broken-when:when"),
+        "{error:?}"
+    );
+
+    let request = r#"<?xml version="1.0"?><SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/"><SOAP-ENV:Body><SAPControl:GetProcessList xmlns:SAPControl="urn:SAPControl"/></SOAP-ENV:Body></SOAP-ENV:Envelope>"#;
+    assert!(matches!(
+        controller.soap("node01", "00", request).await.unwrap(),
+        SoapOutcome::Response(_)
+    ));
+    assert!(matches!(
+        controller.soap("node02", "00", request).await.unwrap(),
+        SoapOutcome::NoRule(_)
+    ));
+}
+
+/// A host without SAP, saptune, cloud data and a cluster answers like a real host without
+/// those tools: "no rule" (127) for every command and the SOAP fault, never a template error.
+#[tokio::test]
+async fn a_host_without_optional_sections_answers_no_rule() {
+    use barbecue::controller::{Controller, LONG_POLL, SoapOutcome};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = fs::read_to_string(root.join("scenarios/hana-scale-up/scenario.yaml")).unwrap();
+    let mut model: Value = serde_yaml_ng::from_str(&text).unwrap();
+    let bare = model["hosts"][1].as_object_mut().unwrap();
+    for key in [
+        "cloud",
+        "subscription",
+        "packages",
+        "units",
+        "saptune",
+        "sap",
+    ] {
+        bare.remove(key);
+    }
+    model["clusters"][0]["nodes"] = json!(["node01"]);
+    let dir = TempDir::new().unwrap();
+    let scenario = dir.path().join("scenarios/bare");
+    write(&scenario.join("scenario.yaml"), &model.to_string());
+    let controller =
+        Controller::load(&scenario, &root.join("templates"), None, None, LONG_POLL).unwrap();
+    let sap = "/usr/sap/PRD/HDB00/exe";
+    let commands = [
+        "/usr/sbin/crm_mon -X --inactive".to_string(),
+        "/usr/sbin/crm_mon -1".into(),
+        "cibadmin --query --local".into(),
+        "/usr/sbin/crmadmin -qD".into(),
+        "/usr/sbin/crmadmin -qS node01".into(),
+        "sbd -d /dev/vdb dump".into(),
+        "sbd -d /dev/vdb list".into(),
+        "corosync-cmapctl -b".into(),
+        "dmidecode -s system-manufacturer".into(),
+        "dmidecode".into(),
+        "systemd-detect-virt".into(),
+        "SUSEConnect -s".into(),
+        "rpm -q --qf %{VERSION} saptune".into(),
+        "saptune --format json status".into(),
+        "saptune --format json status --non-compliance-check".into(),
+        "saptune --format json solution applied".into(),
+        "saptune solution apply HANA".into(),
+        "saptune solution revert HANA".into(),
+        "saptune solution change --force HANA".into(),
+        "crm configure get_property -t maintenance-mode".into(),
+        "crm maintenance on".into(),
+        "crm maintenance off".into(),
+        "/usr/sbin/crm resource refresh".into(),
+        "sappfpar all pf=/usr/sap/PRD/SYS/profile/DEFAULT.PFL".into(),
+        format!("{sap}/hdbnsutil -sr_state -sapcontrol=1"),
+        format!("python {sap}/python_support/landscapeHostConfiguration.py --sapcontrol=1"),
+        format!("python {sap}/python_support/systemReplicationStatus.py --sapcontrol=1"),
+    ];
+    for line in &commands {
+        for (host, answers) in [("node01", true), ("node02", false)] {
+            let request = ExecRequest {
+                argv: line.split(' ').map(String::from).collect(),
+                user: Some("prdadm".into()),
+                stdin: None,
+            };
+            let reply = controller
+                .exec(host, request)
+                .await
+                .unwrap_or_else(|e| panic!("{host} {line}: {e:?}"));
+            if answers {
+                assert!(reply.rule.is_some(), "{host} {line}: no rule");
+            } else {
+                assert_eq!((reply.exit_code, reply.rule), (127, None), "{host} {line}");
+            }
+        }
+    }
+    for operation in [
+        "GetInstanceProperties",
+        "GetProcessList",
+        "GetSystemInstanceList",
+    ] {
+        let request = format!(
+            r#"<?xml version="1.0"?><SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/"><SOAP-ENV:Body><SAPControl:{operation} xmlns:SAPControl="urn:SAPControl"/></SOAP-ENV:Body></SOAP-ENV:Envelope>"#
+        );
+        let outcome = controller
+            .soap("node02", "00", &request)
+            .await
+            .unwrap_or_else(|e| panic!("node02 {operation}: {e:?}"));
+        assert!(
+            matches!(outcome, SoapOutcome::NoRule(_)),
+            "node02 {operation}"
+        );
+        // An instance number that the host does not have gets the fault too.
+        let outcome = controller.soap("node01", "42", &request).await.unwrap();
+        assert!(
+            matches!(outcome, SoapOutcome::NoRule(_)),
+            "node01 42 {operation}"
+        );
+    }
+}

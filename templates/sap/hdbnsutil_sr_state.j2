@@ -3,8 +3,8 @@
 {% import "lib/macros.j2" as m %}
 {% set hana = host.sap.hana %}
 {% set sr = hana.sr %}
-{% set instance = host.sap.instances | selectattr("number", "equalto", hana.instance) | first %}
-{% set running = instance.dispstatus != "SAPControl-GRAY" %}
+{% set instance = host.sap.instances | default([]) | selectattr("number", "equalto", hana.instance) | first %}
+{% set running = instance is defined and instance.dispstatus != "SAPControl-GRAY" %}
 {% set primary = host.name == sr.primary.host %}
 {% set my_site = hana.site %}
 {% set primary_site = sr.primary.site %}
