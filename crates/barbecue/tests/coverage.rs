@@ -91,6 +91,7 @@ fn a_broken_check_file_is_an_error_that_names_it() {
 #[derive(Default)]
 struct Fake {
     errors: BTreeMap<String, String>,
+    no_value: Vec<String>,
     broken: bool,
     calls: Mutex<Vec<String>>,
 }
@@ -98,6 +99,12 @@ struct Fake {
 impl Fake {
     fn failing(mut self, key: &str, message: &str) -> Fake {
         self.errors.insert(key.into(), message.into());
+        self
+    }
+
+    /// The agent exits 0 but logs "No value gathered" for this fact.
+    fn empty(mut self, key: &str) -> Fake {
+        self.no_value.push(key.into());
         self
     }
 }
@@ -112,6 +119,9 @@ impl Gatherer for Fake {
         anyhow::ensure!(!self.broken, "docker is not running");
         let key = format!("{host} {gatherer} {}", argument.unwrap_or("-"));
         self.calls.lock().unwrap().push(key.clone());
+        if self.no_value.contains(&key) {
+            return Ok(Outcome::NoValue);
+        }
         Ok(match self.errors.get(&key) {
             Some(message) => Outcome::Error(message.clone()),
             None => Outcome::Ok,
@@ -216,7 +226,9 @@ fn the_matrix_has_one_row_per_check_and_host() {
     assert_eq!(report.exit_code(), 0);
     let text = report.text();
     assert!(
-        text.contains("2 of 2 checks have a host with zero gathering errors"),
+        text.contains(
+            "2 of 2 checks have a host with zero gathering errors and zero facts without value"
+        ),
         "{text}"
     );
     assert!(
@@ -238,11 +250,59 @@ fn a_check_that_fails_on_every_host_exits_1() {
     assert_eq!((report.checks, report.covered), (2, 1));
     assert_eq!(report.uncovered, ["BBB222"]);
     assert_eq!(report.exit_code(), 1);
-    assert!(
-        report
-            .text()
-            .contains("1 of 2 checks have a host with zero gathering errors")
+    assert!(report.text().contains(
+        "1 of 2 checks have a host with zero gathering errors and zero facts without value"
+    ));
+}
+
+#[test]
+fn no_value_has_its_own_column_and_fails_the_gate_like_an_error() {
+    let checks = [
+        check(
+            "AAA111",
+            &[("a", "sudoers@v1", None), ("b", "hosts@v1", None)],
+        ),
+        check("BBB222", &[("c", "sysctl@v1", Some("vm.swappiness"))]),
+    ];
+    let fake = Fake::default()
+        .empty("node01 sudoers@v1 -")
+        .empty("node02 sudoers@v1 -")
+        .empty("node01 sysctl@v1 vm.swappiness");
+    let report = matrix(&checks, &hosts(), &fake).unwrap();
+    let counts: Vec<(&str, &str, usize, usize, usize)> = report
+        .rows
+        .iter()
+        .map(|r| {
+            (
+                r.check.as_str(),
+                r.host.as_str(),
+                r.facts_ok,
+                r.facts_with_errors,
+                r.facts_no_value,
+            )
+        })
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            ("AAA111", "node01", 1, 0, 1),
+            ("AAA111", "node02", 1, 0, 1),
+            ("BBB222", "node01", 0, 0, 1),
+            ("BBB222", "node02", 1, 0, 0),
+        ]
     );
+    assert_eq!(report.uncovered, ["AAA111"]);
+    assert_eq!(report.exit_code(), 1);
+    let text = report.text();
+    assert!(text.contains("NO VALUE"), "{text}");
+    assert!(
+        text.contains(
+            "1 of 2 checks have a host with zero gathering errors and zero facts without value"
+        ),
+        "{text}"
+    );
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["rows"][0]["facts_no_value"], 1);
 }
 
 #[test]
@@ -291,6 +351,10 @@ fn the_agent_output_gives_the_outcome() {
             "fact gathering error: package-version-rpm-cmd-error - error while fetching package version: package pacemaker is not installed exit status 1".into()
         )
     );
+
+    // Agent v3.2.0 cmd/facts.go: a gatherer that returns no fact exits 0 with this line.
+    let empty = "2026-11-27 18:00:00 INFO Starting facts gathering process gatherer=sudoers\n2026-11-27 18:00:00 INFO Requested facts gathered gatherer=sudoers\n2026-11-27 18:00:00 INFO No value gathered gatherer=sudoers argument=\n";
+    assert_eq!(agent_outcome(Some(0), empty, "").unwrap(), Outcome::NoValue);
 
     // docker itself failed: no agent log line, so it is a setup error.
     let error = agent_outcome(Some(1), "", "service \"node03\" is not running\n").unwrap_err();

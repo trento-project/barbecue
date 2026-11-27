@@ -7,10 +7,13 @@
 //! inside the host container: `trento-agent facts gather --gatherer <name> --argument <arg>`
 //! (agent v3.2.0 `cmd/facts.go`), through `docker compose -p <project> exec`. A gatherer
 //! named `name@vN` goes to the agent as written. The agent logs to stdout and exits 1 when
-//! the fact has an error, with the error in its last `ERROR` line.
+//! the fact has an error, with the error in its last `ERROR` line. When the gatherer returns
+//! no fact, the agent exits 0 and logs "No value gathered". That is not a covered fact: it
+//! has its own column and counts against the check like an error.
 //!
-//! Exit codes: 0 when every check has a host with zero gathering errors, 1 when some check
-//! has none, 2 for a setup error (catalog, stack, controller or docker).
+//! Exit codes: 0 when every check has a host with zero gathering errors and zero facts
+//! without value, 1 when some check has none, 2 for a setup error (catalog, stack,
+//! controller or docker).
 
 use super::{ProjectArg, print_json, progress};
 use crate::stack::StackDir;
@@ -70,6 +73,8 @@ pub enum Outcome {
     Ok,
     /// The fact has a gathering error with this message.
     Error(String),
+    /// The agent exited 0 but gathered no fact ("No value gathered").
+    NoValue,
 }
 
 /// Gathers one fact on one host. An `Err` is a setup error and stops the run.
@@ -85,6 +90,7 @@ pub struct Row {
     pub gatherers: Vec<String>,
     pub facts_ok: usize,
     pub facts_with_errors: usize,
+    pub facts_no_value: usize,
     /// `<fact name>: <message>` of the first fact with an error.
     pub first_error: Option<String>,
 }
@@ -93,7 +99,7 @@ pub struct Row {
 pub struct Report {
     pub rows: Vec<Row>,
     pub checks: usize,
-    /// Checks with zero gathering errors on at least one host.
+    /// Checks with zero gathering errors and zero facts without value on at least one host.
     pub covered: usize,
     /// The other checks.
     pub uncovered: Vec<String>,
@@ -106,15 +112,23 @@ impl Report {
 
     pub fn summary(&self) -> String {
         format!(
-            "{} of {} checks have a host with zero gathering errors",
+            "{} of {} checks have a host with zero gathering errors and zero facts without value",
             self.covered, self.checks
         )
     }
 
     /// A table for people, then the summary line.
     pub fn text(&self) -> String {
-        let header = ["CHECK", "HOST", "GATHERERS", "OK", "ERRORS", "FIRST ERROR"];
-        let mut lines: Vec<[String; 6]> = vec![header.map(String::from)];
+        let header = [
+            "CHECK",
+            "HOST",
+            "GATHERERS",
+            "OK",
+            "ERRORS",
+            "NO VALUE",
+            "FIRST ERROR",
+        ];
+        let mut lines: Vec<[String; 7]> = vec![header.map(String::from)];
         for row in &self.rows {
             let mut error = row.first_error.clone().unwrap_or_default();
             if error.chars().count() > TEXT_ERROR_WIDTH {
@@ -126,10 +140,11 @@ impl Report {
                 row.gatherers.join(","),
                 row.facts_ok.to_string(),
                 row.facts_with_errors.to_string(),
+                row.facts_no_value.to_string(),
                 error,
             ]);
         }
-        let mut widths = [0; 6];
+        let mut widths = [0; 7];
         for line in &lines {
             for (width, cell) in widths.iter_mut().zip(line) {
                 *width = (*width).max(cell.chars().count());
@@ -272,6 +287,7 @@ pub fn matrix(checks: &[Check], hosts: &[String], gatherer: &dyn Gatherer) -> Re
                 gatherers: gatherers.clone(),
                 facts_ok: 0,
                 facts_with_errors: 0,
+                facts_no_value: 0,
                 first_error: None,
             };
             for fact in &check.facts {
@@ -282,9 +298,10 @@ pub fn matrix(checks: &[Check], hosts: &[String], gatherer: &dyn Gatherer) -> Re
                         row.first_error
                             .get_or_insert_with(|| format!("{}: {message}", fact.name));
                     }
+                    Outcome::NoValue => row.facts_no_value += 1,
                 }
             }
-            clean_somewhere |= row.facts_with_errors == 0;
+            clean_somewhere |= row.facts_with_errors == 0 && row.facts_no_value == 0;
             rows.push(row);
         }
         if !clean_somewhere {
@@ -327,6 +344,9 @@ pub fn gather_argv(
     argv
 }
 
+/// What the agent logs when a gatherer returns no fact.
+const NO_VALUE: &str = "No value gathered";
+
 /// `YYYY-MM-DD hh:mm:ss LEVEL message`: the level and the message of an agent log line.
 fn log_line(line: &str) -> Option<(&str, &str)> {
     let mut parts = line.splitn(4, ' ');
@@ -350,10 +370,15 @@ pub fn agent_outcome(exit_code: Option<i32>, stdout: &str, stderr: &str) -> Resu
     let Some(code) = exit_code else {
         bail!("trento-agent facts gather was killed by a signal");
     };
-    if code == 0 {
-        return Ok(Outcome::Ok);
-    }
     let lines: Vec<&str> = stdout.lines().collect();
+    if code == 0 {
+        // Agent v3.2.0 cmd/facts.go: a gatherer that returns no fact exits 0 with this line.
+        let empty = lines.iter().any(|l| {
+            log_line(l)
+                .is_some_and(|(level, message)| level == "INFO" && message.starts_with(NO_VALUE))
+        });
+        return Ok(if empty { Outcome::NoValue } else { Outcome::Ok });
+    }
     if !lines.iter().any(|l| log_line(l).is_some()) {
         bail!(
             "docker compose exec exited {code}: {}",
