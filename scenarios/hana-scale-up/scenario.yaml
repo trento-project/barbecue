@@ -47,8 +47,11 @@ hana:
   operation_mode: logreplay
   # SOK or SFAIL
   sr_status: SOK
+  # Hosts whose HANA instance is stopped: SAPControl reports it GRAY there.
+  stopped_on: []
 saptune:
   version: "3.1.2"
+  # One value for every host. null means that no solution is applied.
   solution: HANA
   compliant: true
   notes: ["941735", "1771258", "2684254", "1680803"]

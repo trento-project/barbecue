@@ -10,7 +10,7 @@
       <httpsPort>5{{ nr }}14</httpsPort>
       <startPriority>0.3</startPriority>
       <features>HDB|HDB_WORKER</features>
-      <dispstatus>SAPControl-GREEN</dispstatus>
+      <dispstatus>SAPControl-{{ "GRAY" if host.name in model.hana.stopped_on else "GREEN" }}</dispstatus>
     </item>
   </instance>
 </GetSystemInstanceListResponse>

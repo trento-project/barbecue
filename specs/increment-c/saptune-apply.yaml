@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Increment C: apply the saptune solution HANA on node01 through a web operation. Web allows it
+# only when no solution is applied on the host and every SAP instance of the host is stopped
+# (web 3.2.0 Trento.Operations.HostPolicy). So `given` stops HANA on node01 and removes the
+# solution in the model, and waits until web shows both. The effect of
+# `saptune solution apply HANA` sets the solution, so the operator's verification read sees
+# it, and web shows it after the saptune discovery that it requests when the operation is
+# done. The model has one saptune solution for all hosts: node02 reports the same changes.
+name: Increment C saptune apply
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  # The baseline after the reset. The last run left the instance gray, so a green instance
+  # shows that web has a discovery from after the reset.
+  - database:
+      sid: PRD
+      database_instances: { contains: { instance_hostname: node01, status: green } }
+      within: 120s
+  - host: { name: node01, saptune_status.applied_solution.id: HANA, within: 120s }
+  - patch:
+      - set: { path: hana.stopped_on, value: [node01] }
+      - set: { path: saptune.solution, value: null }
+  - database:
+      sid: PRD
+      database_instances: { contains: { instance_hostname: node01, status: gray } }
+      within: 60s
+  - host: { name: node01, saptune_status.applied_solution: null, within: 60s }
+when:
+  - request_operation:
+      operation: saptune_solution_apply
+      target: { host: node01 }
+      params: { solution: HANA }
+then:
+  - operation: { target: { host: node01 }, result: updated, within: 120s }
+  - host: { name: node01, saptune_status.applied_solution.id: HANA, within: 60s }
+  - agent_called: { host: node01, command: saptune, args_contain: ["solution apply HANA"] }
+  - no_unmatched_calls: true

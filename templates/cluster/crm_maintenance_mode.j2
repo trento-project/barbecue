@@ -1,0 +1,4 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{# `crm configure get_property -t maintenance-mode`: -t prints the value as true or false. #}
+{{ "true" if model.cluster.maintenance else "false" }}

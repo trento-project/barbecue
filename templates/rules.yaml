@@ -82,6 +82,66 @@ commands:
     args: { regex: '/systemReplicationStatus\.py --sapcontrol=1$' }
     template: sap/system_replication_status.j2
 
+  # --- Operations (increment C) ----------------------------------------------
+  # clustermaintenancechange@v1 (agent v3.2.0 internal/operations/operator/
+  # clustermaintenancechange_v1.go), cluster scope, on the one node web picks. It reads the
+  # state before the change and after it (VERIFY), and refreshes the resources before it
+  # turns maintenance off. The effects change the model, so the second read, crm_mon and the
+  # CIB of every node show the new state. IsHostOnline (crm_mon -1) and IsIdle (crmadmin -qD,
+  # then -qS <dc>) use the rules above.
+  - id: crm-maintenance-mode
+    command: crm
+    args: { exact: ["configure", "get_property", "-t", "maintenance-mode"] }
+    template: cluster/crm_maintenance_mode.j2
+  - id: crm-maintenance-on
+    command: crm
+    args: { exact: ["maintenance", "on"] }
+    effects:
+      - set: { path: cluster.maintenance, value: true }
+  - id: crm-maintenance-off
+    command: crm
+    args: { exact: ["maintenance", "off"] }
+    effects:
+      - set: { path: cluster.maintenance, value: false }
+  # The agent needs "got reply (done)" in the output (internal/core/cluster/cmdclient.go).
+  - id: crm-resource-refresh
+    command: crm
+    args: { exact: ["resource", "refresh"] }
+    stdout: "Waiting for 1 reply from the controller\n... got reply (done)\n"
+  # saptuneapplysolution@v1 and saptunechangesolution@v1 (internal/core/saptune/saptune.go)
+  # read the applied solution before and after the change (VERIFY). An effect is a fixed
+  # patch, so each solution has its own rule. The revert and the change back to HANA are the
+  # rollbacks of the two operators. Each output is the last line of the agent's fixture in
+  # test/fixtures/saptune/. The agent only checks the exit code.
+  - id: saptune-solution-applied
+    command: saptune
+    args: { exact: ["--format", "json", "solution", "applied"] }
+    template: host/saptune_solution_applied.json.j2
+  - id: saptune-solution-apply-hana
+    command: saptune
+    args: { exact: ["solution", "apply", "HANA"] }
+    stdout: "All tuning options for the SAP solution have been applied successfully.\n"
+    effects:
+      - set: { path: saptune.solution, value: HANA }
+  - id: saptune-solution-revert-hana
+    command: saptune
+    args: { exact: ["solution", "revert", "HANA"] }
+    stdout: "Parameters tuned by the notes referred by the SAP solution have been successfully reverted.\n"
+    effects:
+      - set: { path: saptune.solution, value: null }
+  - id: saptune-solution-change-s4hana-dbserver
+    command: saptune
+    args: { exact: ["solution", "change", "--force", "S4HANA-DBSERVER"] }
+    stdout: "All tuning options for the SAP solution have been applied successfully.\n"
+    effects:
+      - set: { path: saptune.solution, value: S4HANA-DBSERVER }
+  - id: saptune-solution-change-hana
+    command: saptune
+    args: { exact: ["solution", "change", "--force", "HANA"] }
+    stdout: "All tuning options for the SAP solution have been applied successfully.\n"
+    effects:
+      - set: { path: saptune.solution, value: HANA }
+
 files:
   - id: hostname
     path: /etc/hostname
@@ -111,9 +171,10 @@ files:
     template: files/hdbenv.sh.j2
     mode: 0o755
   # The agent reads this folder to find the running instance. The name is
-  # <priority>_<http>_<https>_<features>_<status code>_<instance>_<host>.
+  # <priority>_<http>_<https>_<features>_<status code>_<instance>_<host>, and the status code
+  # must match the dispstatus of GetSystemInstanceList: 1 for GRAY (stopped), 2 for GREEN.
   - id: sap-sapcontrol-instance
-    path: "/usr/sap/{{ model.hana.sid }}/SYS/global/sapcontrol/0.3_5{{ model.hana.instance }}13_5{{ model.hana.instance }}14_HDB|HDB_WORKER_2_{{ model.hana.instance }}_{{ host.name }}"
+    path: "/usr/sap/{{ model.hana.sid }}/SYS/global/sapcontrol/0.3_5{{ model.hana.instance }}13_5{{ model.hana.instance }}14_HDB|HDB_WORKER_{{ 1 if host.name in model.hana.stopped_on else 2 }}_{{ model.hana.instance }}_{{ host.name }}"
     template: files/sapcontrol_instance.j2
   - id: hana-nameserver-ini
     path: "/usr/sap/{{ model.hana.sid }}/SYS/global/hdb/custom/config/nameserver.ini"

@@ -2,6 +2,11 @@
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
 {% import "lib/macros.j2" as m %}
 {% set s = model.saptune %}
+{# A null or empty solution means that none is enabled or applied, and no note with it. #}
+{% set solutions = [s.solution] if s.solution else [] %}
+{% set notes = s.notes if s.solution else [] %}
+{% set by_solution = [{"Solution ID": s.solution, "Note list": s.notes}] if s.solution else [] %}
+{% set applied = [{"Solution ID": s.solution, "applied partially": false}] if s.solution else [] %}
 {{ {
   "$schema": "file:///usr/share/saptune/schemas/1.0/saptune_status.schema.json",
   "publish time": "2026-11-27 09:12:41.000",
@@ -16,13 +21,13 @@
     "virtualization": m.virt[model.provider],
     "configured version": "3",
     "package version": s.version,
-    "Solution enabled": [s.solution],
-    "Notes enabled by Solution": [{"Solution ID": s.solution, "Note list": s.notes}],
-    "Solution applied": [{"Solution ID": s.solution, "applied partially": false}],
-    "Notes applied by Solution": [{"Solution ID": s.solution, "Note list": s.notes}],
+    "Solution enabled": solutions,
+    "Notes enabled by Solution": by_solution,
+    "Solution applied": applied,
+    "Notes applied by Solution": by_solution,
     "Notes enabled additionally": [],
-    "Notes enabled": s.notes,
-    "Notes applied": s.notes,
+    "Notes enabled": notes,
+    "Notes applied": notes,
     "staging": {"staging enabled": false, "Notes staged": [], "Solutions staged": []},
     "remember message": ""
   },

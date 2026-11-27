@@ -74,6 +74,31 @@ impl Fixture {
         world.command(rule, host, &argv, user, None).unwrap()
     }
 
+    /// Like `run`, then applies the effects of the rule to the model, as the controller does
+    /// before it answers. The next command sees the change.
+    fn exec(&mut self, host: &str, argv: &[&str]) -> String {
+        let argv_owned: Vec<String> = argv.iter().map(ToString::to_string).collect();
+        let effects = self
+            .scenario
+            .rules
+            .match_command(host, &argv_owned, None)
+            .unwrap_or_else(|| panic!("no rule for {argv:?}"))
+            .effects
+            .clone();
+        let out = self.run(host, argv, None);
+        for effect in &effects {
+            apply(&mut self.model, effect).unwrap();
+        }
+        out
+    }
+
+    fn patch(mut self, patches: &[Patch]) -> Fixture {
+        for p in patches {
+            apply(&mut self.model, p).unwrap();
+        }
+        self
+    }
+
     fn soap(&self, host: &str, operation: &str) -> String {
         let world = self.world();
         let rule = world
@@ -291,12 +316,15 @@ fn xml_answers_are_well_formed() {
     use quick_xml::Reader;
     use quick_xml::events::Event;
     let f = Fixture::new();
+    let stopped = Fixture::new().patch(&[set("hana.stopped_on", serde_json::json!(["node01"]))]);
     let docs = [
         f.run("node01", &["crm_mon", "-X", "--inactive"], None),
         f.run("node01", &["cibadmin", "--query", "--local"], None),
         f.soap("node01", "GetInstanceProperties"),
         f.soap("node01", "GetProcessList"),
         f.soap("node01", "GetSystemInstanceList"),
+        stopped.soap("node01", "GetProcessList"),
+        stopped.soap("node01", "GetSystemInstanceList"),
     ];
     for doc in docs {
         assert!(
@@ -734,4 +762,193 @@ fn corosync_token_drift_fails_only_156f64() {
         .map(|(check, _)| check)
         .collect();
     assert_eq!(failing, ["156F64"]);
+}
+
+// --- Increment C: operations -------------------------------------------------------------
+
+fn set(path: &str, value: serde_json::Value) -> Patch {
+    Patch::Set {
+        path: path.to_string(),
+        value,
+    }
+}
+
+/// Agent v3.2.0 `parseStateOutput` (clustermaintenancechange_v1.go): the last line of the
+/// trimmed output, read as a Go bool.
+fn parse_state_output(out: &str) -> bool {
+    match out.trim().lines().last().unwrap_or("") {
+        "1" | "t" | "T" | "true" | "TRUE" | "True" => true,
+        "0" | "f" | "F" | "false" | "FALSE" | "False" => false,
+        other => panic!("the agent cannot read {other:?} as a bool"),
+    }
+}
+
+/// Agent v3.2.0 `GetAppliedSolution` (internal/core/saptune/saptune.go): gjson path
+/// `result.Solution applied.0.Solution ID`, the empty string when it is missing.
+fn applied_solution(f: &Fixture, host: &str) -> String {
+    let out = f.run(
+        host,
+        &["saptune", "--format", "json", "solution", "applied"],
+        None,
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}\n{out}"));
+    assert_eq!(json["argv"], "saptune --format json solution applied");
+    json["result"]["Solution applied"][0]["Solution ID"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
+}
+
+/// What the saptune discovery sends: web reads `Solution applied` (one item or none).
+fn status_solution_applied(f: &Fixture, host: &str) -> serde_json::Value {
+    let out = f.run(host, &["saptune", "--format", "json", "status"], None);
+    let json: serde_json::Value =
+        serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}\n{out}"));
+    json["result"]["Solution applied"].clone()
+}
+
+const GET_MAINTENANCE: [&str; 5] = ["crm", "configure", "get_property", "-t", "maintenance-mode"];
+
+#[test]
+fn every_command_of_increment_c_has_a_rule() {
+    let f = Fixture::new();
+    for argv in [
+        // clustermaintenancechange@v1: IsHostOnline, IsIdle, the state, the change
+        &["/usr/sbin/crm_mon", "-1"][..],
+        &["/usr/sbin/crmadmin", "-qD"][..],
+        &["/usr/sbin/crmadmin", "-qS", "node01"][..],
+        &GET_MAINTENANCE[..],
+        &["crm", "maintenance", "on"][..],
+        &["crm", "maintenance", "off"][..],
+        &["/usr/sbin/crm", "resource", "refresh"][..],
+        // saptuneapplysolution@v1 and saptunechangesolution@v1, with their rollbacks
+        &["rpm", "-q", "--qf", "%{VERSION}", "saptune"][..],
+        &["saptune", "--format", "json", "solution", "applied"][..],
+        &["saptune", "solution", "apply", "HANA"][..],
+        &["saptune", "solution", "revert", "HANA"][..],
+        &[
+            "saptune",
+            "solution",
+            "change",
+            "--force",
+            "S4HANA-DBSERVER",
+        ][..],
+        &["saptune", "solution", "change", "--force", "HANA"][..],
+    ] {
+        f.run("node01", argv, None);
+    }
+}
+
+/// The steps of clustermaintenancechange@v1 on the node web picks, cluster scope.
+#[test]
+fn cluster_maintenance_on_and_off_pass_the_operator_checks() {
+    let mut f = Fixture::new();
+    // PLAN: the current state differs from the requested one.
+    assert!(!parse_state_output(&f.exec("node02", &GET_MAINTENANCE)));
+    // COMMIT
+    f.exec("node02", &["crm", "maintenance", "on"]);
+    // VERIFY on the same node, and every node reports the new state to web.
+    assert!(parse_state_output(&f.exec("node02", &GET_MAINTENANCE)));
+    for host in ["node01", "node02"] {
+        let cib = f.run(host, &["cibadmin", "--query", "--local"], None);
+        assert!(
+            cib.contains(r#"name="maintenance-mode" value="true""#),
+            "{host}"
+        );
+    }
+
+    // Off: the operator refreshes the resources first and needs crm's reply.
+    assert!(parse_state_output(&f.exec("node01", &GET_MAINTENANCE)));
+    let refresh = f.exec("node01", &["/usr/sbin/crm", "resource", "refresh"]);
+    assert!(refresh.contains("got reply (done)"), "{refresh}");
+    f.exec("node01", &["crm", "maintenance", "off"]);
+    assert!(!parse_state_output(&f.exec("node01", &GET_MAINTENANCE)));
+    let cib = f.run("node02", &["cibadmin", "--query", "--local"], None);
+    assert!(cib.contains(r#"name="maintenance-mode" value="false""#));
+}
+
+/// Web allows saptune_solution_apply only when no solution is applied.
+#[test]
+fn saptune_apply_passes_the_operator_checks() {
+    let mut f = Fixture::new().patch(&[set("saptune.solution", serde_json::Value::Null)]);
+    assert_eq!(status_solution_applied(&f, "node01"), serde_json::json!([]));
+    // PLAN: saptune is 3.1.0 or newer, and no solution is applied.
+    let version = f.run(
+        "node01",
+        &["rpm", "-q", "--qf", "%{VERSION}", "saptune"],
+        None,
+    );
+    assert_eq!(version, "3.1.2");
+    assert_eq!(applied_solution(&f, "node01"), "");
+    // COMMIT, then VERIFY
+    f.exec("node01", &["saptune", "solution", "apply", "HANA"]);
+    assert_eq!(applied_solution(&f, "node01"), "HANA");
+    assert_eq!(
+        status_solution_applied(&f, "node01")[0]["Solution ID"],
+        "HANA"
+    );
+    // ROLLBACK
+    f.exec("node01", &["saptune", "solution", "revert", "HANA"]);
+    assert_eq!(applied_solution(&f, "node01"), "");
+}
+
+/// Web allows saptune_solution_change only when a solution is applied, as at baseline.
+#[test]
+fn saptune_change_passes_the_operator_checks() {
+    let mut f = Fixture::new();
+    assert_eq!(applied_solution(&f, "node01"), "HANA");
+    f.exec(
+        "node01",
+        &[
+            "saptune",
+            "solution",
+            "change",
+            "--force",
+            "S4HANA-DBSERVER",
+        ],
+    );
+    assert_eq!(applied_solution(&f, "node01"), "S4HANA-DBSERVER");
+    assert_eq!(
+        status_solution_applied(&f, "node01")[0]["Solution ID"],
+        "S4HANA-DBSERVER"
+    );
+    // ROLLBACK: the operator changes back to the solution it found.
+    f.exec(
+        "node01",
+        &["saptune", "solution", "change", "--force", "HANA"],
+    );
+    assert_eq!(applied_solution(&f, "node01"), "HANA");
+}
+
+/// Web allows saptune operations only when every instance of the host is stopped. Web takes
+/// the instance status from GetSystemInstanceList, for the instance whose sapcontrol file
+/// matches (agent v3.2.0 `enrichCurrentInstance`: the file name holds the status code,
+/// GRAY = 1, GREEN = 2). The agent's own test for a stopped instance is "every process of
+/// GetProcessList is GRAY" (sapinstancestop_v1.go).
+#[test]
+fn a_stopped_hana_instance_is_gray_on_its_host_only() {
+    let f = Fixture::new().patch(&[set("hana.stopped_on", serde_json::json!(["node01"]))]);
+    let sapcontrol_file = |host: &str| -> String {
+        f.world()
+            .files(host)
+            .unwrap()
+            .into_iter()
+            .map(|file| file.path)
+            .find(|path| path.starts_with("/usr/sap/PRD/SYS/global/sapcontrol/"))
+            .unwrap()
+    };
+    let processes = f.soap("node01", "GetProcessList");
+    assert!(processes.contains("SAPControl-GRAY"), "{processes}");
+    assert!(!processes.contains("SAPControl-GREEN"), "{processes}");
+    assert!(processes.contains("<textstatus>Stopped</textstatus>"));
+    let instances = f.soap("node01", "GetSystemInstanceList");
+    assert!(instances.contains("<dispstatus>SAPControl-GRAY</dispstatus>"));
+    assert!(sapcontrol_file("node01").ends_with("_HDB|HDB_WORKER_1_00_node01"));
+
+    let processes = f.soap("node02", "GetProcessList");
+    assert!(!processes.contains("SAPControl-GRAY"), "{processes}");
+    let instances = f.soap("node02", "GetSystemInstanceList");
+    assert!(instances.contains("<dispstatus>SAPControl-GREEN</dispstatus>"));
+    assert!(sapcontrol_file("node02").ends_with("_HDB|HDB_WORKER_2_00_node02"));
 }
