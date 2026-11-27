@@ -20,8 +20,9 @@ use std::path::Path;
 /// - `corosync-cmapctl` (gatherers/corosynccmapctl.go:100), `SUSEConnect`
 ///   (core/subscription/subscription.go:33) and `saptune` (core/saptune/saptune.go:148) run by
 ///   name, so both `/usr/bin` and `/usr/sbin` get a shim.
-/// - `rpm` runs by name (core/saptune/saptune.go:74). The shim goes to `/usr/local/bin`, ahead
-///   of `/usr/bin` in `PATH`, and falls back to the real `/usr/bin/rpm`.
+/// - `/usr/bin/rpm`: internal/factsengine/gatherers/packageversion.go:180, and by name in
+///   core/saptune/saptune.go:74. The image moves the real rpm to
+///   `/usr/lib/barbecue/rpm.real` after its last package install.
 /// - `/usr/sap/hostctrl/exe/sapcontrol`: the agent only talks to the SAPControl socket, but SAP
 ///   tools and people call this path.
 pub const SHIM_PATHS: &[&str] = &[
@@ -39,7 +40,7 @@ pub const SHIM_PATHS: &[&str] = &[
     "/usr/sbin/saptune",
     "/usr/bin/saptune",
     "/usr/bin/su",
-    "/usr/local/bin/rpm",
+    "/usr/bin/rpm",
     "/usr/sap/hostctrl/exe/saphostctrl",
     "/usr/sap/hostctrl/exe/sapcontrol",
 ];

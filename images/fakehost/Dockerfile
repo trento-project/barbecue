@@ -59,5 +59,7 @@ COPY --from=agent --chmod=0755 trento-agent /usr/bin/trento-agent
 
 FROM agent-${AGENT_SOURCE}
 COPY --from=fakehost-build /fakehost /usr/local/bin/fakehost
+# The agent runs /usr/bin/rpm, so the shim takes that path. No package install may follow.
+RUN mkdir -p /usr/lib/barbecue && mv /usr/bin/rpm /usr/lib/barbecue/rpm.real
 RUN ["/usr/local/bin/fakehost", "install-shims", "--dir", "/"]
 ENTRYPOINT ["/usr/local/bin/fakehost", "run"]

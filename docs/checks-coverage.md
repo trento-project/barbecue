@@ -96,10 +96,10 @@ next section).
 
 ## Checks and gatherers left out
 
-- `package_version`: the gatherer runs `/usr/bin/rpm` by its full path. The `rpm` shim sits at
-  `/usr/local/bin/rpm`, so the agent reads the real RPM database of the image. Pacemaker,
-  corosync and sbd are not installed there, so each fact fails. A shim at `/usr/bin/rpm`, with
-  the real binary moved aside, can add these checks later.
+- `package_version`: the gatherer runs `/usr/bin/rpm` by its full path. The shim sits there
+  now, and the image keeps the real binary at `/usr/lib/barbecue/rpm.real`. The rule
+  `rpm-query-package-version` reads `packages.<name>` of the host model. The checks wait for
+  the package values of the model.
 - `sysctl` and `os-release`: no check in the 1.4.0 catalog uses these gatherers.
 - saptune checks with `target_type: host` (for example `3A361F`, `3AF270`): a cluster execution
   does not run them.

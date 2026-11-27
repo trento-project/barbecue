@@ -55,6 +55,9 @@ pub struct CommandRule {
     pub stderr: Option<String>,
     #[serde(default)]
     pub exit_code: i32,
+    /// A minijinja expression with the template context that gives the exit code, for
+    /// example `"0 if args[3] in host.packages else 1"`. It wins over `exit_code`.
+    pub exit_code_expr: Option<String>,
     pub hosts: Option<Vec<String>>,
     #[serde(default)]
     pub effects: Vec<Patch>,
