@@ -12,6 +12,7 @@ use barbecue_core::identity::{authkey, web_cluster_id};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// Why a step did not pass.
 #[derive(Debug)]
@@ -161,6 +162,10 @@ fn decode_hex(text: &str) -> Option<Vec<u8>> {
 pub struct Env<'a> {
     pub controller: &'a ControllerClient,
     pub trento: &'a Trento,
+    /// How long `act` and `patch` wait for the hosts to apply the new files, and how often
+    /// they look.
+    pub sync_timeout: Duration,
+    pub sync_every: Duration,
 }
 
 /// A failed call to Trento or the controller.
@@ -245,12 +250,12 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
             check_fields(&format!("database {sid}"), database, fields).map_err(retry)
         }
         Step::Act(name) => {
-            io(env.controller.action(name).await)?;
-            Ok(())
+            let state = io(env.controller.action(name).await)?;
+            wait_synced(env, state.generation).await
         }
         Step::Patch(patches) => {
-            io(env.controller.patches(patches).await)?;
-            Ok(())
+            let state = io(env.controller.patches(patches).await)?;
+            wait_synced(env, state.generation).await
         }
         Step::SelectChecks { cluster, checks } => {
             io(env
@@ -408,6 +413,31 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
                 )))
             }
         }
+    }
+}
+
+/// Waits until every host of the scenario has applied the files of `generation`. The hosts
+/// get them through a long poll, so a step that reads the files must not start before.
+async fn wait_synced(env: &Env<'_>, generation: u64) -> Result<(), Fail> {
+    let start = Instant::now();
+    loop {
+        let hosts = io(env.controller.hosts().await)?;
+        let behind = hosts
+            .iter()
+            .find(|h| h.synced_generation.is_none_or(|synced| synced < generation));
+        let Some(host) = behind else {
+            return Ok(());
+        };
+        if start.elapsed() >= env.sync_timeout {
+            return Err(Fail::Infra(format!(
+                "host {} did not sync generation {generation} within {} (synced: {})",
+                host.name,
+                super::run::human(env.sync_timeout),
+                host.synced_generation
+                    .map_or("none".to_string(), |g| g.to_string())
+            )));
+        }
+        tokio::time::sleep(env.sync_every).await;
     }
 }
 

@@ -44,6 +44,10 @@ pub struct HostInfo {
     /// UUIDv5 of the machine ID in the agent namespace, see `identity::agent_id`.
     pub agent_id: String,
     pub sap_instances: Vec<String>,
+    /// The generation whose files the host has on disk: the last `after` it sent on the files
+    /// long poll. `None` until the host has polled.
+    #[serde(default)]
+    pub synced_generation: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

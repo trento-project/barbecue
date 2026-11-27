@@ -116,6 +116,7 @@ async fn info(State(s): State<Arc<Mutex<Inner>>>, Path(host): Path<String>) -> J
         machine_id: "a".repeat(32),
         agent_id: "b".into(),
         sap_instances: s.lock().unwrap().sap_instances.clone(),
+        synced_generation: None,
     })
 }
 

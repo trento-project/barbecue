@@ -47,6 +47,8 @@ struct Inner {
     /// Calls an agent "makes" once the runner first asks for the hosts after a reset.
     pending_calls: Vec<CallRecord>,
     operations: HashMap<String, String>,
+    /// Replaces the synced generation of a host. The default is far ahead of any generation.
+    synced: HashMap<String, Option<u64>>,
 }
 
 #[derive(Clone)]
@@ -69,6 +71,7 @@ fn hosts_of(salt: &str) -> Vec<HostInfo> {
                 agent_id: agent_id(&id),
                 machine_id: id,
                 sap_instances: vec!["00".into()],
+                synced_generation: Some(1000),
             }
         })
         .collect()
@@ -105,6 +108,7 @@ impl Mock {
             .route("/v1/reset", post(reset))
             .route("/v1/hosts", get(controller_hosts))
             .route("/v1/actions/{name}", post(act))
+            .route("/v1/patches", post(patches))
             .route("/v1/calls", get(calls))
             .with_state(inner.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -157,6 +161,9 @@ impl Mock {
             });
         });
     }
+    pub fn set_synced(&self, host: &str, generation: Option<u64>) {
+        self.with(|i| i.synced.insert(host.into(), generation));
+    }
     pub fn set_operation_result(&self, result: &str) {
         self.with(|i| i.operation_result = result.into());
     }
@@ -188,6 +195,21 @@ pub async fn run_specs_with(
     fail_fast: bool,
     filter: Option<&str>,
 ) -> Report {
+    run_specs_full(mock, texts, fail_fast, filter, Duration::from_secs(1)).await
+}
+
+/// Like `run_specs`, with a short wait for the hosts to sync files after `act` and `patch`.
+pub async fn run_specs_sync_timeout(mock: &Mock, texts: &[&str], sync_timeout: Duration) -> Report {
+    run_specs_full(mock, texts, false, None, sync_timeout).await
+}
+
+async fn run_specs_full(
+    mock: &Mock,
+    texts: &[&str],
+    fail_fast: bool,
+    filter: Option<&str>,
+    sync_timeout: Duration,
+) -> Report {
     let controller = ControllerClient::new(&mock.url, Some("controller-token".into())).unwrap();
     let mut trento = Trento::new(&mock.url).unwrap().with_wanda(&mock.url);
     trento.login("admin", "secret").await.unwrap();
@@ -199,6 +221,8 @@ pub async fn run_specs_with(
     let options = Options {
         setup_timeout: Duration::from_secs(1),
         setup_every: Duration::from_millis(20),
+        sync_timeout,
+        sync_every: Duration::from_millis(10),
         fail_fast,
         filter: filter.map(str::to_string),
         progress: false,
@@ -401,7 +425,13 @@ async fn controller_hosts(State(i): Shared) -> Json<Vec<HostInfo>> {
     let salt = i.resets.last().map_or("none".to_string(), |r| {
         r["salt"].as_str().unwrap().to_string()
     });
-    Json(hosts_of(&salt))
+    let mut hosts = hosts_of(&salt);
+    for host in &mut hosts {
+        if let Some(generation) = i.synced.get(&host.name) {
+            host.synced_generation = *generation;
+        }
+    }
+    Json(hosts)
 }
 
 async fn act(State(i): Shared, Path(name): Path<String>) -> Json<StateView> {
@@ -411,6 +441,16 @@ async fn act(State(i): Shared, Path(name): Path<String>) -> Json<StateView> {
         call.seq = i.calls.len() as u64 + 1;
         i.calls.push(call);
     }
+    Json(StateView {
+        scenario: "hana-scale-up".into(),
+        salt: String::new(),
+        generation: 9,
+        model: json!({}),
+    })
+}
+
+async fn patches(State(i): Shared, Json(_): Json<Value>) -> Json<StateView> {
+    let _ = i;
     Json(StateView {
         scenario: "hana-scale-up".into(),
         salt: String::new(),

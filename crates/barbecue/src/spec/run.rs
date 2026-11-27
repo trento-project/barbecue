@@ -17,6 +17,9 @@ pub struct Options {
     /// How long the setup waits for every host of the spec to register with a passing heartbeat.
     pub setup_timeout: Duration,
     pub setup_every: Duration,
+    /// How long an `act` or `patch` step waits for every host to apply the new files.
+    pub sync_timeout: Duration,
+    pub sync_every: Duration,
     pub fail_fast: bool,
     /// Run only the specs whose name or file contains this text, ignoring case.
     pub filter: Option<String>,
@@ -29,6 +32,8 @@ impl Default for Options {
         Options {
             setup_timeout: Duration::from_secs(300),
             setup_every: Duration::from_secs(2),
+            sync_timeout: Duration::from_secs(10),
+            sync_every: Duration::from_millis(100),
             fail_fast: false,
             filter: None,
             progress: false,
@@ -75,16 +80,19 @@ where
         };
         let elapsed = start.elapsed();
         if elapsed >= within {
-            return Err(StepError {
-                message: format!("{reason} (after {})", human(elapsed)),
-                infra,
-            });
+            // A step that never waits has no time to report.
+            let message = if within.is_zero() {
+                reason
+            } else {
+                format!("{reason} (after {})", human(elapsed))
+            };
+            return Err(StepError { message, infra });
         }
         tokio::time::sleep(every.min(within - elapsed)).await;
     }
 }
 
-fn human(d: Duration) -> String {
+pub(super) fn human(d: Duration) -> String {
     if d.as_secs() >= 1 {
         format!("{}s", d.as_secs())
     } else {
@@ -148,6 +156,8 @@ impl<'a> Runner<'a> {
         let env = Env {
             controller: self.controller,
             trento: self.trento,
+            sync_timeout: self.options.sync_timeout,
+            sync_every: self.options.sync_every,
         };
         let mut steps = Vec::new();
         let mut status = Status::Passed;

@@ -17,6 +17,7 @@ use barbecue_core::surface::{RenderError, World};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -150,6 +151,8 @@ pub struct Controller {
     templates: PathBuf,
     scenarios_root: PathBuf,
     long_poll: Duration,
+    /// The last `after` each host sent on the files long poll, by host name.
+    synced: Mutex<BTreeMap<String, u64>>,
 }
 
 fn load(
@@ -200,6 +203,7 @@ impl Controller {
             templates: templates.to_path_buf(),
             scenarios_root,
             long_poll,
+            synced: Mutex::new(BTreeMap::new()),
         })
     }
 
@@ -272,11 +276,36 @@ impl Controller {
     }
 
     pub async fn hosts(&self) -> Vec<HostInfo> {
-        self.live.read().await.hosts()
+        let mut hosts = self.live.read().await.hosts();
+        for host in &mut hosts {
+            host.synced_generation = self.synced_generation(&host.name);
+        }
+        hosts
     }
 
     pub async fn host(&self, name: &str) -> Result<HostInfo, ApiError> {
-        self.live.read().await.host_info(name)
+        let mut host = self.live.read().await.host_info(name)?;
+        host.synced_generation = self.synced_generation(name);
+        Ok(host)
+    }
+
+    fn synced_generation(&self, host: &str) -> Option<u64> {
+        let synced = self
+            .synced
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        synced.get(host).copied()
+    }
+
+    /// A host sends the generation it has applied. `u64::MAX` is what it sends before it has
+    /// applied any file, so it says nothing.
+    fn record_synced(&self, host: &str, after: u64) {
+        if after != u64::MAX {
+            self.synced
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(host.to_string(), after);
+        }
     }
 
     /// Answers at once when the generation is above `after`, else waits for a change.
@@ -287,6 +316,7 @@ impl Controller {
             {
                 let live = self.live.read().await;
                 live.host_object(host)?;
+                self.record_synced(host, after);
                 // A larger `after` means the controller restarted: answer at once too.
                 if live.generation != after {
                     return live.files(host);
@@ -411,6 +441,7 @@ impl Live {
                         .collect()
                 })
                 .unwrap_or_default(),
+            synced_generation: None,
         })
     }
 

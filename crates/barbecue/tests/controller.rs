@@ -667,3 +667,37 @@ async fn files_after_ahead_returns_immediately() {
         .expect("must not wait");
     assert_eq!(files.generation, state.generation);
 }
+
+#[tokio::test]
+async fn a_files_poll_records_the_synced_generation() {
+    let server = Server::start_with(Duration::from_millis(50)).await;
+    let before: HostInfo = server.get("/v1/hosts/node01").await;
+    assert_eq!(before.synced_generation, None);
+    let raw: Value = server.get("/v1/hosts/node01").await;
+    assert_eq!(raw["synced_generation"], Value::Null);
+
+    let state: StateView = server.get("/v1/state").await;
+    let _: HostFiles = server
+        .get(&format!(
+            "/v1/hosts/node01/files?after={}",
+            state.generation
+        ))
+        .await;
+    let one: HostInfo = server.get("/v1/hosts/node01").await;
+    let all: Vec<HostInfo> = server.get("/v1/hosts").await;
+    assert_eq!(one.synced_generation, Some(state.generation));
+    assert_eq!(all[0].synced_generation, Some(state.generation));
+    // Another host that never polled stays unknown.
+    assert_eq!(all[1].synced_generation, None);
+}
+
+#[tokio::test]
+async fn the_first_poll_of_a_host_is_not_a_synced_generation() {
+    let server = Server::start().await;
+    // `fakehost` asks with `u64::MAX` before it has applied any file.
+    let _: HostFiles = server
+        .get(&format!("/v1/hosts/node01/files?after={}", u64::MAX))
+        .await;
+    let host: HostInfo = server.get("/v1/hosts/node01").await;
+    assert_eq!(host.synced_generation, None);
+}

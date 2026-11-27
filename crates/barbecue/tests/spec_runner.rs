@@ -8,8 +8,9 @@ mod common_spec;
 use barbecue::spec::model::Spec;
 use barbecue::spec::report::Status;
 use barbecue_core::identity::{agent_id, authkey, machine_id, web_cluster_id};
-use common_spec::{Mock, run_specs};
+use common_spec::{Mock, run_specs, run_specs_sync_timeout};
 use serde_json::{Value, json};
+use std::time::Duration;
 
 const TWO_HOSTS_UP: &str = "  - hosts_registered: { count: 2, within: 2s, every: 20ms }\n";
 
@@ -562,4 +563,59 @@ fn the_salt_defaults_to_the_slug_of_the_name() {
     .unwrap();
     assert_eq!(spec.salt(), "corosync-token-drift-critical");
     assert_eq!(spec.scenario_name(), "hana-scale-up");
+}
+
+#[tokio::test]
+async fn act_and_patch_wait_until_every_host_synced_the_generation() {
+    let mock = Mock::start().await;
+    mock.set_synced("node01", Some(9));
+    mock.set_synced("node02", Some(12));
+    let text = spec(
+        "Sync spec",
+        TWO_HOSTS_UP,
+        "  - act: failover\n  - patch: [{ set: { path: cluster.maintenance, value: true } }]\n",
+        "",
+    );
+    let report = run_specs_sync_timeout(&mock, &[&text], Duration::from_millis(300)).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+}
+
+#[tokio::test]
+async fn a_host_that_stays_behind_breaks_the_spec() {
+    let mock = Mock::start().await;
+    mock.set_synced("node01", Some(9));
+    mock.set_synced("node02", Some(8));
+    let text = spec(
+        "Sync spec",
+        TWO_HOSTS_UP,
+        "  - act: failover\n",
+        "  - cluster: { name: hana_cluster, health: passing, within: 100ms }\n",
+    );
+    let report = run_specs_sync_timeout(&mock, &[&text], Duration::from_millis(200)).await;
+    assert_eq!(report.exit_code(), 2, "{report:#?}");
+    let steps = &report.specs[0].steps;
+    let act = steps.iter().find(|s| s.phase == "when").unwrap();
+    assert_eq!(
+        act.message.as_deref(),
+        Some("host node02 did not sync generation 9 within 200ms (synced: 8)")
+    );
+    assert_eq!(steps.last().unwrap().status_name(), "skipped");
+}
+
+#[tokio::test]
+async fn a_host_that_never_polled_shows_none_in_the_message() {
+    let mock = Mock::start().await;
+    mock.set_synced("node01", None);
+    let text = spec("Sync spec", TWO_HOSTS_UP, "  - act: failover\n", "");
+    let report = run_specs_sync_timeout(&mock, &[&text], Duration::from_secs(1)).await;
+    assert_eq!(report.exit_code(), 2, "{report:#?}");
+    let message = report.specs[0]
+        .steps
+        .iter()
+        .find_map(|s| s.message.clone().filter(|_| s.phase == "when"))
+        .unwrap();
+    assert_eq!(
+        message,
+        "host node01 did not sync generation 9 within 1s (synced: none)"
+    );
 }
