@@ -23,6 +23,10 @@ struct Forward {
 /// Binds `/tmp/.sapstream5{nn}13` and serves it in the background.
 /// The agent v3.2.0 dials that path (sapcontrolapi/webservice.go:233).
 pub fn serve(root: &Path, ctl: Arc<Ctl>, instance: &str) -> Result<()> {
+    anyhow::ensure!(
+        instance.len() == 2 && instance.bytes().all(|b| b.is_ascii_digit()),
+        "ignoring SAP instance {instance:?}: it must be two digits"
+    );
     let socket = under(root, &format!("/tmp/.sapstream5{instance}13"));
     if let Some(parent) = socket.parent() {
         std::fs::create_dir_all(parent)?;

@@ -13,7 +13,10 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 const BACKOFF: Duration = Duration::from_secs(2);
+#[cfg(not(test))]
 const TERM_WAIT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const TERM_WAIT: Duration = Duration::from_secs(1);
 
 enum Msg {
     Restart,
@@ -49,7 +52,12 @@ impl Supervisor {
 async fn supervise(bin: String, mut rx: mpsc::UnboundedReceiver<Msg>) {
     loop {
         // A restart that arrived before this start is moot: the new process reads fresh files.
-        while let Ok(Msg::Restart) = rx.try_recv() {}
+        // A stop is never moot.
+        while let Ok(msg) = rx.try_recv() {
+            if matches!(msg, Msg::Stop) {
+                return;
+            }
+        }
         let spawned = Command::new(&bin)
             .arg("start")
             .stdin(Stdio::null())
@@ -121,5 +129,32 @@ async fn forward(stream: impl AsyncRead + Unpin) {
                 println!("[agent] {}", text.trim_end_matches(['\n', '\r']));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Supervisor;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn stop_during_restart_completes() {
+        // An agent that ignores SIGTERM keeps `terminate` busy, so Stop arrives while it runs.
+        let dir = tempfile::tempdir().unwrap();
+        let agent = dir.path().join("agent.sh");
+        std::fs::write(
+            &agent,
+            "#!/bin/sh\ntrap '' TERM\nwhile :; do sleep 0.2; done\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sup = Supervisor::spawn(agent.to_string_lossy().into_owned());
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        sup.restart();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        tokio::time::timeout(Duration::from_secs(15), sup.stop())
+            .await
+            .expect("stop() never completed");
     }
 }

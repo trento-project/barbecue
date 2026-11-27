@@ -175,3 +175,20 @@ fn soap_socket_forwards() {
     assert_eq!(log[0].1, body);
     assert_eq!(log[0].2.as_deref(), Some("\"urn:getprocess\""));
 }
+
+#[test]
+fn soap_skips_invalid_instance() {
+    let stub = Stub::start();
+    stub.inner.lock().unwrap().sap_instances =
+        vec!["1".into(), "0a".into(), "../x".into(), "00".into()];
+    let run = start(&stub);
+    let tmp = run.root.path().join("tmp");
+    wait_for("valid socket", || tmp.join(".sapstream50013").exists());
+    let mut names: Vec<_> = std::fs::read_dir(&tmp)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, [".sapstream50013"]);
+    assert!(!run.root.path().join("x13").exists());
+}

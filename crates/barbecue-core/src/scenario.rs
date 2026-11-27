@@ -37,6 +37,7 @@ impl Scenario {
         let rules = merge_rules(library, own);
         rules.validate()?;
 
+        validate_sap_instances(&model)?;
         fill_identities(&mut model, salt.unwrap_or(&name))?;
 
         Ok(Scenario {
@@ -113,6 +114,31 @@ fn fill_identities(model: &mut Value, salt: &str) -> Result<()> {
                 .context("the cluster has no name")?
                 .to_string();
             cluster["authkey_hex"] = Value::from(hex::encode(authkey(salt, &name)));
+        }
+    }
+    Ok(())
+}
+
+/// `fakehost` builds a socket path from each instance number, so only two digits are allowed.
+fn validate_sap_instances(model: &Value) -> Result<()> {
+    let hosts = model.get("hosts").and_then(Value::as_array);
+    for host in hosts.into_iter().flatten() {
+        let Some(instances) = host.get("sap_instances") else {
+            continue;
+        };
+        let name = host.get("name").and_then(Value::as_str).unwrap_or("?");
+        let list = instances
+            .as_array()
+            .with_context(|| format!("host {name}: sap_instances must be a list"))?;
+        for instance in list {
+            let valid = instance
+                .as_str()
+                .is_some_and(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit()));
+            if !valid {
+                bail!(
+                    "host {name}: sap_instances must hold two-digit strings like \"00\" (quote them in YAML), got {instance}"
+                );
+            }
         }
     }
     Ok(())

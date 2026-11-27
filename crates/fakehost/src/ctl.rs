@@ -20,6 +20,10 @@ impl Ctl {
             .context("BARBECUE_CONTROLLER is not set")?
             .trim_end_matches('/')
             .to_string();
+        anyhow::ensure!(
+            !base.starts_with("https://"),
+            "https is not supported for BARBECUE_CONTROLLER (plain http inside the compose network): {base}"
+        );
         let host = std::env::var("BARBECUE_HOST").context("BARBECUE_HOST is not set")?;
         let mut headers = HeaderMap::new();
         if let Ok(token) = std::env::var("BARBECUE_TOKEN")

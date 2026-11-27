@@ -83,7 +83,11 @@ async fn main_loop() -> Result<()> {
                 Err(e) => {
                     failures += 1;
                     eprintln!("fakehost: files: {e:#}");
-                    tokio::time::sleep(backoff(failures)).await;
+                    tokio::select! {
+                        () = tokio::time::sleep(backoff(failures)) => {}
+                        _ = term.recv() => break,
+                        _ = tokio::signal::ctrl_c() => break,
+                    }
                 }
             },
         }

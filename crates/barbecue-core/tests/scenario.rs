@@ -108,3 +108,29 @@ fn scenario_load_without_optional_files() {
     assert_eq!(scenario.rules.commands.len(), 2);
     assert!(scenario.model.get("cluster").is_none());
 }
+
+#[test]
+fn scenario_load_rejects_bad_sap_instances() {
+    for bad in [r#""../x""#, r#""1""#, r#""000""#, r#""0a""#, "0"] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("scenario.yaml"),
+            format!("name: bad\nhosts:\n  - name: node01\n    sap_instances: [{bad}]\n"),
+        )
+        .unwrap();
+        let err = Scenario::load(dir.path(), &fixtures().join("templates"), None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("node01") && err.contains("sap_instances"),
+            "{bad}: {err}"
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("scenario.yaml"),
+        "name: ok\nhosts:\n  - name: node01\n    sap_instances: [\"00\", \"10\"]\n",
+    )
+    .unwrap();
+    Scenario::load(dir.path(), &fixtures().join("templates"), None).unwrap();
+}

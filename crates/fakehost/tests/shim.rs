@@ -211,3 +211,32 @@ fn install_shims_is_idempotent_and_keeps_real_binaries() {
             .is_symlink()
     );
 }
+
+#[test]
+fn shim_controller_slow() {
+    // A controller that accepts the connection and never answers.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for conn in listener.incoming().flatten() {
+            held.push(conn);
+        }
+    });
+    let started = Instant::now();
+    let out = shim("crm_mon", &url, &["-X"], None);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        started.elapsed().as_secs() < 6,
+        "took {:?}",
+        started.elapsed()
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("barbecue: controller"));
+}
+
+#[test]
+fn shim_rejects_https_controller() {
+    let out = shim("crm_mon", "https://controller.example:24900", &["-X"], None);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("https is not supported"));
+}

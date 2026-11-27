@@ -10,9 +10,10 @@ use std::io::{IsTerminal, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-const RETRY_FOR: Duration = Duration::from_secs(5);
+/// The total time one shim call may take, retries included.
+const BUDGET: Duration = Duration::from_secs(5);
 const STDIN_WAIT: Duration = Duration::from_millis(50);
 /// Where the real `rpm` stays. The agent runs `rpm` by name (agent v3.2.0,
 /// internal/core/saptune/saptune.go:74), so the shim sits in `/usr/local/bin`, ahead of
@@ -85,23 +86,27 @@ fn read_stdin() -> Option<String> {
     (!buf.is_empty()).then(|| String::from_utf8_lossy(&buf).into_owned())
 }
 
+/// One request, with connect retries, inside a single 5 s budget.
 async fn exec(request: &ExecRequest) -> Result<ExecResponse, Failure> {
     let ctl = Ctl::from_env(Duration::from_secs(1))
         .map_err(|e| Failure::Other(format!("barbecue: {e}")))?;
+    match tokio::time::timeout(BUDGET, attempt(&ctl, request)).await {
+        Ok(result) => result,
+        Err(_) => Err(Failure::Unreachable(format!(
+            "barbecue: controller unreachable at {} (no answer within {}s)",
+            ctl.base,
+            BUDGET.as_secs()
+        ))),
+    }
+}
+
+async fn attempt(ctl: &Ctl, request: &ExecRequest) -> Result<ExecResponse, Failure> {
     let url = ctl.host_url("/exec");
-    let deadline = Instant::now() + RETRY_FOR;
     let response = loop {
         match ctl.http.post(&url).json(request).send().await {
             Ok(r) => break r,
-            Err(e) if e.is_connect() && Instant::now() < deadline => {
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
-            Err(e) if e.is_connect() => {
-                return Err(Failure::Unreachable(format!(
-                    "barbecue: controller unreachable at {}",
-                    ctl.base
-                )));
-            }
+            // The budget in `exec` ends the retries.
+            Err(e) if e.is_connect() => tokio::time::sleep(Duration::from_millis(250)).await,
             Err(e) => {
                 return Err(Failure::Other(format!(
                     "barbecue: controller request failed: {e}"
