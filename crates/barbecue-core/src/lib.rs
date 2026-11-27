@@ -3,6 +3,7 @@
 
 //! Model, patches, identity, rules and rendering for the barbecue fake agents.
 
+pub mod actions;
 pub mod api;
 pub mod identity;
 pub mod model;
@@ -11,5 +12,6 @@ pub mod render;
 pub mod rules;
 pub mod scenario;
 pub mod surface;
+pub mod xml;
 
 pub use anyhow::{Error, Result};

@@ -704,3 +704,44 @@ async fn the_first_poll_of_a_host_is_not_a_synced_generation() {
     let host: HostInfo = server.get("/v1/hosts/node01").await;
     assert_eq!(host.synced_generation, None);
 }
+
+/// `barbecue render` loads the scenario through `Controller::load` too, so this covers both.
+#[tokio::test]
+async fn the_controller_loads_the_rules_directory_and_library_actions() {
+    use barbecue::controller::{Controller, LONG_POLL};
+    let dir = TempDir::new().unwrap();
+    let scenario = dir.path().join("scenarios/lib");
+    let templates = dir.path().join("templates");
+    write(&scenario.join("scenario.yaml"), SCENARIO);
+    write(
+        &scenario.join("actions.yaml"),
+        "maintain:\n  use: cluster-maintenance\n  with: { on: true }\n",
+    );
+    write(
+        &templates.join("rules/cluster.yaml"),
+        "commands:\n  - id: crm-maintenance\n    command: crm\n    args: { exact: [maintenance] }\n    template: cluster/maintenance.j2\n",
+    );
+    write(
+        &templates.join("cluster/maintenance.j2"),
+        "{{ at(model, 'cluster.maintenance') | tojson }}",
+    );
+    write(
+        &templates.join("actions/library/cluster.yaml"),
+        "cluster-maintenance:\n  - set: { path: cluster.maintenance, value: \"{{ params.on }}\" }\n",
+    );
+    let controller = Controller::load(&scenario, &templates, None, None, LONG_POLL).unwrap();
+    async fn maintenance(controller: &Controller) -> ExecResponse {
+        let request = ExecRequest {
+            argv: vec!["crm".into(), "maintenance".into()],
+            user: None,
+            stdin: None,
+        };
+        controller.exec("node01", request).await.unwrap()
+    }
+    let before = maintenance(&controller).await;
+    assert_eq!(before.rule.as_deref(), Some("crm-maintenance"));
+    assert_eq!(before.stdout, "false");
+    let state = controller.action("maintain").await.unwrap();
+    assert_eq!(state.model["cluster"]["maintenance"], json!(true));
+    assert_eq!(maintenance(&controller).await.stdout, "true");
+}

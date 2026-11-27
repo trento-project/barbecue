@@ -3,22 +3,26 @@
 
 //! Loading a scenario folder.
 
+use crate::actions::{ActionDef, ActionLibrary};
 use crate::identity::{authkey, landscape_id, machine_id};
-use crate::model::{Patch, Rules, Scenario};
+use crate::model::{Rules, Scenario};
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 impl Scenario {
     /// Reads `scenario.yaml`, the optional `actions.yaml`, and the rules of the library
-    /// (`templates_dir/rules.yaml`) merged with the rules of the scenario. The salt for the
-    /// generated identities defaults to the scenario name.
+    /// merged with the rules of the scenario. The library rules are `templates_dir/rules.yaml`
+    /// followed by `templates_dir/rules/*.yaml` in file name order; two rules with the same
+    /// id there are an error. Library actions (`templates_dir/actions/library/*.yaml`) used
+    /// by `actions.yaml` are expanded here. The salt for the generated identities defaults
+    /// to the scenario name.
     pub fn load(scenario_dir: &Path, templates_dir: &Path, salt: Option<&str>) -> Result<Scenario> {
-        let mut model: Value =
-            read_yaml(&scenario_dir.join("scenario.yaml"))?.context("scenario.yaml is missing")?;
+        let mut model: Value = read_yaml(&scenario_dir.join("scenario.yaml"))?
+            .context("scenario.yaml is missing or empty")?;
         let name = model
             .get("name")
             .and_then(Value::as_str)
@@ -29,16 +33,26 @@ impl Scenario {
                     .map(|n| n.to_string_lossy().into_owned())
             })
             .context("the scenario has no name")?;
-        let actions: BTreeMap<String, Vec<Patch>> =
-            read_yaml(&scenario_dir.join("actions.yaml"))?.unwrap_or_default();
+        let actions_file = scenario_dir.join("actions.yaml");
+        let definitions: BTreeMap<String, ActionDef> =
+            read_yaml(&actions_file)?.unwrap_or_default();
+        let action_library = ActionLibrary::load(templates_dir)?;
 
-        let library: Rules = read_yaml(&templates_dir.join("rules.yaml"))?.unwrap_or_default();
+        let library = library_rules(templates_dir)?;
         let own: Rules = read_yaml(&scenario_dir.join("rules.yaml"))?.unwrap_or_default();
         let rules = merge_rules(library, own);
         rules.validate()?;
 
         validate_sap_instances(&model)?;
         fill_identities(&mut model, salt.unwrap_or(&name))?;
+
+        let mut actions = BTreeMap::new();
+        for (action, definition) in definitions {
+            let patches = definition
+                .resolve(&action_library, &model)
+                .with_context(|| format!("action {action:?} in {}", actions_file.display()))?;
+            actions.insert(action, patches);
+        }
 
         Ok(Scenario {
             name,
@@ -50,14 +64,72 @@ impl Scenario {
     }
 }
 
-fn read_yaml<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+/// `None` for a missing file, and for an empty one (comments only), so that a new rules
+/// file can start with just its header.
+pub(crate) fn read_yaml<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     if !path.exists() {
         return Ok(None);
     }
     let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let value =
-        serde_yaml_ng::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
-    Ok(Some(value))
+    serde_yaml_ng::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+}
+
+/// The `*.yaml` files of `dir` in file name order, without dotfiles. A missing folder has
+/// none.
+pub(crate) fn yaml_files(dir: &Path) -> Result<Vec<PathBuf>> {
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+        let entry = entry?;
+        let path = entry.path();
+        let visible = !entry.file_name().to_string_lossy().starts_with('.');
+        if visible && path.is_file() && path.extension().is_some_and(|ext| ext == "yaml") {
+            files.push(path);
+        }
+    }
+    files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    Ok(files)
+}
+
+/// `templates_dir/rules.yaml` if it exists, then `templates_dir/rules/*.yaml` in file name
+/// order. A rule id is unique across all of them, whatever the kind of rule.
+fn library_rules(templates_dir: &Path) -> Result<Rules> {
+    let mut files = Vec::new();
+    let single = templates_dir.join("rules.yaml");
+    if single.exists() {
+        files.push(single);
+    }
+    files.extend(yaml_files(&templates_dir.join("rules"))?);
+
+    let mut merged = Rules::default();
+    let mut seen: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for file in files {
+        let rules: Rules = read_yaml(&file)?.unwrap_or_default();
+        let ids = rules
+            .commands
+            .iter()
+            .map(|r| &r.id)
+            .chain(rules.files.iter().map(|r| &r.id))
+            .chain(rules.soap.iter().map(|r| &r.id));
+        for id in ids {
+            if let Some(first) = seen.insert(id.clone(), file.clone()) {
+                if first == file {
+                    bail!("rule id {id:?} appears twice in {}", file.display());
+                }
+                bail!(
+                    "rule id {id:?} is in both {} and {}",
+                    first.display(),
+                    file.display()
+                );
+            }
+        }
+        merged.commands.extend(rules.commands);
+        merged.files.extend(rules.files);
+        merged.soap.extend(rules.soap);
+    }
+    Ok(merged)
 }
 
 /// A scenario rule replaces the library rule with the same id, in place. Other scenario

@@ -18,16 +18,25 @@ pub struct Scenario {
     pub rules: Rules,
 }
 
-/// One change to the model. Paths are dotted; numeric segments index arrays.
+/// One change to the model. Paths are dotted, numeric segments index arrays, and segments
+/// can select list items and XML children (see [`crate::patch`]).
 ///
-/// In YAML a patch is a one-key map: `set: { path: a.b, value: 1 }`, `unset: { path: a.b }`
-/// or `increment: { path: a.b, by: 1 }`.
+/// In YAML a patch is a one-key map: `set: { path: a.b, value: 1 }`, `unset: { path: a.b }`,
+/// `remove: { path: a.b }`, `increment: { path: a.b, by: 1 }`,
+/// `append: { path: a.list, value: 1 }` or `merge: { path: a, value: { b: 1 } }`.
+///
+/// `unset` removes the value if it is there, and nothing to remove is fine. `remove` fails
+/// when there is nothing to remove. `append` pushes to a list, or adds a child element to an
+/// XML element. `merge` deep merges a map into the value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase", try_from = "raw::Patch")]
 pub enum Patch {
     Set { path: String, value: Value },
     Unset { path: String },
     Increment { path: String, by: i64 },
+    Remove { path: String },
+    Append { path: String, value: Value },
+    Merge { path: String, value: Value },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -122,14 +131,17 @@ mod raw {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct Patch {
-        set: Option<SetBody>,
+        set: Option<ValueBody>,
         unset: Option<PathBody>,
         increment: Option<IncrementBody>,
+        remove: Option<PathBody>,
+        append: Option<ValueBody>,
+        merge: Option<ValueBody>,
     }
 
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct SetBody {
+    struct ValueBody {
         path: String,
         value: Value,
     }
@@ -151,29 +163,43 @@ mod raw {
         type Error = String;
 
         fn try_from(raw: Patch) -> Result<Self, String> {
-            match raw {
-                Patch {
-                    set: Some(b),
-                    unset: None,
-                    increment: None,
-                } => Ok(Self::Set {
+            let mut found: Vec<super::Patch> = Vec::new();
+            if let Some(b) = raw.set {
+                found.push(Self::Set {
                     path: b.path,
                     value: b.value,
-                }),
-                Patch {
-                    set: None,
-                    unset: Some(b),
-                    increment: None,
-                } => Ok(Self::Unset { path: b.path }),
-                Patch {
-                    set: None,
-                    unset: None,
-                    increment: Some(b),
-                } => Ok(Self::Increment {
+                });
+            }
+            if let Some(b) = raw.unset {
+                found.push(Self::Unset { path: b.path });
+            }
+            if let Some(b) = raw.increment {
+                found.push(Self::Increment {
                     path: b.path,
                     by: b.by,
-                }),
-                _ => Err("a patch needs exactly one of set, unset or increment".into()),
+                });
+            }
+            if let Some(b) = raw.remove {
+                found.push(Self::Remove { path: b.path });
+            }
+            if let Some(b) = raw.append {
+                found.push(Self::Append {
+                    path: b.path,
+                    value: b.value,
+                });
+            }
+            if let Some(b) = raw.merge {
+                found.push(Self::Merge {
+                    path: b.path,
+                    value: b.value,
+                });
+            }
+            match (found.pop(), found.is_empty()) {
+                (Some(patch), true) => Ok(patch),
+                _ => Err(
+                    "a patch needs exactly one of set, unset, remove, increment, append or merge"
+                        .into(),
+                ),
             }
         }
     }
