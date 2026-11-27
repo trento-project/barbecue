@@ -63,7 +63,7 @@ async fn main_loop() -> Result<()> {
 
     // The host must look complete before the agent starts: its first host and cloud
     // discoveries read the interface addresses and the metadata endpoint.
-    let mut addresses = net::Reconciler::new(net::DEVICE);
+    let mut addresses = net::Reconciler::new(net::DEVICE, info.ip.parse().ok());
     let mut network_error = None;
     net::sync(&ctl, &mut addresses, &mut network_error).await;
     match metadata::start(ctl.clone()).await {

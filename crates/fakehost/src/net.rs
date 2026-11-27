@@ -74,17 +74,50 @@ pub fn plan(managed: &BTreeSet<String>, wanted: &[String]) -> Plan {
     }
 }
 
-/// Keeps the added addresses of one interface in line with the model.
+/// Keeps the added addresses of one interface in line with the model. It only ever removes
+/// an address it added itself, and it never adds the compose address or an address that is
+/// not a host address.
 pub struct Reconciler {
     device: String,
+    /// The compose network address of the host: it keeps the host on the network.
+    compose: Option<IpAddr>,
+    /// The addresses fakehost added and has not removed.
     managed: BTreeSet<String>,
+    /// The messages of the last call, so that a repeating one is reported once.
+    reported: BTreeSet<String>,
+}
+
+/// Why an address cannot be a model address of the host, if it cannot.
+fn refusal(address: &str, compose: Option<IpAddr>) -> Option<&'static str> {
+    let ip: IpAddr = address.split('/').next()?.parse().ok()?;
+    let link_local = match ip {
+        IpAddr::V4(v4) => v4.is_link_local(),
+        IpAddr::V6(v6) => v6.segments()[0] & 0xffc0 == 0xfe80,
+    };
+    if Some(ip) == compose {
+        Some("it is the compose network address of the host")
+    } else if ip.is_unspecified() {
+        Some("it is not a host address")
+    } else if ip.is_loopback() {
+        Some("it is a loopback address")
+    } else if ip == IpAddr::from([169, 254, 169, 254]) {
+        Some("it is the cloud metadata address, which fakehost routes itself")
+    } else if ip.is_multicast() {
+        Some("it is a multicast address")
+    } else if link_local {
+        Some("it is a link-local address")
+    } else {
+        None
+    }
 }
 
 impl Reconciler {
-    pub fn new(device: &str) -> Reconciler {
+    pub fn new(device: &str, compose: Option<IpAddr>) -> Reconciler {
         Reconciler {
             device: device.to_string(),
+            compose,
             managed: BTreeSet::new(),
+            reported: BTreeSet::new(),
         }
     }
 
@@ -94,7 +127,8 @@ impl Reconciler {
         self.managed.iter().cloned().collect()
     }
 
-    /// Runs `ip` (through `run`) for each change. Returns what went wrong; a failed change
+    /// Runs `ip` (through `run`) for each change. Returns the problems that are new since
+    /// the last call: a problem that repeats at every sync is reported once. A failed change
     /// is tried again at the next call.
     pub fn apply(
         &mut self,
@@ -107,7 +141,14 @@ impl Reconciler {
             .iter()
             .map(|a| format!("ignoring address {a:?}: use an IP address with a prefix length, like 10.90.1.27/24"))
             .collect();
-        let plan = plan(&self.managed, &parsed.addresses);
+        let mut allowed = Vec::new();
+        for address in parsed.addresses {
+            match refusal(&address, self.compose) {
+                Some(reason) => messages.push(format!("refusing address {address}: {reason}")),
+                None => allowed.push(address),
+            }
+        }
+        let plan = plan(&self.managed, &allowed);
         for address in plan.remove {
             match run(&self.args("del", &address)) {
                 Ok(()) => {
@@ -125,14 +166,21 @@ impl Reconciler {
                 Ok(()) => {
                     self.managed.insert(address);
                 }
-                // There already, for example after a restart of fakehost in this container.
-                Err(e) if e.contains("File exists") => {
-                    self.managed.insert(address);
-                }
+                // Someone else put it there: it is not ours to remove later.
+                Err(e) if e.contains("File exists") => messages.push(format!(
+                    "{address} is on {} already and fakehost did not add it, so it leaves the address alone",
+                    self.device
+                )),
                 Err(e) => messages.push(format!("cannot add {address}: {e}")),
             }
         }
-        messages
+        let new: Vec<String> = messages
+            .iter()
+            .filter(|m| !self.reported.contains(*m))
+            .cloned()
+            .collect();
+        self.reported = messages.into_iter().collect();
+        new
     }
 
     fn args(&self, action: &str, address: &str) -> Vec<String> {
@@ -244,7 +292,7 @@ mod tests {
             calls.push(args.join(" "));
             Ok(())
         };
-        let mut reconciler = Reconciler::new("eth0");
+        let mut reconciler = Reconciler::new("eth0", None);
         let messages = reconciler.apply(&strings(&["10.90.1.27/24", "10.90.1.100/24"]), &mut run);
         assert!(messages.is_empty(), "{messages:?}");
         let messages = reconciler.apply(&strings(&["10.90.1.27/24"]), &mut run);
@@ -259,24 +307,99 @@ mod tests {
         );
     }
 
-    /// The address is there already (a fakehost restart in the same container), or gone
-    /// already: both are the wanted state.
+    /// An address that is on the interface already belongs to someone else (the compose
+    /// network, an operator). fakehost does not adopt it, so a later model change never
+    /// deletes it.
     #[test]
-    fn the_reconciler_accepts_an_address_that_exists_or_is_gone() {
+    fn an_address_that_exists_already_is_never_adopted_or_deleted() {
+        let mut calls: Vec<String> = Vec::new();
         let mut run = |args: &[String]| -> Result<(), String> {
-            match args[1].as_str() {
-                "add" => Err("RTNETLINK answers: File exists".into()),
-                _ => Err("RTNETLINK answers: Cannot assign requested address".into()),
-            }
+            calls.push(args.join(" "));
+            Err("RTNETLINK answers: File exists".into())
         };
-        let mut reconciler = Reconciler::new("eth0");
+        let mut reconciler = Reconciler::new("eth0", None);
+        let messages = reconciler.apply(&strings(&["10.90.1.27/24"]), &mut run);
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(messages[0].contains("did not add"), "{messages:?}");
+        assert!(reconciler.managed().is_empty());
+        assert!(reconciler.apply(&[], &mut run).is_empty());
+        assert_eq!(calls, ["addr add 10.90.1.27/24 dev eth0"]);
+    }
+
+    /// An address fakehost added and that is gone already counts as removed.
+    #[test]
+    fn an_added_address_that_is_gone_counts_as_removed() {
+        let mut ok = |_: &[String]| -> Result<(), String> { Ok(()) };
+        let mut reconciler = Reconciler::new("eth0", None);
         assert!(
             reconciler
-                .apply(&strings(&["10.90.1.27/24"]), &mut run)
+                .apply(&strings(&["10.90.1.27/24"]), &mut ok)
                 .is_empty()
         );
-        assert!(reconciler.apply(&[], &mut run).is_empty());
+        let mut gone = |_: &[String]| -> Result<(), String> {
+            Err("RTNETLINK answers: Cannot assign requested address".into())
+        };
+        assert!(reconciler.apply(&[], &mut gone).is_empty());
         assert!(reconciler.managed().is_empty());
+    }
+
+    /// The compose address keeps the host on the network. The others are not host
+    /// addresses: the default route, loopback, the metadata address, multicast, link-local.
+    #[test]
+    fn the_compose_address_and_special_addresses_are_refused() {
+        let mut calls: Vec<String> = Vec::new();
+        let mut run = |args: &[String]| -> Result<(), String> {
+            calls.push(args.join(" "));
+            Ok(())
+        };
+        let compose: IpAddr = "172.31.8.11".parse().unwrap();
+        let mut reconciler = Reconciler::new("eth0", Some(compose));
+        let refused = [
+            "172.31.8.11/24",
+            "172.31.8.11/32",
+            "0.0.0.0/0",
+            "::/0",
+            "127.0.0.2/8",
+            "::1/128",
+            "169.254.169.254/32",
+            "169.254.10.1/16",
+            "fe80::1/64",
+            "224.0.0.5/32",
+            "ff02::1/128",
+        ];
+        let mut wanted = strings(&refused);
+        wanted.push("10.90.1.27/24".into());
+        let messages = reconciler.apply(&wanted, &mut run);
+        assert_eq!(calls, ["addr add 10.90.1.27/24 dev eth0"]);
+        assert_eq!(messages.len(), refused.len(), "{messages:?}");
+        for address in refused {
+            assert!(
+                messages.iter().any(|m| m.contains(address)),
+                "{address}: {messages:?}"
+            );
+        }
+        assert_eq!(reconciler.managed(), ["10.90.1.27/24"]);
+    }
+
+    /// The same failure at every sync is reported once. A new failure is reported again.
+    #[test]
+    fn a_repeating_failure_is_reported_once() {
+        let mut denied = |_: &[String]| -> Result<(), String> {
+            Err("RTNETLINK answers: Operation not permitted".into())
+        };
+        let mut reconciler = Reconciler::new("eth0", None);
+        let wanted = strings(&["10.90.1.27/24"]);
+        assert_eq!(reconciler.apply(&wanted, &mut denied).len(), 1);
+        assert!(reconciler.apply(&wanted, &mut denied).is_empty());
+        let mut other = |_: &[String]| -> Result<(), String> {
+            Err("RTNETLINK answers: No such device".into())
+        };
+        assert_eq!(reconciler.apply(&wanted, &mut other).len(), 1);
+        // A refused address repeats at every sync too.
+        let refused = strings(&["0.0.0.0/0"]);
+        let mut ok = |_: &[String]| -> Result<(), String> { Ok(()) };
+        assert_eq!(reconciler.apply(&refused, &mut ok).len(), 1);
+        assert!(reconciler.apply(&refused, &mut ok).is_empty());
     }
 
     /// A failure is reported and retried at the next model change.
@@ -285,7 +408,7 @@ mod tests {
         let mut fail = |_: &[String]| -> Result<(), String> {
             Err("RTNETLINK answers: Operation not permitted".into())
         };
-        let mut reconciler = Reconciler::new("eth0");
+        let mut reconciler = Reconciler::new("eth0", None);
         let messages = reconciler.apply(&strings(&["10.90.1.27/24", "bad"]), &mut fail);
         assert_eq!(messages.len(), 2, "{messages:?}");
         assert!(
