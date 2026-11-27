@@ -17,11 +17,12 @@ commands:
     template: host/systemd_unit_properties.j2
   # pacemakerenable@v1 and pacemakerdisable@v1 (agent v3.2.0 serviceenable_v1.go and
   # servicedisable_v1.go, with pacemaker.service) change the unit file of one unit, then
-  # reload systemd. Each rolls back with the other change. Only the calling host changes.
+  # reload systemd. Each rolls back with the other change. Only the calling host changes. The
+  # unit name goes into a model path, so the rules accept only the characters of unit names.
   - id: systemd-enable-unit-files
     when: host.units is defined
     command: "@systemd"
-    args: { regex: '^EnableUnitFiles \S+ (true|false) (true|false)$' }
+    args: { regex: '^EnableUnitFiles [A-Za-z0-9@_.:-]+ (true|false) (true|false)$' }
     template: host/systemd_unit_file_change.j2
     effects:
       - use: systemd-unit-file-state
@@ -29,7 +30,7 @@ commands:
   - id: systemd-disable-unit-files
     when: host.units is defined
     command: "@systemd"
-    args: { regex: '^DisableUnitFiles \S+ (true|false)$' }
+    args: { regex: '^DisableUnitFiles [A-Za-z0-9@_.:-]+ (true|false)$' }
     template: host/systemd_unit_file_change.j2
     effects:
       - use: systemd-unit-file-state

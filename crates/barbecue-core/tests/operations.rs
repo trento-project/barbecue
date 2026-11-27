@@ -574,6 +574,28 @@ fn clone_maintenance_covers_its_instances() {
     }
     let topology = line_with(&mon, r#"id="cln_SAPHanaTopology_PRD_HDB00""#);
     assert!(topology.contains(r#"managed="true""#));
+    // Ids go into model paths: one with path syntax in it has no rule.
+    for id in [
+        "rsc_ip_PRD_HDB00].node[id=1",
+        "msl_SAPHana_PRD_HDB00].resource[*",
+    ] {
+        assert!(
+            !f.has_rule("node01", &["crm", "maintenance", "on", id]),
+            "{id}"
+        );
+        assert!(!f.has_rule(
+            "node01",
+            &["crm", "resource", "meta", id, "show", "maintenance"]
+        ));
+    }
+    assert!(!f.has_rule(
+        "node01",
+        &["crm", "--force", "node", "maintenance", "node02]"]
+    ));
+    assert!(!f.has_rule(
+        "node01",
+        &["@systemd", "DisableUnitFiles", "a\"].x", "false"]
+    ));
     // An id that is not a top-level resource has no rule, as the web UI never sends one.
     assert!(!f.has_rule(
         "node01",
