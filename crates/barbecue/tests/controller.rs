@@ -43,6 +43,15 @@ commands:
   - id: broken
     command: broken
     template: broken.j2
+  - id: exit-from-model
+    command: probe
+    stdout: "probed\n"
+    exit_code: 9
+    exit_code_expr: "0 if model.cluster.maintenance else (3 if args[0] == 'a' else 4)"
+  - id: exit-not-a-number
+    command: badexit
+    stdout: "x\n"
+    exit_code_expr: "'one'"
 files:
   - id: motd
     path: "/etc/motd-{{ host.name }}"
@@ -703,4 +712,47 @@ async fn the_first_poll_of_a_host_is_not_a_synced_generation() {
         .await;
     let host: HostInfo = server.get("/v1/hosts/node01").await;
     assert_eq!(host.synced_generation, None);
+}
+
+#[tokio::test]
+async fn exit_code_expr_reads_the_model_and_the_args() {
+    let server = Server::start().await;
+    let response = server.exec("node01", &["probe", "a"]).await;
+    assert_eq!(response.stdout, "probed\n");
+    assert_eq!(response.exit_code, 3);
+    assert_eq!(response.rule.as_deref(), Some("exit-from-model"));
+    assert_eq!(server.exec("node01", &["probe", "b"]).await.exit_code, 4);
+    let _: StateView = server
+        .post(
+            "/v1/patches",
+            json!([{"set": {"path": "cluster.maintenance", "value": true}}]),
+        )
+        .await;
+    assert_eq!(server.exec("node01", &["probe", "a"]).await.exit_code, 0);
+    let calls: Vec<CallRecord> = server.get("/v1/calls").await;
+    let codes: Vec<Option<i32>> = calls.iter().map(|c| c.exit_code).collect();
+    assert_eq!(codes, [Some(3), Some(4), Some(0)]);
+}
+
+#[tokio::test]
+async fn exit_code_expr_that_is_not_an_integer_is_a_render_error_naming_the_rule() {
+    let server = Server::start().await;
+    let response = server
+        .client
+        .post(server.url("/v1/hosts/node01/exec"))
+        .json(&json!({"argv": ["badexit"], "user": null, "stdin": null}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 500);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["template"], json!("exit-not-a-number:exit_code_expr"));
+    assert!(
+        body["error"].as_str().unwrap().contains("not an integer"),
+        "{body}"
+    );
+    let calls: Vec<CallRecord> = server.get("/v1/calls").await;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].rule.as_deref(), Some("exit-not-a-number"));
+    assert_eq!(calls[0].exit_code, None);
 }

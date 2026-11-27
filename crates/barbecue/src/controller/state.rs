@@ -527,9 +527,11 @@ impl Live {
             });
         };
 
-        let outcome = self.run_command_rule(&rule, host, &request);
+        let outcome = self
+            .run_command_rule(&rule, host, &request)
+            .and_then(|stdout| Ok((stdout, self.rule_exit_code(&rule, host, &request)?)));
         match outcome {
-            Ok(stdout) => {
+            Ok((stdout, exit_code)) => {
                 self.finish(&rule.effects, &rule.counters)
                     .inspect_err(|_| {
                         self.calls.push(
@@ -545,12 +547,12 @@ impl Live {
                     CallKind::Exec,
                     summary,
                     Some(rule.id.clone()),
-                    Some(rule.exit_code),
+                    Some(exit_code),
                 );
                 Ok(ExecResponse {
                     stdout,
                     stderr: rule.stderr.clone().unwrap_or_default(),
-                    exit_code: rule.exit_code,
+                    exit_code,
                     rule: Some(rule.id),
                 })
             }
@@ -570,6 +572,23 @@ impl Live {
     ) -> Result<String, ApiError> {
         self.world()
             .command(
+                rule,
+                host,
+                &request.argv,
+                request.user.as_deref(),
+                request.stdin.as_deref(),
+            )
+            .map_err(ApiError::from)
+    }
+
+    fn rule_exit_code(
+        &self,
+        rule: &barbecue_core::model::CommandRule,
+        host: &str,
+        request: &ExecRequest,
+    ) -> Result<i32, ApiError> {
+        self.world()
+            .exit_code(
                 rule,
                 host,
                 &request.argv,
