@@ -10,6 +10,29 @@
 # turns maintenance off. IsHostOnline (crm_mon -1) and IsIdle (crmadmin -qD, then -qS <dc>)
 # use the cluster rules.
 #
+# The resource and node scopes of clustermaintenancechange@v1 (getMaintenanceState and
+# setMaintenanceState) keep their state in crm_mon, which web reads: `maintenance` and
+# `managed` of the resource, and `maintenance` of the node. The web UI offers top-level
+# resources, clones and groups, and their children too (a primitive in a clone, a member of a
+# group or of a cloned group): every instance with that id changes. Resource ids and node
+# names go into model paths, so the rules accept only the characters of XML IDs. crmsh would
+# keep the meta and node attributes in the CIB, which the fake leaves alone. While the whole
+# cluster is in maintenance mode, every resource and node also reads as in maintenance.
+#
+# crmclusterstop@v1 and crmclusterstart@v1 (crmclusterstop_v1.go, crmclusterstart_v1.go) on
+# one host: PLAN and VERIFY poll `crm_mon -1` (rule crm-mon-once), whose exit code follows the
+# node's `online` in crm_mon. Each one rolls back with the other command. A stop applies at
+# once. A start applies after the next `crm_mon -1` on the host, so the first VERIFY poll
+# still finds the stack down, as on a real node that takes a moment to join. The `dc`
+# parameter is the DC after the change, read from crm_mon before it.
+#
+# hostreboot@v1 (hostreboot_v1.go) runs `shutdown -r +1 <message>` and rolls back with
+# `shutdown -c`, both by name: fakehost shims shutdown. Its checks, before and after, are a
+# shutdown job or timer over D-Bus (the systemd rules answer none), pgrep (real, and no
+# shutdown process runs), and `test -f /run/systemd/shutdown/scheduled` on the real file that
+# the file rule below writes while `host.shutdown` is set. The library action host-reboot
+# then takes the host down and up again.
+#
 # saptuneapplysolution@v1 and saptunechangesolution@v1 (internal/core/saptune/saptune.go)
 # read the applied solution before and after the change (VERIFY). The solution is the last
 # argument, so any solution works. The revert and the change back are the rollbacks of the
@@ -36,10 +59,13 @@ commands:
       - use: cluster-maintenance
         with: { cluster: "{{ cluster.name }}", on: false }
   # The agent needs "got reply (done)" in the output (internal/core/cluster/cmdclient.go).
+  # clustermaintenancechange@v1 refreshes every resource or one, and
+  # clusterresourcerefresh@v1 adds an optional resource, then an optional node. A refresh
+  # changes nothing in the model.
   - id: crm-resource-refresh
     when: cluster is not none
     command: crm
-    args: { exact: ["resource", "refresh"] }
+    args: { regex: '^resource refresh( \S+){0,2}$' }
     stdout: "Waiting for 1 reply from the controller\n... got reply (done)\n"
   - id: saptune-solution-apply
     when: host.saptune is defined
@@ -65,3 +91,101 @@ commands:
     effects:
       - use: saptune-solution
         with: { host: "{{ host.name }}", solution: "{{ args | last }}" }
+  - id: crm-resource-meta
+    when: cluster is not none
+    command: crm
+    args: { regex: '^resource meta [A-Za-z0-9_.:-]+ show (maintenance|is-managed)$' }
+    template: cluster/crm_resource_meta.j2
+  # `target` is the path below crm_mon `resources` of every element with the id: a top-level
+  # resource, clone or group, a member of a top-level group, every instance of the primitive
+  # of a clone, every instance of a cloned group, or that member of every instance.
+  - id: crm-maintenance-resource
+    when: >-
+      cluster is not none and (
+      at(cluster.crm_mon, 'resources.resource[id=' ~ args[2] ~ ']') is not none
+      or at(cluster.crm_mon, 'resources.clone[id=' ~ args[2] ~ ']') is not none
+      or at(cluster.crm_mon, 'resources.group[id=' ~ args[2] ~ ']') is not none
+      or at(cluster.crm_mon, 'resources.group[*].resource[id=' ~ args[2] ~ ']') | length > 0
+      or at(cluster.crm_mon, 'resources.clone[*].resource[id=' ~ args[2] ~ ']') | length > 0
+      or at(cluster.crm_mon, 'resources.clone[*].group[id=' ~ args[2] ~ ']') | length > 0
+      or at(cluster.crm_mon, 'resources.clone[*].group[*].resource[id=' ~ args[2] ~ ']') | length > 0)
+    command: crm
+    args: { regex: '^maintenance (on|off) [A-Za-z0-9_.:-]+$' }
+    stdout: ""
+    effects:
+      - use: cluster-resource-maintenance
+        with:
+          cluster: "{{ cluster.name }}"
+          target: >-
+            {%- set x = args[2] -%}{%- set m = cluster.crm_mon -%}
+            {%- if at(m, 'resources.resource[id=' ~ x ~ ']') is not none -%}resource[id={{ x }}]
+            {%- elif at(m, 'resources.clone[id=' ~ x ~ ']') is not none -%}clone[id={{ x }}]
+            {%- elif at(m, 'resources.group[id=' ~ x ~ ']') is not none -%}group[id={{ x }}]
+            {%- else -%}
+            {%- for g in at(m, 'resources.group[*]') if at(g, 'resource[id=' ~ x ~ ']') is not none -%}group[id={{ g.attrs.id }}].resource[id={{ x }}]{%- endfor -%}
+            {%- for c in at(m, 'resources.clone[*]') -%}
+            {%- if at(c, 'resource[id=' ~ x ~ ']') is not none -%}clone[id={{ c.attrs.id }}].resource[*]
+            {%- elif at(c, 'group[id=' ~ x ~ ']') is not none -%}clone[id={{ c.attrs.id }}].group[*]
+            {%- elif at(c, 'group[*].resource[id=' ~ x ~ ']') | length > 0 -%}clone[id={{ c.attrs.id }}].group[*].resource[id={{ x }}]
+            {%- endif -%}
+            {%- endfor -%}
+            {%- endif -%}
+          "on": "{{ args[1] == 'on' }}"
+  # A node that the cluster does not know fails with "Could not map": crmsh exits 1.
+  - id: crm-node-attribute-maintenance
+    when: cluster is not none
+    command: crm
+    args: { regex: '^node attribute [A-Za-z0-9_.:-]+ show maintenance$' }
+    template: cluster/crm_node_attribute.j2
+    exit_code_expr: "0 if at(cluster.crm_mon, 'nodes.node[name=' ~ args[2] ~ ']') is not none else 1"
+  - id: crm-node-maintenance
+    when: cluster is not none and at(cluster.crm_mon, 'nodes.node[name=' ~ args[3] ~ ']') is not none
+    command: crm
+    args: { regex: '^--force node (maintenance|ready) [A-Za-z0-9_.:-]+$' }
+    stdout: ""
+    effects:
+      - use: cluster-node-maintenance
+        with: { cluster: "{{ cluster.name }}", node: "{{ args[3] }}", "on": "{{ args[2] == 'maintenance' }}" }
+  - id: crm-cluster-stop
+    when: cluster is not none
+    command: crm
+    args: { exact: ["cluster", "stop"] }
+    template: cluster/crm_cluster_stop.j2
+    effects:
+      - use: cluster-host-stop
+        with:
+          cluster: "{{ cluster.name }}"
+          host: "{{ host.name }}"
+          dc: "{% set dc = at(cluster.crm_mon, 'summary.current_dc.@name') %}{% if dc != host.name %}{{ dc }}{% else %}{% for n in at(cluster.crm_mon, 'nodes.node[*]') if n.attrs.name != host.name and (n.attrs.online | default('true')) != 'false' %}{% if loop.first %}{{ n.attrs.name }}{% endif %}{% else %}{{ host.name }}{% endfor %}{% endif %}"
+  - id: crm-cluster-start
+    when: cluster is not none
+    command: crm
+    args: { exact: ["cluster", "start"] }
+    template: cluster/crm_cluster_start.j2
+    effects:
+      - use: cluster-host-start
+        with:
+          cluster: "{{ cluster.name }}"
+          host: "{{ host.name }}"
+          dc: "{% set dc = at(cluster.crm_mon, 'summary.current_dc.@name') %}{{ dc if at(cluster.crm_mon, 'nodes.node[name=' ~ dc ~ '].@online') != 'false' else host.name }}"
+        after: { calls: 1, rule: crm-mon-once }
+  - id: shutdown-reboot
+    command: shutdown
+    args: { regex: '^-r \+\d+( .*)?$' }
+    stdout: "Reboot scheduled, use 'shutdown -c' to cancel.\n"
+    effects:
+      - use: host-reboot
+        with: { host: "{{ host.name }}", message: "{{ args[2:] | join(' ') }}" }
+  - id: shutdown-cancel
+    command: shutdown
+    args: { exact: ["-c"] }
+    stdout: ""
+    effects:
+      - use: host-shutdown-cancel
+        with: { host: "{{ host.name }}" }
+
+files:
+  - id: systemd-shutdown-scheduled
+    path: /run/systemd/shutdown/scheduled
+    template: files/systemd_shutdown_scheduled.j2
+    when: host.shutdown is defined and host.shutdown is not none

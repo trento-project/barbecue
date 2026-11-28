@@ -8,6 +8,7 @@ use crate::supervise::Supervisor;
 use crate::{dbus, launch, metadata, net, shim, soap, sync};
 use anyhow::Result;
 use barbecue_core::api::HostInfo;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::signal::unix::{SignalKind, signal};
@@ -44,7 +45,8 @@ async fn main_loop() -> Result<()> {
 
     // `u64::MAX` is never a generation, so the controller answers at once.
     let first = retry("files", || sync::fetch(&ctl, u64::MAX)).await;
-    sync::write_all(&root, &first.files);
+    let mut created = BTreeSet::new();
+    let _ = sync::write_all(&root, &first.files, &mut created);
     let mut generation = first.generation;
     let mut identity = first.identity_generation;
     println!(
@@ -64,29 +66,42 @@ async fn main_loop() -> Result<()> {
 
     // The agent connects to the system bus at its start, so D-Bus comes first. The bus has
     // fixed paths, so it runs only on a real root.
+    let mut bus_up_again = None;
     if root == std::path::Path::new("/") {
         let exec: dbus::Exec = Arc::new(|argv| Box::pin(shim::forward(argv)));
-        match dbus::start(exec).await {
+        let (result, ups) = dbus::start(exec).await;
+        match result {
             Ok(()) => println!("[fakehost] serving {} on the system bus", dbus::BUS_NAME),
             Err(e) => eprintln!("fakehost: D-Bus: {e:#}"),
         }
+        bus_up_again = Some(ups);
     }
 
-    // The fake /proc files come with the first sync, so the launch follows it.
-    let agent = Supervisor::spawn_with(agent_bin, agent_launch(&info, &root));
+    // The fake /proc files come with the first sync, so the launch follows it. A host can
+    // start with its agent stopped, for example in the middle of a reboot.
+    if !first.agent_running {
+        println!("[fakehost] agent.running is false, the agent stays stopped");
+    }
+    let agent = Supervisor::spawn_with(agent_bin, agent_launch(&info, &root), first.agent_running);
     let mut term = signal(SignalKind::terminate())?;
     let mut failures = 0u32;
     loop {
         tokio::select! {
             _ = term.recv() => break,
             _ = tokio::signal::ctrl_c() => break,
+            Some(()) = next(&mut bus_up_again) => {
+                // The agent connects to the bus once, at its start.
+                println!("[fakehost] the system bus is up again, restarting the agent");
+                agent.restart();
+            }
             result = sync::fetch(&ctl, generation) => match result {
                 Ok(files) => {
                     failures = 0;
                     // Any returned generation is current, also a lower one after a controller restart.
-                    sync::write_all(&root, &files.files);
+                    let _ = sync::write_all(&root, &files.files, &mut created);
                     generation = files.generation;
                     net::sync(&ctl, &mut addresses, &mut network_error).await;
+                    agent.set_running(files.agent_running);
                     if files.identity_generation != identity {
                         identity = files.identity_generation;
                         // A reset can bring other launch settings, such as another agent ID.
@@ -113,6 +128,17 @@ async fn main_loop() -> Result<()> {
     }
     agent.stop().await;
     Ok(())
+}
+
+/// The next event of an optional receiver. Without a receiver, or after its end, never.
+async fn next(events: &mut Option<tokio::sync::mpsc::UnboundedReceiver<()>>) -> Option<()> {
+    match events {
+        Some(rx) => match rx.recv().await {
+            Some(event) => Some(event),
+            None => std::future::pending().await,
+        },
+        None => std::future::pending().await,
+    }
 }
 
 async fn host_info(ctl: &Ctl) -> Result<HostInfo> {

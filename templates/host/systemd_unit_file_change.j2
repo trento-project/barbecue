@@ -1,0 +1,22 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{# `@systemd EnableUnitFiles <unit> <runtime> <force>` and `@systemd DisableUnitFiles <unit>
+   <runtime>`: the links that systemd changes, one Type, Filename, Destination record each,
+   for a unit that is wanted by multi-user.target. A unit that is already in the state
+   changes nothing. The operators ignore the answer. #}
+{% set name = args[1] %}
+{% set state = ((host.units | default({}))[name] | default({})).unit_file_state | default("") %}
+{% set link = "/etc/systemd/system/multi-user.target.wants/" ~ name %}
+{% if args[0] == "EnableUnitFiles" %}
+CarriesInstallInfo=true
+{% if state != "enabled" %}
+
+Type=symlink
+Filename={{ link }}
+Destination=/usr/lib/systemd/system/{{ name }}
+{% endif %}
+{% elif state != "disabled" %}
+Type=unlink
+Filename={{ link }}
+Destination=
+{% endif %}

@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Operations phase 1: stop the cluster stack of node02 through web (crmclusterstop@v1). Web
+# allows it on the HANA secondary while node01 runs the primary (web 3.2.0
+# Trento.Operations.ClusterPolicy). The effect of `crm cluster stop` marks node02 offline in
+# crm_mon and the CIB, so its next `crm_mon -1` fails (the operator's verification), and its
+# next cluster discovery reports the node offline. node01 stays the DC.
+name: Operations crm cluster stop
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  # The baseline after the reset. The last run left node02 offline.
+  - host: { name: node02, cluster_host_status: online, within: 120s }
+when:
+  - request_operation:
+      operation: cluster_host_stop
+      target: { cluster: hana_cluster, host: node02 }
+then:
+  - operation: { target: { cluster: hana_cluster, host: node02 }, result: updated, within: 120s }
+  - host: { name: node02, cluster_host_status: offline, within: 60s }
+  - host: { name: node01, cluster_host_status: online }
+  - agent_called: { host: node02, command: crm, args_contain: ["cluster stop"] }
+  - no_unmatched_calls: true

@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The unit file state of `unit` on `host` (enabled, disabled, ...), as `systemctl is-enabled`
+# and the UnitFileState property report it.
+systemd-unit-file-state:
+  - set: { path: "hosts[name={{ params.host }}].units[\"{{ params.unit }}\"].unit_file_state", value: "{{ params.state }}" }

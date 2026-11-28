@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Operations phase 1: enable pacemaker.service on node02 through web (pacemakerenable@v1).
+# Web allows it only while the unit file state that web shows is disabled (web 3.2.0
+# Trento.Operations.ClusterPolicy), so `given` disables the unit in the model and waits until
+# web shows it. `EnableUnitFiles` sets it back to enabled.
+name: Operations pacemaker enable
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  # The baseline after the reset. The last run left the unit enabled, so wait for a host
+  # discovery from after the reset first.
+  - host:
+      name: node02
+      systemd_units: { contains: { name: pacemaker.service, unit_file_state: enabled } }
+      within: 120s
+  - patch:
+      - set: { path: 'hosts[name=node02].units["pacemaker.service"].unit_file_state', value: disabled }
+  - host:
+      name: node02
+      systemd_units: { contains: { name: pacemaker.service, unit_file_state: disabled } }
+      within: 60s
+when:
+  - request_operation:
+      operation: pacemaker_enable
+      target: { cluster: hana_cluster, host: node02 }
+then:
+  - operation: { target: { cluster: hana_cluster, host: node02 }, result: updated, within: 120s }
+  - host:
+      name: node02
+      systemd_units: { contains: { name: pacemaker.service, unit_file_state: enabled } }
+      within: 60s
+  - agent_called:
+      host: node02
+      command: "@systemd"
+      args_contain: ["EnableUnitFiles pacemaker.service"]
+  - no_unmatched_calls: true

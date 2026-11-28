@@ -15,3 +15,38 @@ commands:
     command: "@systemd"
     args: { regex: '^GetAll \S+$' }
     template: host/systemd_unit_properties.j2
+  # pacemakerenable@v1 and pacemakerdisable@v1 (agent v3.2.0 serviceenable_v1.go and
+  # servicedisable_v1.go, with pacemaker.service) change the unit file of one unit, then
+  # reload systemd. Each rolls back with the other change. Only the calling host changes. The
+  # unit name goes into a model path, so the rules accept only the characters of unit names.
+  - id: systemd-enable-unit-files
+    when: host.units is defined
+    command: "@systemd"
+    args: { regex: '^EnableUnitFiles [A-Za-z0-9@_.:-]+ (true|false) (true|false)$' }
+    template: host/systemd_unit_file_change.j2
+    effects:
+      - use: systemd-unit-file-state
+        with: { host: "{{ host.name }}", unit: "{{ args[1] }}", state: enabled }
+  - id: systemd-disable-unit-files
+    when: host.units is defined
+    command: "@systemd"
+    args: { regex: '^DisableUnitFiles [A-Za-z0-9@_.:-]+ (true|false)$' }
+    template: host/systemd_unit_file_change.j2
+    effects:
+      - use: systemd-unit-file-state
+        with: { host: "{{ host.name }}", unit: "{{ args[1] }}", state: disabled }
+  - id: systemd-reload
+    command: "@systemd"
+    args: { exact: ["Reload"] }
+    stdout: ""
+  # hostreboot@v1 (agent v3.2.0 hostreboot_v1.go) looks for a job of a shutdown target, then
+  # for an active shutdown or reboot timer. A scheduled `shutdown` makes neither on a real
+  # host: logind keeps it in /run/systemd/shutdown/scheduled (see the operations rules).
+  - id: systemd-list-jobs
+    command: "@systemd"
+    args: { exact: ["ListJobs"] }
+    stdout: ""
+  - id: systemd-list-units
+    command: "@systemd"
+    args: { exact: ["ListUnits"] }
+    template: host/systemd_list_units.j2

@@ -65,8 +65,12 @@ COPY --from=fakehost-build /fakehost /usr/local/bin/fakehost
 # fakehost adds the model addresses and routes the cloud metadata address with `ip`
 # (iproute2). It runs dbus-daemon --system and serves systemd on it. On SLE 16, dbus-1 pulls
 # dbus-broker; dbus-1-daemon has dbus-daemon, dbus-1-common the bus config and messagebus.
-RUN zypper -n in --no-recommends iproute2 dbus-1-daemon dbus-1-common && zypper clean -a
+# The host reboot operator runs `pgrep -f shutdown` by name, as on a real host (procps).
+RUN zypper -n in --no-recommends iproute2 dbus-1-daemon dbus-1-common procps && zypper clean -a
 # The agent runs /usr/bin/rpm, so the shim takes that path. No package install may follow.
-RUN mkdir -p /usr/lib/barbecue && mv /usr/bin/rpm /usr/lib/barbecue/rpm.real
+# fakehost writes the model's accounts over a copy of the image's account files, so the
+# system accounts (messagebus for dbus-daemon) keep their real ids.
+RUN mkdir -p /usr/lib/barbecue/accounts && mv /usr/bin/rpm /usr/lib/barbecue/rpm.real \
+    && cp -p /etc/passwd /etc/group /etc/shadow /usr/lib/barbecue/accounts/
 RUN ["/usr/local/bin/fakehost", "install-shims", "--dir", "/"]
 ENTRYPOINT ["/usr/local/bin/fakehost", "run"]

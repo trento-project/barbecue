@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Pending (phase 2b): no check of the catalog 1.4.0 uses this gatherer. Also, agent 3.2.0
+# reads /proc/thread-self/mountinfo directly (moby/sys/mountinfo 0.7.2), so the mounts are the
+# container's and not the model's. See the limits in docs/checks-coverage.md.
+# `barbecue test specs/checks` does not read this folder. The spec stays pending until a
+# check uses the gatherer.
+name: Checks flip mount_info (pending)
+scenario: hana-scale-up

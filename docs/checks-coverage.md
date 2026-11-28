@@ -26,12 +26,32 @@ reads the new value.
 
 ## The baseline model
 
-The model follows the SUSE best practice for on-premises and `kvm` clusters, so every check
-in the list passes at baseline:
+The best-practice values come from baselines, model fragments in `templates/baselines/`:
+one per provider (`azure`, `aws`, `gcp`, `kvm`, `vmware`, `nutanix`) and one per cluster type
+(`hana-scale-up`, `hana-scale-out`, `ascs-ers`). The values follow the expectations of the
+checks catalog 1.4.0. A scenario lists the baselines it uses:
+
+```yaml
+baselines: [kvm, hana-scale-up]
+```
+
+`Scenario::load` merges them under the scenario's own values, so the scenario wins. The
+`host` fragment goes to every node of a cluster, the `cluster` fragment to every cluster. Maps
+merge deeply, other values replace. Text values are templates: the `hana-scale-up` baseline
+writes the `<sid>adm` user and its sudoers entries from `host.sap.hana.sid`. A spec patches the
+merged model.
+
+`hana-scale-up` uses `kvm` and `hana-scale-up`, so every check in the list passes at baseline:
 
 - Corosync `token` is 5000 and `consensus` is 6000 (Azure and AWS use 30000 and 36000).
-- SBD `watchdog_timeout` is 15 and `msgwait_timeout` is 30.
+- SBD `watchdog_timeout` is 15, `msgwait_timeout` is 30 and `SBD_STARTMODE` is `clean`.
 - saptune applies the `HANA` solution with the same notes on both nodes.
+- The classic SAPHanaSR hooks are in `global.ini`, `prdadm` has their sudoers entries, the
+  `hacluster` password is not `linux`, and the SAP host agent answers Ping.
+
+Known gaps of the kvm scale-up baseline, outside the gatherers of this list: `DA114A` and
+`32CFC6` want two corosync rings, and `61451E` wants three SBD devices. The templates write one
+ring, and the scenario has one device.
 
 ## The checks
 
@@ -95,25 +115,78 @@ next section).
 | `sbd_config` | Reads `/etc/sysconfig/sbd` | File rule `sysconfig-sbd` |
 | `sbd_dump` | Reads `SBD_DEVICE` from `/etc/sysconfig/sbd`, then runs `/usr/sbin/sbd -d <device> dump` | Command rule `sbd-dump` |
 | `cibadmin` | Runs `/usr/sbin/cibadmin --query --local` | Command rule `cibadmin-query` |
-| `saptune` | Runs `rpm -q --qf %{VERSION} saptune`, then `saptune --format json status --non-compliance-check` | Command rules `rpm-saptune-version` and `saptune-status` |
+| `saptune` | Runs `rpm -q --qf %{VERSION} saptune`, then `saptune --format json status --non-compliance-check`, or `note verify` for the argument `note-verify` | Command rules `rpm-saptune-version`, `saptune-status` and `saptune-note-verify` (`host.saptune.verifications`) |
+| `package_version` | Runs `/usr/bin/rpm -q --qf ... <name>` | Command rule `rpm-query-package-version`, `host.packages` |
+| `systemd@v2` | Reads unit properties over D-Bus | fakehost D-Bus service, command rule `systemd-unit-properties`, `host.units` |
+| `hosts` | Reads `/etc/hosts` | File rule `etc-hosts`: `host.network.hosts` first, then every model host and the GCP metadata name |
+| `passwd` | Reads `/etc/passwd`, 7 fields per line | File rule `etc-passwd`, `host.os.users`. fakehost writes the model's accounts over the image's own (`/usr/lib/barbecue/accounts/`), for `/etc/group` and `/etc/shadow` too |
+| `groups` | Reads `/etc/group`, 4 fields per line | File rule `etc-group`, `host.os.groups` |
+| `verify_password` | Runs the real `getent shadow hacluster` and checks the hash against `linux` | File rule `etc-shadow`: SHA-512 crypt of `host.os.users.<name>.password` with the salt `barbecue` |
+| `sudoers` | Runs `/usr/bin/sudo -l -U <sid>adm` for each SAP system folder | fakehost shim, command rule `sudo-list`, `host.os.sudoers` |
+| `sysctl` | Runs `/sbin/sysctl -a` | fakehost shim, command rule `sysctl-all`, `host.os.sysctl` |
+| `fs_usage` | Runs `/usr/bin/df -k -P -- [path]` | fakehost shim, command rule `df-usage`, `host.os.filesystems` |
+| `fstab` | Reads `/etc/fstab` | File rule `etc-fstab`, `host.os.fstab` |
+| `os-release` | Reads `/etc/os-release` | File rule `etc-os-release`, `host.os.release` |
+| `products` | Reads every file of `/etc/products.d/` as XML | File rule `etc-products`, `host.os.products` (file name to XML tree) |
+| `dir_scan` | Globs a path, reads the owner and the group of each match | File rule `host-files`, `host.files` (path to content, owner, group, mode). fakehost gives each file its owner and group |
+| `ini_files` | Reads `global.ini` of each SAP system | File rule `hana-global-ini`, extra sections in `host.sap.hana.global_ini` |
+| `sap_profiles` | Reads `/sapmnt/<SID>/profile/*` of each SAP system | File rule `sap-profiles`, `host.sap.profiles` |
+| `sapservices` | Reads `/usr/sap/sapservices` | File rule `sapservices`, `host.sap.sapservices` or the derived HANA line |
+| `saphostctrl` | Runs `saphostctrl -function Ping` or `ListInstances` | Command rules `saphostctrl-ping` and `saphostctrl-list-instances`, `host.sap.hostctrl` and the `kernel` of each instance |
+| `disp+work` | Runs `su - <sid>adm -c "disp+work"` for each SAP system | Command rules `disp-work` (`host.sap.disp_work`) and `disp-work-missing` |
+| `sapcontrol` | Calls five SAPControl web methods on each instance | SOAP rules `get-process-list`, `get-system-instance-list`, `get-version-info` (`kernel`), `ha-check-config` and `ha-get-failover-config` of the instance |
+| `ascsers_cluster` | Reads the CIB, then calls GetProcessList | Command rule `cibadmin-query` and SOAP rule `get-process-list` |
+
+Each rule needs its model section. A host without the section answers like a host without
+the file or the tool: the container keeps its own file, a command gets "no rule", a web
+method gets the SOAP fault.
+
+### Limits
+
+- `mount_info`: agent 3.2.0 reads `/proc/thread-self/mountinfo` through
+  `moby/sys/mountinfo` 0.7.2, not through `HOST_PROC`. barbecue cannot fake that file, so the
+  gatherer reports the real mounts of the container. Compose mounts derived from the model
+  would need a new container for each change, so a spec could not patch them. No check of the
+  1.4.0 catalog uses this gatherer.
+- `dir_scan`: `host.files` writes files, not empty folders. A folder that a file rule creates
+  belongs to root. The ASCS/ERS checks that scan folders (`B3BD54`) need folder entries,
+  phase 2b.
+- `products`: the file sync never deletes a file, so the product files of the image stay
+  next to the model files.
+- The file sync never deletes a file. A spec that removes a model value changes the file
+  content instead.
 
 ## Checks and gatherers left out
 
-- `package_version`: the gatherer runs `/usr/bin/rpm` by its full path. The shim sits there
-  now, and the image keeps the real binary at `/usr/lib/barbecue/rpm.real`. The rule
-  `rpm-query-package-version` reads `packages.<name>` of the host model. The checks wait for
-  the package values of the model.
-- `sysctl` and `os-release`: no check in the 1.4.0 catalog uses these gatherers.
 - saptune checks with `target_type: host` (for example `3A361F`, `3AF270`): a cluster execution
   does not run them.
-- `3A9890`, `3ADBCB`, `3ADE17`: they need `saptune note-verify`, which has no template yet.
+- `3ADBCB` and `3ADE17` (`target_type: host`): a cluster execution does not run them. Their
+  `saptune note verify` answers from `host.saptune.verifications` (rule
+  `saptune-note-verify`), like `3A9890` on the cluster.
 - `53D035`, `FB0E0D` and the other runtime corosync checks: they work with the same template.
   They are left out to keep the drift to one check. `53D035` reads the runtime token and turns
   critical with the drift too.
-- `systemd@v2`: fakehost serves `org.freedesktop.systemd1` on the system bus now, and the
-  rule `systemd-unit-properties` reads `units.<name>` of the host model. The checks wait for
-  the unit values of the model.
-- `passwd`, `groups`, `hosts` and `dir_scan`: these come later (design section 11).
+- `sysctl`, `os-release`, `products`, `mount_info` and `fs_usage`: no check in the 1.4.0
+  catalog uses these gatherers.
+
+## Flip specs
+
+Each gatherer has one spec in `specs/checks/`. A flip spec starts from the baselines, where
+one check passes, patches the value that the gatherer reads, and expects the same check to
+fail:
+
+| Spec | Check | Patch | Result |
+|---|---|---|---|
+| `hosts.yaml` | `438525` | node02 gets a wrong address for node01 in `network.hosts` | warning |
+| `verify_password.yaml` | `790926` | the hacluster password of node01 becomes `linux` | warning |
+| `saphostctrl.yaml` | `ABA3CA` | the host agent of node01 answers `FAILED` | critical |
+| `ini_files.yaml` | `2A4BEE` | the SAPHanaSR hook of node01 moves to execution order 2 | critical |
+| `sudoers.yaml` | `8F6362` | prdadm loses its sudoers entries on node01 | critical |
+
+The other gatherers have a pending spec in `specs/checks/pending/`, with the reason: their
+checks are for ASCS/ERS clusters (phase 2b brings an ASCS/ERS scenario), or no check uses
+them. `crates/barbecue/tests/checks_specs.rs` checks offline that every spec parses and that
+each flip patch sets a model value that changes what the agent reads.
 
 ## Run the checks
 
@@ -122,6 +195,7 @@ Start the stack, then run the specs:
 ```text
 barbecue up --with-server
 barbecue test specs/increment-b
+barbecue test specs/checks
 ```
 
 To see one answer without a stack, render it:

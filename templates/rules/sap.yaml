@@ -150,10 +150,12 @@ files:
     path: "/usr/sap/{{ host.sap.hana.sid }}/SYS/global/hdb/mdc/databases.lst"
     template: files/databases.lst.j2
     when: host.sap is defined and host.sap.hana is defined
+  # sapservices@v1 reads this file. `sap.sapservices` holds the lines of a host that is not
+  # only a HANA host.
   - id: sapservices
     path: /usr/sap/sapservices
     template: files/sapservices.j2
-    when: host.sap is defined and host.sap.hana is defined
+    when: host.sap is defined and (host.sap.hana is defined or host.sap.sapservices is defined)
 
 soap:
   # The SAPControl answers of an imported instance, found by its number (the last two

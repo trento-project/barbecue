@@ -742,3 +742,49 @@ fn an_address_order_that_the_kernel_changes_is_listed() {
         imported.scenario
     );
 }
+
+/// `note verify` of an imported host comes from its raw status document too: the enabled
+/// notes, and the compliance of its tuning state.
+#[tokio::test]
+async fn an_imported_host_answers_note_verify_from_its_raw_status() {
+    let out = tempfile::tempdir().unwrap();
+    let scenario_dir = out.path().join("java");
+    import::write(
+        &scenario_dir,
+        &import::import_dir(&photofinish("sap-system-java"), Some("java")).unwrap(),
+    )
+    .unwrap();
+    let controller = Controller::load(
+        &scenario_dir,
+        &repo_root().join("templates"),
+        None,
+        None,
+        LONG_POLL,
+    )
+    .unwrap();
+    let reply = controller
+        .exec(
+            "vmnwjava01",
+            barbecue_core::api::ExecRequest {
+                argv: ["saptune", "--format", "json", "note", "verify"]
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
+                user: None,
+                stdin: None,
+            },
+        )
+        .await
+        .unwrap();
+    let document: Value = serde_json::from_str(&reply.stdout).unwrap();
+    let status = &import::import_dir(&photofinish("sap-system-java"), None)
+        .map(|i| serde_yaml_ng::from_str::<Value>(&i.scenario).unwrap())
+        .unwrap()["hosts"][0]["saptune"]["status"];
+    assert_eq!(
+        document["result"]["Notes enabled"],
+        status["result"]["Notes enabled"]
+    );
+    let compliant = status["result"]["tuning state"] == "compliant";
+    assert_eq!(document["result"]["system compliance"], compliant);
+    assert_eq!(reply.exit_code, if compliant { 0 } else { 1 });
+}

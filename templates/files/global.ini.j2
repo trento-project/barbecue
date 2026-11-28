@@ -16,3 +16,12 @@ operation_mode = {{ sr.operation_mode }}
 [persistence]
 basepath_datavolumes = /hana/data/{{ hana.sid }}
 basepath_logvolumes = /hana/log/{{ hana.sid }}
+{# More sections from `sap.hana.global_ini`: a map from the section name (lower case, the
+   ini_files gatherer is case sensitive) to its keys, for example the SR hooks. #}
+{% for section, keys in hana.global_ini | default({}) | items %}
+
+[{{ section }}]
+{% for key, value in keys | items %}
+{{ key }} = {{ value }}
+{% endfor %}
+{% endfor %}

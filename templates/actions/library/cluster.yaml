@@ -20,3 +20,52 @@ cluster-maintenance:
   - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.clone[*].group[*].@maintenance", value: "{{ 'true' if params.on else 'false' }}" }
   - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.clone[*].group[*].@managed", value: "{{ 'false' if params.on else 'true' }}" }
   - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.clone[*].group[*].resource[*].@managed", value: "{{ 'false' if params.on else 'true' }}" }
+
+# The cluster stack of `host` stops (`crm cluster stop`). The other nodes see it offline in
+# crm_mon and in the CIB status, and `dc` is the DC afterwards: the DC before, or another
+# online node when `host` was the DC. When no node is left, `dc` is `host`: no node is the DC,
+# and crm_mon keeps the name of the last one, which no online node reports. The resources keep
+# their state: web stops the database before, and in maintenance mode a stop leaves the
+# resources running.
+cluster-host-stop:
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.nodes.node[name={{ params.host }}].@online", value: "false" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.nodes.node[name={{ params.host }}].@expected_up", value: "false" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.nodes.node[*].@is_dc", value: "false" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.nodes.node[name={{ params.dc }}].@is_dc", value: "{{ 'false' if params.dc == params.host else 'true' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.summary.current_dc.@name", value: "{{ params.dc }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.summary.current_dc.@id", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.nodes.node[name=' ~ params.dc ~ '].@id') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.@dc-uuid", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.nodes.node[name=' ~ params.dc ~ '].@id') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.host }}].@crmd", value: "offline" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.host }}].@in_ccm", value: "false" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.host }}].@join", value: "down" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.host }}].@expected", value: "down" }
+
+# The cluster stack of `host` starts again (`crm cluster start`). `dc` is the DC afterwards:
+# the DC before while it is online, else `host`.
+cluster-host-start:
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.nodes.node[name={{ params.host }}].@online", value: "true" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.nodes.node[name={{ params.host }}].@expected_up", value: "true" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.nodes.node[*].@is_dc", value: "false" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.nodes.node[name={{ params.dc }}].@is_dc", value: "true" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.summary.current_dc.@name", value: "{{ params.dc }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.summary.current_dc.@id", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.nodes.node[name=' ~ params.dc ~ '].@id') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.@dc-uuid", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.nodes.node[name=' ~ params.dc ~ '].@id') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.host }}].@crmd", value: "online" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.host }}].@in_ccm", value: "true" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.host }}].@join", value: "member" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.host }}].@expected", value: "member" }
+
+# Maintenance of one resource (`on: true`) or not. `target` is the path below crm_mon
+# `resources` of every element with the resource's id (see the rule crm-maintenance-resource).
+# Those elements and the resources and groups inside them show as unmanaged while it is on,
+# which web reads.
+cluster-resource-maintenance:
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.{{ params.target }}.@maintenance", value: "{{ 'true' if params.on else 'false' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.{{ params.target }}.@managed", value: "{{ 'false' if params.on else 'true' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.{{ params.target }}.resource[*].@managed", value: "{{ 'false' if params.on else 'true' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.{{ params.target }}.group[*].@managed", value: "{{ 'false' if params.on else 'true' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.{{ params.target }}.group[*].resource[*].@managed", value: "{{ 'false' if params.on else 'true' }}" }
+
+# Maintenance of one node (`on: true`) or not. Web shows the node's status as Maintenance.
+cluster-node-maintenance:
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.nodes.node[name={{ params.node }}].@maintenance", value: "{{ 'true' if params.on else 'false' }}" }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: SUSE LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use barbecue_core::xml::{tree_from_xml, xml_from_tree};
+use barbecue_core::xml::{MAX_DEPTH, tree_from_xml, xml_from_tree};
 use serde_json::{Value, json};
 
 fn element(tag: &str, attrs: Value, children: Vec<Value>) -> Value {
@@ -219,4 +219,44 @@ fn documents_survive_a_round_trip_as_trees() {
     let xml = r#"<cib epoch="1"><configuration><nodes><node id="1" uname="node01"/></nodes></configuration><status/></cib>"#;
     let tree = tree_from_xml(xml).unwrap();
     assert_eq!(tree_from_xml(&xml_from_tree(&tree).unwrap()).unwrap(), tree);
+}
+
+/// `levels` nested `<a>` elements. The innermost one is empty (`<a/>`) when `empty` is set.
+fn nested(levels: usize, empty: bool) -> String {
+    if empty {
+        format!(
+            "{}<a/>{}",
+            "<a>".repeat(levels - 1),
+            "</a>".repeat(levels - 1)
+        )
+    } else {
+        format!("{}{}", "<a>".repeat(levels), "</a>".repeat(levels))
+    }
+}
+
+#[test]
+fn tree_from_xml_bounds_the_nesting_depth() {
+    let limit = format!("{MAX_DEPTH} levels");
+    for empty in [false, true] {
+        assert!(tree_from_xml(&nested(MAX_DEPTH, empty)).is_ok());
+        let error = format!(
+            "{:#}",
+            tree_from_xml(&nested(MAX_DEPTH + 1, empty)).unwrap_err()
+        );
+        assert!(error.contains(&limit), "{error}");
+    }
+    // Untrusted input far deeper than that is an error too, not a stack overflow.
+    assert!(tree_from_xml(&nested(200_000, false)).is_err());
+}
+
+#[test]
+fn xml_from_tree_bounds_the_nesting_depth() {
+    let mut tree = json!({"tag": "a"});
+    for _ in 1..MAX_DEPTH {
+        tree = json!({"tag": "a", "children": [tree]});
+    }
+    assert!(xml_from_tree(&tree).is_ok());
+    let deeper = json!({"tag": "a", "children": [tree]});
+    let error = format!("{:#}", xml_from_tree(&deeper).unwrap_err());
+    assert!(error.contains(&format!("{MAX_DEPTH} levels")), "{error}");
 }

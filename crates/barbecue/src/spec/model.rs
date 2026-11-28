@@ -101,10 +101,13 @@ pub enum Matcher {
 
 pub type Fields = BTreeMap<String, Matcher>;
 
+/// What an operation runs on: `{ cluster }`, `{ host }`, or `{ cluster, host }` for one host
+/// of a cluster (pacemaker enable and disable, cluster start and stop of a host).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
     Cluster(String),
     Host(String),
+    ClusterHost { cluster: String, host: String },
 }
 
 #[derive(Debug, Clone)]
@@ -444,7 +447,8 @@ impl TryFrom<TargetBody> for Target {
         match (t.cluster, t.host) {
             (Some(c), None) => Ok(Target::Cluster(c)),
             (None, Some(h)) => Ok(Target::Host(h)),
-            _ => Err("target needs exactly one of `cluster` or `host`".into()),
+            (Some(cluster), Some(host)) => Ok(Target::ClusterHost { cluster, host }),
+            (None, None) => Err("target needs `cluster`, `host`, or both".into()),
         }
     }
 }

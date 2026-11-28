@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The operating system of the host (`host.os`): accounts, sudo, kernel parameters, file
+# systems, products and the release. Each rule needs its own part of `host.os`, so a host
+# without it answers like a host without the file or the tool: the container keeps its own
+# file, and a command gets "no rule".
+#
+# Gatherers of agent v3.2.0 (internal/factsengine/gatherers/) and what they read:
+# - passwd: /etc/passwd, 7 fields per line. groups: /etc/group, 4 fields, a numeric gid.
+# - verify_password: the real `getent shadow hacluster`, which reads /etc/shadow.
+# - sudoers: `/usr/bin/sudo -l -U <sid>adm` for each SAP system folder in /usr/sap.
+# - sysctl: `/sbin/sysctl -a`. fs_usage: `/usr/bin/df -k -P -- [path]`.
+# - fstab: /etc/fstab. os-release: /etc/os-release. products: every file in
+#   /etc/products.d/.
+# fakehost has shims at /usr/bin/sudo, /sbin/sysctl and /usr/bin/df.
+commands:
+  # `host.os.sudoers` maps a user to a list of {run_as, run_as_group, nopasswd, commands}.
+  # A user without entries answers like sudo for a user that may not run sudo, which the
+  # agent cannot parse: it leaves the user out.
+  - id: sudo-list
+    when: host.os is defined and host.os.sudoers is defined
+    command: sudo
+    args: { regex: '^-l -U \S+$' }
+    template: host/sudo_list.j2
+  # `host.os.sysctl` is a flat map from the dotted parameter name to its value.
+  - id: sysctl-all
+    when: host.os is defined and host.os.sysctl is defined
+    command: sysctl
+    args: { exact: ["-a"] }
+    template: host/sysctl.j2
+  # `host.os.filesystems` is the list of df rows: {filesystem, blocks, used, available,
+  # capacity, mountpoint}, in 1024-byte blocks. With a path, df prints the row of the
+  # longest mount point that holds it.
+  - id: df-usage
+    when: host.os is defined and host.os.filesystems is defined
+    command: df
+    args: { regex: '^-k -P --( \S+)?$' }
+    template: host/df.j2
+
+files:
+  # `host.os.users` maps a name to {uid, gid, description, home, shell, password}. fakehost
+  # writes these accounts over the image's own accounts (a copy from the image build in
+  # /usr/lib/barbecue/accounts/): a model account replaces the image account with its name,
+  # and the others stay with their real ids (dbus-daemon runs as messagebus).
+  - id: etc-passwd
+    path: /etc/passwd
+    template: files/passwd.j2
+    when: host.os is defined and host.os.users is defined
+  # The hash of `password` is SHA-512 crypt with the fixed salt `barbecue`, so the output
+  # is the same on every run. A user without `password` is locked (`!`). Models carry
+  # test-only passwords, never a real one.
+  - id: etc-shadow
+    path: /etc/shadow
+    template: files/shadow.j2
+    mode: 0o640
+    when: host.os is defined and host.os.users is defined
+  # `host.os.groups` maps a name to {gid, users}. fakehost merges them with the image's
+  # groups, like the users.
+  - id: etc-group
+    path: /etc/group
+    template: files/group.j2
+    when: host.os is defined and host.os.groups is defined
+  # `host.os.fstab` is a list of {device, mount_point, fs_type, options, backup,
+  # check_order}.
+  - id: etc-fstab
+    path: /etc/fstab
+    template: files/fstab.j2
+    when: host.os is defined and host.os.fstab is defined
+  # `host.os.release` maps each os-release key (NAME, VERSION, VERSION_ID, ID,
+  # PRETTY_NAME, ...) to its value. Host discovery reads VERSION too.
+  - id: etc-os-release
+    path: /etc/os-release
+    template: files/os_release.j2
+    when: host.os is defined and host.os.release is defined
+  # `host.os.products` maps a file name to the XML tree of the product file. The sync never
+  # deletes a file, so the product files of the image stay next to these.
+  - id: etc-products
+    path: "/etc/products.d/{{ extra.key }}"
+    template: files/product.xml.j2
+    when: host.os is defined and host.os.products is defined
+    each: host.os.products

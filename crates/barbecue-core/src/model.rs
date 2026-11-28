@@ -27,11 +27,34 @@ pub struct Scenario {
 /// `{ use: <library action>, with: { <param>: <template> } }`. The `with` values are
 /// templates rendered with the call (`host`, `args`, `extra`, `model`, `counters`), so a
 /// parameter can come from the command line: `solution: "{{ args[2] }}"`.
+///
+/// With `after` the effect is deferred (see [`crate::deferred`]): `{ set: {..}, after:
+/// { calls: 2, rule: crm-mon-once } }` or `{ use: .., with: {..}, after: { seconds: 20 } }`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged, try_from = "raw::Effect")]
-pub enum Effect {
+#[serde(try_from = "raw::Effect")]
+pub struct Effect {
+    #[serde(flatten)]
+    pub change: Change,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<After>,
+}
+
+/// What an effect changes: a patch, or a use of a library action.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Change {
     Patch(Patch),
     Use(UseAction),
+}
+
+/// When a deferred effect applies. In YAML: `{ calls: <n>, rule: <rule id> }` waits for the
+/// n-th later call that the rule answers on the host of the call that deferred it (on any
+/// host for a named action). `{ seconds: <n> }` waits n seconds. Both numbers are at least 1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, try_from = "raw::After")]
+pub enum After {
+    Calls { calls: u64, rule: String },
+    Seconds { seconds: u64 },
 }
 
 /// One change to the model. Paths are dotted, numeric segments index arrays, and segments
@@ -116,9 +139,22 @@ pub struct FileRule {
     pub template: String,
     #[serde(default = "default_file_mode")]
     pub mode: u32,
+    /// A minijinja expression with the context of the path that gives the mode as an octal
+    /// text with a leading `0` or `0o`, like `"0640"`. A number is an error. It wins over
+    /// `mode`.
+    pub mode_expr: Option<String>,
+    /// May contain `{{ }}`: the user name or uid that owns the file. Empty or missing leaves
+    /// the owner as fakehost finds it.
+    pub owner: Option<String>,
+    /// Like `owner`, for the group.
+    pub group: Option<String>,
     pub hosts: Option<Vec<String>>,
     /// A minijinja expression. The file exists only when it is true.
     pub when: Option<String>,
+    /// A minijinja expression that gives a map or a list: the rule writes one file per item.
+    /// The path and the template see the item as `extra.item` and its key (or its index in
+    /// a list) as `extra.key`. `when` is checked first, without an item.
+    pub each: Option<String>,
     /// How to read the rendered text. `hex` turns a hex string into the raw bytes of the file.
     #[serde(default)]
     pub encoding: FileEncoding,
@@ -187,8 +223,8 @@ mod raw {
     use serde::Deserialize;
     use std::collections::BTreeMap;
 
-    /// The fields of a patch plus `use` and `with`, so that an effect keeps the YAML
-    /// positions and the unknown-field errors of a patch.
+    /// The fields of a patch plus `use`, `with` and `after`, so that an effect keeps the
+    /// YAML positions and the unknown-field errors of a patch.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct Effect {
@@ -201,6 +237,7 @@ mod raw {
         #[serde(rename = "use")]
         action: Option<String>,
         with: Option<BTreeMap<String, Value>>,
+        after: Option<super::After>,
     }
 
     impl TryFrom<Effect> for super::Effect {
@@ -215,14 +252,48 @@ mod raw {
                 append: raw.append,
                 merge: raw.merge,
             };
-            match raw.action {
-                Some(action) if patch.is_empty() => Ok(Self::Use(crate::actions::UseAction {
+            let change = match raw.action {
+                Some(action) if patch.is_empty() => super::Change::Use(crate::actions::UseAction {
                     action,
                     with: raw.with.unwrap_or_default(),
-                })),
-                Some(_) => Err("an effect is a patch or a use, not both".into()),
-                None if raw.with.is_some() => Err("`with` needs `use`".into()),
-                None => super::Patch::try_from(patch).map(Self::Patch),
+                }),
+                Some(_) => return Err("an effect is a patch or a use, not both".into()),
+                None if raw.with.is_some() => return Err("`with` needs `use`".into()),
+                None => super::Change::Patch(super::Patch::try_from(patch)?),
+            };
+            Ok(Self {
+                change,
+                after: raw.after,
+            })
+        }
+    }
+
+    /// `after` of an effect or a library patch.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct After {
+        calls: Option<u64>,
+        rule: Option<String>,
+        seconds: Option<u64>,
+    }
+
+    impl TryFrom<After> for super::After {
+        type Error = String;
+
+        fn try_from(raw: After) -> Result<Self, String> {
+            match (raw.calls, raw.rule, raw.seconds) {
+                (Some(_), _, Some(_)) | (_, Some(_), Some(_)) => {
+                    Err("after waits for either calls (with rule) or seconds, not both".into())
+                }
+                (Some(0), _, None) => Err("after: calls must be at least 1".into()),
+                (Some(calls), Some(rule), None) if !rule.is_empty() => {
+                    Ok(Self::Calls { calls, rule })
+                }
+                (Some(_), _, None) => Err("after: calls needs the rule whose calls count".into()),
+                (None, Some(_), None) => Err("after: a rule needs the number of calls".into()),
+                (None, None, Some(0)) => Err("after: seconds must be at least 1".into()),
+                (None, None, Some(seconds)) => Ok(Self::Seconds { seconds }),
+                (None, None, None) => Err("after needs calls (with rule) or seconds".into()),
             }
         }
     }
