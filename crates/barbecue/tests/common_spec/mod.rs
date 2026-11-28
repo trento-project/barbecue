@@ -72,6 +72,11 @@ struct Inner {
     paused_node02: bool,
     /// The host IDs that `DELETE /api/v1/hosts/<id>` deregistered: web lists them no more.
     deregistered: Vec<String>,
+    /// The reset answers for an imported scenario (`imported` in the state).
+    imported: bool,
+    /// The hosts of the salts before the last reset have a critical heartbeat: their agents
+    /// took the new identities.
+    stale_critical: bool,
     /// The reset model lists `clusters` with their nodes, and web hosts report `cluster_id`.
     clusters_in_model: bool,
     /// A host that web lists without `cluster_id` for this many more host reads: web has not
@@ -182,6 +187,13 @@ impl Mock {
     }
     pub fn deregistered(&self) -> Vec<String> {
         self.with(|i| i.deregistered.clone())
+    }
+    /// The scenario is imported, and the hosts of earlier salts turn critical.
+    pub fn imported_with_stale_critical(&self, stale_critical: bool) {
+        self.with(|i| {
+            i.imported = true;
+            i.stale_critical = stale_critical;
+        });
     }
     pub fn add_stale(&self, salt: &str, health: &str) {
         self.with(|i| i.known.push((salt.into(), health.into())));
@@ -370,6 +382,12 @@ async fn web_hosts(State(i): Shared, headers: HeaderMap) -> Response {
     }
     let paused = i.paused_node02;
     let deregistered = i.deregistered.clone();
+    let latest = i
+        .resets
+        .last()
+        .and_then(|r| r["salt"].as_str())
+        .map(str::to_string);
+    let stale_critical = i.stale_critical;
     let lagging = match i.member_lag.as_mut() {
         Some((host, left)) if *left > 0 => {
             *left -= 1;
@@ -383,6 +401,7 @@ async fn web_hosts(State(i): Shared, headers: HeaderMap) -> Response {
             let cluster = web_cluster_id(&authkey(salt, "hana_cluster"));
             let lagging = lagging.clone();
             let deregistered = deregistered.clone();
+            let stale = stale_critical && latest.as_deref() != Some(salt.as_str());
             hosts_of(salt)
                 .into_iter()
                 .filter(move |h| !(paused && h.name == "node02"))
@@ -393,7 +412,7 @@ async fn web_hosts(State(i): Shared, headers: HeaderMap) -> Response {
                     "id": h.agent_id,
                     "hostname": h.name,
                     "cluster_id": if member { json!(cluster) } else { Value::Null },
-                    "heartbeat": if health == "critical" && salt.starts_with("earlier") { "critical" } else { "passing" },
+                    "heartbeat": if stale || (health == "critical" && salt.starts_with("earlier")) { "critical" } else { "passing" },
                     "health": "passing",
                     "agent_version": "3.2.0",
                 })
@@ -649,6 +668,7 @@ async fn reset(State(i): Shared, Json(body): Json<Value>) -> Response {
         model,
         pending: Vec::new(),
         effect_failures: Vec::new(),
+        imported: i.imported,
     })
     .into_response()
 }
@@ -681,6 +701,7 @@ async fn act(State(i): Shared, Path(name): Path<String>) -> Json<StateView> {
         model: json!({}),
         pending: Vec::new(),
         effect_failures: Vec::new(),
+        imported: false,
     })
 }
 
@@ -693,6 +714,7 @@ async fn patches(State(i): Shared, Json(_): Json<Value>) -> Json<StateView> {
         model: json!({}),
         pending: Vec::new(),
         effect_failures: Vec::new(),
+        imported: false,
     })
 }
 

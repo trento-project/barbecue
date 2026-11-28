@@ -13,10 +13,6 @@
 #   barbecue up --with-server --scenario scenarios/photofinish/single-hana-single-app --templates templates
 name: Operations SAP system start
 scenario: single-hana-single-app
-# Fixture identities: web finds the database of an application instance by the database
-# host address and the tenant, and takes one match. Salted runs repeat the fixture
-# addresses on new hosts, so from the second run on two databases match.
-identities: fixed
 given:
   - hosts_registered: { count: 2, heartbeat: passing }
   - patch:

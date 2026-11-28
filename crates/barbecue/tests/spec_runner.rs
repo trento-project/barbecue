@@ -103,6 +103,67 @@ async fn a_registered_host_fails_host_deregistered() {
     assert!(message.contains("node02"), "{message}");
 }
 
+/// Salted identities of an imported scenario: the setup deregisters the hosts of the earlier
+/// identities that web still lists, once their heartbeat failed. Web finds the database of an
+/// application instance by address and tenant and takes one match, so a second database with
+/// the same addresses would keep the application instances of the next spec out.
+#[tokio::test]
+async fn a_salted_spec_deregisters_the_hosts_of_earlier_identities() {
+    let mock = Mock::start().await;
+    mock.imported_with_stale_critical(true);
+    let first = spec("First", TWO_HOSTS_UP, "", "");
+    let second = spec("Second", TWO_HOSTS_UP, "", "");
+    let report = run_specs(&mock, &[&first, &second]).await;
+    assert_eq!(report.exit_code(), 0, "{:?}", report.specs);
+    let mut gone = mock.deregistered();
+    gone.sort();
+    let mut earlier = vec![
+        agent_id(&machine_id("first", "node01")),
+        agent_id(&machine_id("first", "node02")),
+    ];
+    earlier.sort();
+    assert_eq!(gone, earlier);
+}
+
+/// A host of an earlier identity that keeps a passing heartbeat cannot be deregistered: the
+/// setup is broken at its bound and names the host.
+#[tokio::test]
+async fn an_earlier_identity_that_stays_alive_breaks_the_setup() {
+    let mock = Mock::start().await;
+    mock.imported_with_stale_critical(false);
+    mock.add_stale("earlier-alive", "passing");
+    let report = run_specs(&mock, &[&spec("Blocked", TWO_HOSTS_UP, "", "")]).await;
+    assert_eq!(report.exit_code(), 2, "{:?}", report.specs);
+    let message = report.specs[0].steps[0].message.clone().unwrap_or_default();
+    assert!(
+        message.contains("node01") && message.contains("passing"),
+        "{message}"
+    );
+    assert!(mock.deregistered().is_empty());
+}
+
+/// Fixed identities, or a scenario that is not imported: nothing is deregistered.
+#[tokio::test]
+async fn fixed_identities_and_hand_made_scenarios_deregister_nothing() {
+    let mock = Mock::start().await;
+    mock.imported_with_stale_critical(true);
+    let fixed = |name: &str| {
+        spec(name, TWO_HOSTS_UP, "", "").replace(
+            "scenario: hana-scale-up\n",
+            "scenario: hana-scale-up\nidentities: fixed\n",
+        )
+    };
+    let report = run_specs(&mock, &[&fixed("One"), &fixed("Two")]).await;
+    assert_eq!(report.exit_code(), 0, "{:?}", report.specs);
+    assert!(mock.deregistered().is_empty());
+
+    let plain = Mock::start().await;
+    plain.add_stale("earlier-alive", "critical");
+    let report = run_specs(&plain, &[&spec("Plain", TWO_HOSTS_UP, "", "")]).await;
+    assert_eq!(report.exit_code(), 0, "{:?}", report.specs);
+    assert!(plain.deregistered().is_empty());
+}
+
 /// A paused agent (the hosts of demo) never registers: the setup waits for the others.
 #[tokio::test]
 async fn setup_does_not_wait_for_a_paused_agent() {

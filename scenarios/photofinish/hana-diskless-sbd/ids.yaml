@@ -6,7 +6,9 @@
 # The identities of scenario hana-diskless-sbd. The scenario pins every value that agent 3.2.0 hashes
 # into an ID, so these IDs are constants of the scenario: barbecue up, barbecue photofinish
 # and collector specs keep them. A spec on a Trento server gets identities from its salt
-# instead, unless it says `identities: fixed`.
+# instead, unless it says `identities: fixed`. Its setup then deregisters in web the hosts of
+# earlier identities with the same names, once their heartbeat failed: web finds the
+# database of an application instance by address and tenant and takes one match.
 #
 # - replace: each web-visible ID of the photofinish fixtures, and the ID that web shows for
 #   the fake hosts. A web e2e test written against photofinish moves to barbecue with this

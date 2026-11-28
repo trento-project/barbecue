@@ -141,6 +141,10 @@ pub struct StateView {
     /// The latest deferred effects that did not apply, oldest first. A reset clears them.
     #[serde(default)]
     pub effect_failures: Vec<EffectFailure>,
+    /// The scenario is imported (its folder has `ids.yaml`): it pins the fixture identities,
+    /// see [`Identities`].
+    #[serde(default)]
+    pub imported: bool,
 }
 
 /// A deferred effect that did not apply: it failed when it was due.

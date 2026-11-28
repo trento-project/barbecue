@@ -662,6 +662,7 @@ impl Live {
             model: self.model.clone(),
             pending: self.pending.view(self.now()),
             effect_failures: self.effect_failures.iter().cloned().collect(),
+            imported: self.scenario.dir.join("ids.yaml").is_file(),
         }
     }
 
