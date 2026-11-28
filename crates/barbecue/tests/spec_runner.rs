@@ -867,3 +867,37 @@ async fn start_checks_does_not_retry_another_422() {
     );
     assert_eq!(mock.starts(), 1);
 }
+
+/// Web attaches a node to a new cluster when it handles the cluster payload of that node, and
+/// a checks execution runs on the members of that moment. On a fast engine, the first spec
+/// after `barbecue up` started checks while node02 was not a member yet, so wanda ran them on
+/// node01 alone (trento-project/barbecue run 46177743447). start_checks waits until web lists
+/// every node of the model's cluster as a member.
+#[tokio::test]
+async fn start_checks_waits_until_every_node_of_the_cluster_is_a_member() {
+    let mock = Mock::start().await;
+    mock.set_membership_lag("node02", 3);
+    let report = run_specs(&mock, &[&select_and_start("Start waits for the nodes")]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    assert_eq!(mock.starts(), 1);
+    assert_eq!(
+        mock.starts_before_members(),
+        0,
+        "no execution before node02 is a member"
+    );
+}
+
+#[tokio::test]
+async fn a_node_that_never_joins_the_cluster_breaks_the_spec() {
+    let mock = Mock::start().await;
+    mock.set_membership_lag("node02", u32::MAX);
+    let report = run_specs(&mock, &[&select_and_start("Node never joins")]).await;
+    assert_eq!(report.exit_code(), 2, "{report:#?}");
+    assert_eq!(report.specs[0].status, Status::Broken);
+    let message = first_problem(&report);
+    assert!(
+        message.contains("node02") && message.contains("hana_cluster"),
+        "{message}"
+    );
+    assert_eq!(mock.starts(), 0, "no execution on a part of the cluster");
+}

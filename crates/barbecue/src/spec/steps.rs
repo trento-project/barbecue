@@ -313,6 +313,7 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
         }
         Step::StartChecks { cluster } => {
             let id = scope.cluster_id(cluster);
+            wait_members(env, scope, cluster, &id).await?;
             // The execution that exists now is the one a later read must not accept.
             let before = io(env.trento()?.last_execution(&id).await)?
                 .as_ref()
@@ -513,6 +514,56 @@ async fn wait_selected(env: &Env<'_>, name: &str, id: &str, checks: &[String]) -
             return Err(Fail::Infra(format!(
                 "web did not store the check selection {want:?} of cluster {name} within {} \
                  (it reports: {reported})",
+                super::run::human(env.checks_timeout)
+            )));
+        }
+        tokio::time::sleep(env.checks_every).await;
+    }
+}
+
+/// Waits until web lists every node of the model's cluster `name` as a member of the cluster
+/// `id`. Web attaches a node when it handles that node's cluster payload, and an execution
+/// runs on the members of the moment it starts: a node that joins later never gathers for
+/// it. A cluster that the model does not list has no nodes to wait for.
+async fn wait_members(env: &Env<'_>, scope: &Scope, name: &str, id: &str) -> Result<(), Fail> {
+    let nodes: Vec<&str> = scope
+        .model
+        .get("clusters")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|c| c.get("name").and_then(Value::as_str) == Some(name))
+        .and_then(|c| c.get("nodes"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let mut wanted = Vec::new();
+    for node in nodes {
+        wanted.push((node, scope.host_id(node)?));
+    }
+    let start = Instant::now();
+    loop {
+        let hosts = io(env.trento()?.hosts().await)?;
+        let missing: Vec<&str> = wanted
+            .iter()
+            .filter(|(_, agent)| {
+                !hosts.iter().any(|h| {
+                    h.get("id").and_then(Value::as_str) == Some(*agent)
+                        && h.get("cluster_id").and_then(Value::as_str) == Some(id)
+                })
+            })
+            .map(|(node, _)| *node)
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        if start.elapsed() >= env.checks_timeout {
+            return Err(Fail::Infra(format!(
+                "web did not list {} as a member of cluster {name} within {}, so a checks \
+                 execution would run on a part of the cluster",
+                missing.join(", "),
                 super::run::human(env.checks_timeout)
             )));
         }

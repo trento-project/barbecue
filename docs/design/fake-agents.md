@@ -214,6 +214,9 @@ Rules:
 
 - Every assertion polls until it passes or its time runs out (`within`). There are no fixed sleeps.
 - `given` steps run first and must pass. A failing `given` marks the spec as broken, not as failed.
+- `start_checks` first waits until web lists every node of the cluster in the model as a member of
+  the cluster. A checks execution runs on the members of the moment it starts, so a node that
+  joins later would not gather for it. A node that never joins marks the spec as broken.
 - Reports: readable text on a terminal, JSON with `--json`, JUnit XML with `--junit <file>`. Exit code 0 means that every spec passed.
 
 ## 8. The CLI for people and for CI

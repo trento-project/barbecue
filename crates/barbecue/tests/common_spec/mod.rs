@@ -65,6 +65,13 @@ struct Inner {
     /// Like web 3.2.0: `request_execution` answers 422 "No checks were selected" while the
     /// cluster reports no selection.
     start_needs_selection: bool,
+    /// The reset model lists `clusters` with their nodes, and web hosts report `cluster_id`.
+    clusters_in_model: bool,
+    /// A host that web lists without `cluster_id` for this many more host reads: web has not
+    /// handled its cluster payload yet.
+    member_lag: Option<(String, u32)>,
+    /// Checks executions requested while a node was not a member yet.
+    starts_before_members: u32,
 }
 
 #[derive(Clone)]
@@ -205,6 +212,17 @@ impl Mock {
         self.with(|i| i.start_other_422 = Some((times, detail.into())));
     }
     /// The `request_execution` posts the runner made.
+    /// Web lists `host` without `cluster_id` for the next `reads` host reads. The reset model
+    /// then lists the cluster with its nodes.
+    pub fn set_membership_lag(&self, host: &str, reads: u32) {
+        self.with(|i| {
+            i.clusters_in_model = true;
+            i.member_lag = Some((host.to_string(), reads));
+        })
+    }
+    pub fn starts_before_members(&self) -> u32 {
+        self.with(|i| i.starts_before_members)
+    }
     pub fn starts(&self) -> usize {
         self.with(|i| {
             i.web_posts
@@ -311,13 +329,24 @@ async fn web_hosts(State(i): Shared, headers: HeaderMap) -> Response {
         call.seq = i.calls.len() as u64 + 1;
         i.calls.push(call);
     }
+    let lagging = match i.member_lag.as_mut() {
+        Some((host, left)) if *left > 0 => {
+            *left -= 1;
+            Some(host.clone())
+        }
+        _ => None,
+    };
     let hosts: Vec<Value> = known(&i)
         .iter()
         .flat_map(|(salt, health)| {
+            let cluster = web_cluster_id(&authkey(salt, "hana_cluster"));
+            let lagging = lagging.clone();
             hosts_of(salt).into_iter().map(move |h| {
+                let member = lagging.as_deref() != Some(h.name.as_str());
                 json!({
                     "id": h.agent_id,
                     "hostname": h.name,
+                    "cluster_id": if member { json!(cluster) } else { Value::Null },
                     "heartbeat": if health == "critical" && salt.starts_with("earlier") { "critical" } else { "passing" },
                     "health": "passing",
                     "agent_version": "3.2.0",
@@ -429,6 +458,9 @@ async fn web_post(
             let body = json!({"errors": [{"title": "Unprocessable Entity", "detail": detail}]});
             return (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response();
         }
+        if i.member_lag.as_ref().is_some_and(|(_, left)| *left > 0) {
+            i.starts_before_members += 1;
+        }
         if let Some(next) = i.execution_after_start.take() {
             i.last_execution = Some(next);
         }
@@ -504,17 +536,25 @@ async fn reset(State(i): Shared, Json(body): Json<Value>) -> Json<StateView> {
     if i.register && !i.known.iter().any(|(s, _)| *s == salt) {
         i.known.push((salt.clone(), "passing".into()));
     }
+    let mut model = json!({
+        "hosts": [{ "name": "node01" }, { "name": "node02" }],
+        "cluster": {
+            "name": "hana_cluster",
+            "authkey_hex": hex(&authkey(&salt, "hana_cluster")),
+        },
+    });
+    if i.clusters_in_model {
+        model["clusters"] = json!([{
+            "name": "hana_cluster",
+            "nodes": ["node01", "node02"],
+            "authkey_hex": hex(&authkey(&salt, "hana_cluster")),
+        }]);
+    }
     Json(StateView {
         scenario: "hana-scale-up".into(),
         salt: salt.clone(),
         generation: i.resets.len() as u64,
-        model: json!({
-            "hosts": [{ "name": "node01" }, { "name": "node02" }],
-            "cluster": {
-                "name": "hana_cluster",
-                "authkey_hex": hex(&authkey(&salt, "hana_cluster")),
-            },
-        }),
+        model,
         pending: Vec::new(),
         effect_failures: Vec::new(),
     })
