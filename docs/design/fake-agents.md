@@ -214,6 +214,8 @@ Rules:
 
 - Every assertion polls until it passes or its time runs out (`within`). There are no fixed sleeps.
 - `given` steps run first and must pass. A failing `given` marks the spec as broken, not as failed.
+- `request_operation` and `operation` name a target: `{ cluster }`, `{ host }`, `{ cluster, host }`, `{ sap_system }`, `{ sap_system, host, instance_number }` or `{ database }`. A SAP system or a database is the one with that SID that has an instance on the hosts of the spec. `sap_system: { sid, ... }` checks the fields of that system in web, as `database` does.
+- `agent_called` looks for a command (`command`, `args_contain`) or a SAPControl SOAP operation (`soap`, and `instance` for one instance number).
 - Reports: readable text on a terminal, JSON with `--json`, JUnit XML with `--junit <file>`. Exit code 0 means that every spec passed.
 
 ## 8. The CLI for people and for CI

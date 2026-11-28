@@ -110,6 +110,19 @@ impl Mock {
             .route("/api/v1/hosts", get(web_hosts))
             .route("/api/v2/clusters", get(web_clusters))
             .route("/api/v1/databases", get(web_databases))
+            .route("/api/v1/sap_systems", get(web_sap_systems))
+            .route(
+                "/api/v1/sap_systems/{id}/operations/{op}",
+                post(web_operation),
+            )
+            .route(
+                "/api/v1/sap_systems/{id}/hosts/{host}/instances/{nr}/operations/{op}",
+                post(web_operation),
+            )
+            .route(
+                "/api/v1/databases/{id}/operations/{op}",
+                post(web_operation),
+            )
             .route("/api/v1/clusters/{id}/checks", post(web_post))
             .route(
                 "/api/v1/clusters/{id}/checks/request_execution",
@@ -217,12 +230,19 @@ impl Mock {
         self.with(|i| i.web_posts.clone())
     }
     pub fn add_call(&self, host: &str, summary: &str, rule: Option<&str>) {
+        self.add_call_of_kind(host, CallKind::Exec, summary, rule);
+    }
+    /// A SOAP call, summarized as the controller does: `<instance> <operation>`.
+    pub fn add_soap_call(&self, host: &str, summary: &str, rule: Option<&str>) {
+        self.add_call_of_kind(host, CallKind::Soap, summary, rule);
+    }
+    fn add_call_of_kind(&self, host: &str, kind: CallKind, summary: &str, rule: Option<&str>) {
         self.with(|i| {
             i.pending_calls.push(CallRecord {
                 seq: 0,
                 at: String::new(),
                 host: host.into(),
-                kind: CallKind::Exec,
+                kind,
                 summary: summary.into(),
                 rule: rule.map(str::to_string),
                 exit_code: None,
@@ -389,6 +409,29 @@ async fn web_databases(State(i): Shared, headers: HeaderMap) -> Response {
         })
         .collect();
     Json(dbs).into_response()
+}
+
+/// One SAP system HA1 per known salt, with an instance 00 on each host of the spec.
+async fn web_sap_systems(State(i): Shared, headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    let i = i.lock().unwrap();
+    let systems: Vec<Value> = known(&i)
+        .iter()
+        .map(|(salt, _)| {
+            json!({
+                "id": format!("sys-{salt}"),
+                "sid": "HA1",
+                "health": "passing",
+                "application_instances": hosts_of(salt)
+                    .iter()
+                    .map(|h| json!({ "host_id": h.agent_id, "instance_number": "00", "status": "green" }))
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Json(systems).into_response()
 }
 
 async fn web_post(

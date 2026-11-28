@@ -4,11 +4,11 @@
 //! What each step does. An assertion makes one attempt and answers `Ok` or why it does not
 //! hold yet; the runner repeats the attempt until `within` runs out.
 
-use super::model::{Fields, Matcher, Step, Target};
+use super::model::{CallPattern, Fields, Matcher, Step, Target};
 use crate::roundtrip;
 use crate::stack::{CallQuery, ControllerClient, StatusError};
 use crate::trento::{OperationTarget, Trento};
-use barbecue_core::api::{CallRecord, HostInfo};
+use barbecue_core::api::{CallKind, CallRecord, HostInfo};
 use barbecue_core::identity::{authkey, web_cluster_id};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
@@ -119,25 +119,29 @@ impl Scope {
         }
     }
 
-    /// The web target of an operation, and the key that remembers its operation ID.
-    fn target_id(&self, target: &Target) -> Result<(OperationTarget, String), Fail> {
-        match target {
-            Target::Cluster(name) => Ok((
-                OperationTarget::Cluster(self.cluster_id(name)),
-                format!("cluster:{name}"),
-            )),
-            Target::Host(name) => Ok((
-                OperationTarget::Host(self.host_id(name)?.to_string()),
-                format!("host:{name}"),
-            )),
-            Target::ClusterHost { cluster, host } => Ok((
-                OperationTarget::ClusterHost {
-                    cluster: self.cluster_id(cluster),
-                    host: self.host_id(host)?.to_string(),
-                },
-                format!("cluster:{cluster}/host:{host}"),
-            )),
-        }
+    /// The key that remembers the operation ID of a target.
+    fn target_key(&self, target: &Target) -> Result<String, Fail> {
+        Ok(match target {
+            Target::Cluster(name) => format!("cluster:{name}"),
+            Target::Host(name) => {
+                self.host_id(name)?;
+                format!("host:{name}")
+            }
+            Target::ClusterHost { cluster, host } => {
+                self.host_id(host)?;
+                format!("cluster:{cluster}/host:{host}")
+            }
+            Target::SapSystem(sid) => format!("sap_system:{sid}"),
+            Target::SapInstance {
+                sap_system,
+                host,
+                instance_number,
+            } => {
+                self.host_id(host)?;
+                format!("sap_system:{sap_system}/host:{host}/instance:{instance_number}")
+            }
+            Target::Database(sid) => format!("database:{sid}"),
+        })
     }
 
     pub fn call_baseline(&self) -> u64 {
@@ -233,6 +237,86 @@ pub async fn max_call_seq(controller: &ControllerClient) -> anyhow::Result<u64> 
 }
 
 /// One attempt at a step.
+/// The web target of an operation. A SAP system or a database is the one with the SID that
+/// has an instance on this spec's hosts, as web lists it now.
+async fn web_target(
+    env: &Env<'_>,
+    scope: &Scope,
+    target: &Target,
+) -> Result<OperationTarget, Fail> {
+    let id_of = |found: &Value| found.get("id").and_then(Value::as_str).map(str::to_string);
+    Ok(match target {
+        Target::Cluster(name) => OperationTarget::Cluster(scope.cluster_id(name)),
+        Target::Host(name) => OperationTarget::Host(scope.host_id(name)?.to_string()),
+        Target::ClusterHost { cluster, host } => OperationTarget::ClusterHost {
+            cluster: scope.cluster_id(cluster),
+            host: scope.host_id(host)?.to_string(),
+        },
+        Target::SapSystem(sid) => {
+            let system = sap_system_of(env, scope, sid).await?;
+            OperationTarget::SapSystem(
+                id_of(&system).ok_or_else(|| retry(format!("SAP system {sid} has no id")))?,
+            )
+        }
+        Target::SapInstance {
+            sap_system,
+            host,
+            instance_number,
+        } => {
+            let system = sap_system_of(env, scope, sap_system).await?;
+            OperationTarget::SapInstance {
+                sap_system: id_of(&system)
+                    .ok_or_else(|| retry(format!("SAP system {sap_system} has no id")))?,
+                host: scope.host_id(host)?.to_string(),
+                instance_number: instance_number.clone(),
+            }
+        }
+        Target::Database(sid) => {
+            let database = database_of(env, scope, sid).await?;
+            OperationTarget::Database(
+                id_of(&database).ok_or_else(|| retry(format!("database {sid} has no id")))?,
+            )
+        }
+    })
+}
+
+/// The first item of `list` with the SID that has an item of `instances` on this spec's hosts.
+fn with_our_instance(list: Vec<Value>, sid: &str, instances: &str, ours: &[&str]) -> Option<Value> {
+    list.into_iter().find(|item| {
+        item.get("sid").and_then(Value::as_str) == Some(sid)
+            && item
+                .get(instances)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|i| {
+                    i.get("host_id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|h| ours.contains(&h))
+                })
+    })
+}
+
+/// The database with the SID that has an instance on this spec's hosts.
+async fn database_of(env: &Env<'_>, scope: &Scope, sid: &str) -> Result<Value, Fail> {
+    let databases = io(env.trento()?.databases().await)?;
+    with_our_instance(databases, sid, "database_instances", &scope.host_ids()).ok_or_else(|| {
+        retry(format!(
+            "no database {sid} with an instance on this spec's hosts"
+        ))
+    })
+}
+
+/// The SAP system with the SID that has an application instance on this spec's hosts.
+async fn sap_system_of(env: &Env<'_>, scope: &Scope, sid: &str) -> Result<Value, Fail> {
+    let systems = io(env.trento()?.sap_systems().await)?;
+    with_our_instance(systems, sid, "application_instances", &scope.host_ids()).ok_or_else(|| {
+        retry(format!(
+            "no SAP system {sid} with an application instance on this spec's hosts"
+        ))
+    })
+}
+
 pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fail> {
     match step {
         Step::HostsRegistered { count, heartbeat } => {
@@ -278,24 +362,12 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
             check_fields(&format!("cluster {name}"), cluster, fields).map_err(retry)
         }
         Step::Database { sid, fields } => {
-            let ours = scope.host_ids();
-            let databases = io(env.trento()?.databases().await)?;
-            let database = databases
-                .iter()
-                .find(|d| {
-                    d.get("sid").and_then(Value::as_str) == Some(sid.as_str())
-                        && instances(d).any(|i| {
-                            i.get("host_id")
-                                .and_then(Value::as_str)
-                                .is_some_and(|h| ours.contains(&h))
-                        })
-                })
-                .ok_or_else(|| {
-                    retry(format!(
-                        "no database {sid} with an instance on this spec's hosts"
-                    ))
-                })?;
-            check_fields(&format!("database {sid}"), database, fields).map_err(retry)
+            let database = database_of(env, scope, sid).await?;
+            check_fields(&format!("database {sid}"), &database, fields).map_err(retry)
+        }
+        Step::SapSystem { sid, fields } => {
+            let system = sap_system_of(env, scope, sid).await?;
+            check_fields(&format!("SAP system {sid}"), &system, fields).map_err(retry)
         }
         Step::Act(name) => {
             let state = io(env.controller.action(name).await)?;
@@ -377,7 +449,8 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
             target,
             params,
         } => {
-            let (web_target, key) = scope.target_id(target)?;
+            let key = scope.target_key(target)?;
+            let web_target = web_target(env, scope, target).await?;
             let operation_id = io(env
                 .trento()?
                 .request_operation(&web_target, operation, params)
@@ -386,7 +459,7 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
             Ok(())
         }
         Step::Operation { target, result } => {
-            let (_, key) = scope.target_id(target)?;
+            let key = scope.target_key(target)?;
             let id = scope
                 .operations()
                 .get(&key)
@@ -405,11 +478,7 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
                 )))
             }
         }
-        Step::AgentCalled {
-            host,
-            command,
-            args_contain,
-        } => {
+        Step::AgentCalled { host, call } => {
             if let Some(host) = host {
                 scope.host_id(host)?;
             }
@@ -422,20 +491,37 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
                     unmatched: false,
                 })
                 .await)?;
-            if calls.iter().any(|c| call_matches(c, command, args_contain)) {
+            if calls.iter().any(|c| pattern_matches(c, call)) {
                 Ok(())
             } else {
                 let (place, counted) = match host {
                     Some(host) => (host.as_str(), host.as_str()),
                     None => ("any host", "all hosts"),
                 };
+                let what = match call {
+                    CallPattern::Command {
+                        command,
+                        args_contain,
+                    } => format!(
+                        "call of {command}{}",
+                        if args_contain.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" with {}", args_contain.join(", "))
+                        }
+                    ),
+                    CallPattern::Soap {
+                        operation,
+                        instance,
+                    } => format!(
+                        "SOAP call {operation}{}",
+                        instance
+                            .as_ref()
+                            .map_or(String::new(), |i| format!(" on instance {i}"))
+                    ),
+                };
                 Err(retry(format!(
-                    "no call of {command}{} on {place} since the reset ({} calls on {counted})",
-                    if args_contain.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" with {}", args_contain.join(", "))
-                    },
+                    "no {what} on {place} since the reset ({} calls on {counted})",
                     calls.len()
                 )))
             }
@@ -655,12 +741,27 @@ async fn new_execution(env: &Env<'_>, scope: &Scope, cluster: &str) -> Result<Va
     Ok(last)
 }
 
-fn instances(database: &Value) -> impl Iterator<Item = &Value> {
-    database
-        .get("database_instances")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+/// Whether a recorded call matches what `agent_called` looks for. The controller summarizes a
+/// SOAP call as `<instance> <operation>`.
+fn pattern_matches(call: &CallRecord, pattern: &CallPattern) -> bool {
+    match pattern {
+        CallPattern::Command {
+            command,
+            args_contain,
+        } => call.kind == CallKind::Exec && call_matches(call, command, args_contain),
+        CallPattern::Soap {
+            operation,
+            instance,
+        } => {
+            let mut words = call.summary.split_whitespace();
+            let (Some(number), Some(name)) = (words.next(), words.next()) else {
+                return false;
+            };
+            call.kind == CallKind::Soap
+                && name == operation
+                && instance.as_ref().is_none_or(|i| i == number)
+        }
+    }
 }
 
 /// The command is the basename of the first word of the call. A call through `su -lc "<cmd>"`
