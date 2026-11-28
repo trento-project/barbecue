@@ -219,6 +219,11 @@ impl Trento {
     pub async fn databases(&self) -> Result<Vec<Value>> {
         list(self.get("/api/v1/databases").await?)
     }
+
+    /// `GET /api/v1/sap_systems`
+    pub async fn sap_systems(&self) -> Result<Vec<Value>> {
+        list(self.get("/api/v1/sap_systems").await?)
+    }
 }
 
 /// What an operation runs on, with the web IDs.
@@ -231,6 +236,14 @@ pub enum OperationTarget {
         cluster: String,
         host: String,
     },
+    SapSystem(String),
+    /// One instance of a SAP system on a host.
+    SapInstance {
+        sap_system: String,
+        host: String,
+        instance_number: String,
+    },
+    Database(String),
 }
 
 impl OperationTarget {
@@ -242,6 +255,13 @@ impl OperationTarget {
             OperationTarget::ClusterHost { cluster, host } => {
                 format!("clusters/{cluster}/hosts/{host}")
             }
+            OperationTarget::SapSystem(id) => format!("sap_systems/{id}"),
+            OperationTarget::SapInstance {
+                sap_system,
+                host,
+                instance_number,
+            } => format!("sap_systems/{sap_system}/hosts/{host}/instances/{instance_number}"),
+            OperationTarget::Database(id) => format!("databases/{id}"),
         }
     }
 }
@@ -282,10 +302,12 @@ impl Trento {
 
     /// Requests an operation and returns its `operation_id`:
     /// `POST /api/v1/clusters/:id/operations/<operation>`,
-    /// `POST /api/v1/hosts/:id/operations/<operation>` or
-    /// `POST /api/v1/clusters/:id/hosts/:host_id/operations/<operation>` (web 3.2.0 router, one
-    /// route per value of the `*Operations` enums; the body holds the parameters, the answer
-    /// is 202).
+    /// `POST /api/v1/hosts/:id/operations/<operation>`,
+    /// `POST /api/v1/clusters/:id/hosts/:host_id/operations/<operation>`,
+    /// `POST /api/v1/sap_systems/:id/operations/<operation>`,
+    /// `POST /api/v1/sap_systems/:id/hosts/:host_id/instances/:instance_number/operations/<operation>`
+    /// or `POST /api/v1/databases/:id/operations/<operation>` (web 3.2.0 router, one route per
+    /// value of the `*Operations` enums; the body holds the parameters, the answer is 202).
     pub async fn request_operation(
         &self,
         target: &OperationTarget,

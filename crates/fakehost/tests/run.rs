@@ -176,6 +176,79 @@ fn soap_socket_forwards() {
     assert_eq!(log[0].2.as_deref(), Some("\"urn:getprocess\""));
 }
 
+/// Sends one SOAP request over the socket and returns the answer and the time it took.
+fn soap_request(sock: &Path) -> (String, std::time::Duration) {
+    let started = std::time::Instant::now();
+    let answer = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let body = "<Envelope>ping</Envelope>";
+            let mut s = tokio::net::UnixStream::connect(sock).await.unwrap();
+            let req = format!(
+                "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            s.write_all(req.as_bytes()).await.unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).await.unwrap();
+            out
+        });
+    (answer, started.elapsed())
+}
+
+#[test]
+fn a_soap_answer_waits_until_the_files_of_its_generation_are_written() {
+    let stub = Stub::start();
+    stub.set_files(1, 1, vec![("/etc/before", "1\n", 0o644)]);
+    {
+        let mut inner = stub.inner.lock().unwrap();
+        inner.sap_instances = vec!["00".into()];
+        // The call changed the model: its answer comes from generation 2.
+        inner.soap_generation = Some(2);
+    }
+    let run = start(&stub);
+    let root = run.root.path().to_path_buf();
+    let sock = root.join("tmp/.sapstream50013");
+    wait_for("socket and first sync", || {
+        sock.exists() && root.join("etc/before").exists()
+    });
+    let later = stub.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        later.set_files(2, 1, vec![("/etc/after", "2\n", 0o644)]);
+    });
+    let (answer, took) = soap_request(&sock);
+    assert!(answer.ends_with("<reply>pong</reply>"), "{answer}");
+    assert!(
+        root.join("etc/after").exists(),
+        "the answer came before the files of its generation (after {took:?})"
+    );
+}
+
+#[test]
+fn a_soap_answer_of_a_generation_that_never_comes_waits_two_seconds_at_most() {
+    let stub = Stub::start();
+    {
+        let mut inner = stub.inner.lock().unwrap();
+        inner.sap_instances = vec!["00".into()];
+        inner.soap_generation = Some(99);
+    }
+    let run = start(&stub);
+    let sock = run.root.path().join("tmp/.sapstream50013");
+    wait_for("socket", || sock.exists());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let (answer, took) = soap_request(&sock);
+    assert!(answer.ends_with("<reply>pong</reply>"), "{answer}");
+    assert!(
+        took >= std::time::Duration::from_millis(1500) && took < std::time::Duration::from_secs(4),
+        "{took:?}"
+    );
+}
+
 #[test]
 fn soap_skips_invalid_instance() {
     let stub = Stub::start();
@@ -268,6 +341,44 @@ fn the_agent_starts_with_the_forced_id_and_the_fake_proc() {
     wait_for("restart", || starts(root) == 2);
     let log = std::fs::read_to_string(root.join("agent.log")).unwrap();
     assert_eq!(log.lines().nth(1).unwrap(), "started start HOST_PROC=unset");
+}
+
+#[test]
+fn set_launch_while_paused_then_set_running_true_starts_once_with_the_new_launch() {
+    use barbecue_core::api::AgentLaunch;
+    let stub = Stub::start();
+    stub.set_files(1, 1, vec![("/etc/machine-id", "abc\n", 0o644)]);
+    stub.set_agent(AgentLaunch {
+        force_id: Some("old-id".into()),
+        ..AgentLaunch::default()
+    });
+    stub.set_agent_running(false);
+    let run = start_logging_env(&stub);
+    let root = run.root.path();
+    wait_for("the first sync", || root.join("etc/machine-id").exists());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(starts(root), 0, "the agent started while paused");
+
+    // One model change un-pauses the agent and gives it another identity, as a reset in the
+    // middle of a reboot does. A slow host info leaves time for a start with the old launch.
+    {
+        let mut inner = stub.inner.lock().unwrap();
+        inner.info_delay = std::time::Duration::from_millis(500);
+        inner.agent = AgentLaunch {
+            force_id: Some("new-id".into()),
+            ..AgentLaunch::default()
+        };
+        let files = inner.files.as_mut().unwrap();
+        files.generation += 1;
+        files.identity_generation += 1;
+        files.agent_running = true;
+    }
+    wait_for("agent start", || starts(root) >= 1);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(
+        std::fs::read_to_string(root.join("agent.log")).unwrap(),
+        "started start --force-agent-id new-id HOST_PROC=unset\n"
+    );
 }
 
 #[test]

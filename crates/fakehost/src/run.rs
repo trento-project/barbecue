@@ -36,8 +36,10 @@ async fn main_loop() -> Result<()> {
     println!("[fakehost] wrote /etc/trento/agent.yaml");
 
     let mut info: HostInfo = retry("host info", || host_info(&ctl)).await;
+    // The generation of the files on disk, for the SOAP answers that wait for their files.
+    let (synced, synced_rx) = tokio::sync::watch::channel(0u64);
     for instance in &info.sap_instances {
-        match soap::serve(&root, ctl.clone(), instance) {
+        match soap::serve(&root, ctl.clone(), instance, synced_rx.clone()) {
             Ok(()) => println!("[fakehost] SAPControl socket for instance {instance}"),
             Err(e) => eprintln!("fakehost: {e:#}"),
         }
@@ -48,6 +50,7 @@ async fn main_loop() -> Result<()> {
     let mut created = BTreeSet::new();
     let _ = sync::write_all(&root, &first.files, &mut created);
     let mut generation = first.generation;
+    synced.send_replace(generation);
     let mut identity = first.identity_generation;
     println!(
         "[fakehost] synced {} files (generation {generation})",
@@ -100,8 +103,11 @@ async fn main_loop() -> Result<()> {
                     // Any returned generation is current, also a lower one after a controller restart.
                     let _ = sync::write_all(&root, &files.files, &mut created);
                     generation = files.generation;
+                    synced.send_replace(generation);
                     net::sync(&ctl, &mut addresses, &mut network_error).await;
-                    agent.set_running(files.agent_running);
+                    // The launch settings go first, then the running state: a change that
+                    // both runs a paused agent and changes its identity starts it once, with
+                    // the new settings. A restart while paused starts nothing.
                     if files.identity_generation != identity {
                         identity = files.identity_generation;
                         // A reset can bring other launch settings, such as another agent ID.
@@ -113,6 +119,7 @@ async fn main_loop() -> Result<()> {
                         println!("[fakehost] identity changed, restarting the agent");
                         agent.restart();
                     }
+                    agent.set_running(files.agent_running);
                 }
                 Err(e) => {
                     failures += 1;

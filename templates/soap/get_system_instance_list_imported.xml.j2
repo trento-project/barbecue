@@ -4,9 +4,12 @@ SPDX-License-Identifier: GPL-3.0-or-later
 -#}
 {#- `GetSystemInstanceList` of an imported instance: `system_instances` of the instance whose folder
    name ends with the socket number. A field that the fixture lacks (omitempty in agent
-   v3.2.0 sapcontrolapi/webservice.go) has no element. -#}
-{% set ns = namespace(found=none) %}
-{% for s in host.sap.systems %}{% for i in s.instances if i.name[-2:] == extra.instance %}{% set ns.found = i %}{% endfor %}{% endfor %}
+   v3.2.0 sapcontrolapi/webservice.go) has no element. Each dispstatus follows the start and
+   stop operations on that item (lib/sapcontrol.j2), so every host that lists an instance
+   shows the same state. -#}
+{% import "lib/sapcontrol.j2" as sc %}
+{% set ns = namespace(found=none, sid="") %}
+{% for s in host.sap.systems %}{% for i in s.instances if i.name[-2:] == extra.instance %}{% set ns.found = i %}{% set ns.sid = s.sid %}{% endfor %}{% endfor %}
 <GetSystemInstanceListResponse xmlns="urn:SAPControl">
   <instance>
 {% for item in ns.found.system_instances %}
@@ -30,7 +33,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
       <features>{{ item.features }}</features>
 {% endif %}
 {% if item.dispstatus is defined and item.dispstatus is not none %}
-      <dispstatus>{{ item.dispstatus }}</dispstatus>
+      <dispstatus>{{ (sc.status(model, ns.sid, item) | trim | split(" ") | list)[0] }}</dispstatus>
 {% endif %}
     </item>
 {% endfor %}

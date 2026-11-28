@@ -1,0 +1,55 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#- The SAPControl state of imported instances after start and stop operations.
+
+   An imported host keeps the answers of its instances as the fixture recorded them. The SOAP
+   operations Start, Stop, StartSystem and StopSystem (rules in rules/operations.yaml) add a
+   command to `model.sap_control.commands`, in the order they ran:
+
+     { id: 3, sid: HA1, select: [sapha1pas/01], target: SAPControl-GRAY, step: done }
+
+   `select` holds the keys `<hostname>/<nr>` of the GetSystemInstanceList items that the
+   command changes. `step` is `requested` (no change yet), `changing` (the instance is
+   starting or stopping: YELLOW) or `done` (it has the target state). An item's state is its
+   imported dispstatus, then each command of its system that selects it, in order. A change
+   toward the state that the item already has shows no YELLOW step. -#}
+
+{#- The dispstatus of list item `item` of system `sid`, then a space and the target of a
+   change that is under way (nothing when none). -#}
+{% macro status(model, sid, item) -%}
+{%- set k = (item.hostname | default("")) ~ "/" ~ ("0" ~ (item.instanceNr | default(0)))[-2:] -%}
+{%- set ns = namespace(status=item.dispstatus | default(""), toward="") -%}
+{%- if model.sap_control is defined and model.sap_control.commands is defined -%}
+{%- for c in model.sap_control.commands if c.sid == sid and k in c.select -%}
+{%- if c.step == "done" -%}
+{%- set ns.status = c.target -%}{%- set ns.toward = "" -%}
+{%- elif c.step == "changing" and ns.status != c.target -%}
+{%- set ns.status = "SAPControl-YELLOW" -%}{%- set ns.toward = c.target -%}
+{%- endif -%}
+{%- endfor -%}
+{%- endif -%}
+{{ ns.status }} {{ ns.toward }}
+{%- endmacro %}
+
+{#- The textstatus that sapcontrol prints with a dispstatus. -#}
+{% macro text(status, toward) -%}
+{%- if status == "SAPControl-GREEN" -%}Running
+{%- elif status == "SAPControl-GRAY" -%}Stopped
+{%- elif toward == "SAPControl-GRAY" -%}Stopping
+{%- else -%}Initializing
+{%- endif -%}
+{%- endmacro %}
+
+{#- The state of `instance` (an imported instance of system `sid`) when it differs from the
+   imported dispstatus of its current item, else nothing. The HANA tools print their stopped
+   form when this is SAPControl-GRAY: a fixture recorded them for its own state only. -#}
+{% macro changed(model, sid, instance) -%}
+{%- set ns = namespace(current=none) -%}
+{%- for x in instance.system_instances | default([]) if x.currentInstance is defined and x.currentInstance and ns.current is none -%}
+{%- set ns.current = x -%}
+{%- endfor -%}
+{%- if ns.current is not none -%}
+{%- set now = (status(model, sid, ns.current) | trim | split(" ") | list)[0] -%}
+{%- if now != (ns.current.dispstatus | default("")) -%}{{ now }}{%- endif -%}
+{%- endif -%}
+{%- endmacro %}
