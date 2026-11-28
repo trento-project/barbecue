@@ -67,6 +67,13 @@ Nelson chose A.
 - One entry has no action: `sap-systems-overview-DAA`. No landscape holds the host of its agent, and a fake host would send a host payload that photofinish never sends.
 - Pre-provisioned hosts: a stack has a container for every host that an entry of its landscape can add. A landscape of one folder starts with every agent running. `demo` starts with every agent paused (`agent.running: false`), so web sees none of its hosts. A fleet entry starts the agents of its folder, and a file entry starts the agents of its hosts. A paused host sends nothing, and the spec setup does not wait for it.
 
+- Specs, in `specs/photofinish/<landscape>/`, written by the same import:
+  - One collector spec per entry with an action, `<entry>.yaml`, on its own landscape: the action, then `payloads_match` with the files or folders of the entry and the expected differences of `ids.yaml` for that entry.
+  - 24 transition specs, `<from>--to--<to>.yaml`, on healthy-27-node-SAP-cluster: the first entry and its payloads, then its revert and the second entry, and the payloads of the second entry. They cover instances present and absent, moved and reverted, SOK and SFAIL, health colors, saptune states, cluster states and SBD.
+  - 8 restore specs, `server/<entry>.yaml`, for the `*-restore` entries, on a stack with a Trento server: the agent of a host stops, its heartbeat turns critical, `deregister_host` deletes it in web, `host_deregistered` waits until web lists it no more, then the entry starts the agent and web shows the host with a passing heartbeat again.
+- `payloads_match` takes `fixture` (a folder), `fixtures` (folders), or `files` (single files), `types` (all types when left out), `ids` (an `ids.yaml`) and `entry` (whose expected differences apply, else those of the base folder). Paths are relative to the spec file. A payload that `ids.yaml` lists as absent is not waited for.
+- `deregister_host: <host>` (an action) and `host_deregistered: { name: <host> }` (an assertion) need a Trento server.
+
 ### 4.2 `barbecue photofinish` and `barbecue agent`
 
 - `barbecue photofinish <entry>` puts the running stack in the state of an entry. It reads the catalog beside the scenario folder of the stack (`--catalog` changes it) and the scenario with `--templates` (default `templates`, so run it from the checkout).

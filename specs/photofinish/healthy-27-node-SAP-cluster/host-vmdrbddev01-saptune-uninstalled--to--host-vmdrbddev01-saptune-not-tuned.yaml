@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. A transition that Trento detects, on a stack of
+# healthy-27-node-SAP-cluster: from the photofinish entry host-vmdrbddev01-saptune-uninstalled,
+# through its revert, to host-vmdrbddev01-saptune-not-tuned.
+name: "photofinish transition host-vmdrbddev01-saptune-uninstalled to host-vmdrbddev01-saptune-not-tuned"
+scenario: healthy-27-node-SAP-cluster
+stack: collector
+given:
+  - act: host-vmdrbddev01-saptune-uninstalled
+  - payloads_match:
+      files:
+        - ../../../crates/barbecue/tests/fixtures/photofinish/hosts-overview/240f96b1-8d26-53b7-9e99-ffb0f2e735bf_saptune_discovery_uninstalled.json
+      ids: ../../../scenarios/photofinish/healthy-27-node-SAP-cluster/ids.yaml
+      entry: host-vmdrbddev01-saptune-uninstalled
+      within: 120s
+when:
+  - act: revert-host-vmdrbddev01-saptune-uninstalled
+  - act: host-vmdrbddev01-saptune-not-tuned
+then:
+  - payloads_match:
+      files:
+        - ../../../crates/barbecue/tests/fixtures/photofinish/hosts-overview/240f96b1-8d26-53b7-9e99-ffb0f2e735bf_saptune_discovery_not_tuned.json
+      ids: ../../../scenarios/photofinish/healthy-27-node-SAP-cluster/ids.yaml
+      entry: host-vmdrbddev01-saptune-not-tuned
+      within: 120s

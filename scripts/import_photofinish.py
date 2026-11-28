@@ -11,7 +11,8 @@ It reads `.photofinish.toml` of a web checkout at a tag (3.2.0 by default):
   the folders it loads whole (`directories`) or the files it loads (`files`), relative to
   that folder.
 - With `--barbecue`, `barbecue import --photofinish` turns them into the scenarios of
-  `scenarios/photofinish/`, their named actions and `scenarios/photofinish/photofinish.yaml`.
+  `scenarios/photofinish/`, their named actions, `scenarios/photofinish/photofinish.yaml` and
+  the specs of `specs/photofinish/`.
 
 Only the Python standard library and git are needed.
 
@@ -28,6 +29,7 @@ import tomllib
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "crates/barbecue/tests/fixtures/photofinish"
 SCENARIOS = ROOT / "scenarios/photofinish"
+SPECS = ROOT / "specs/photofinish"
 PREFIX = "test/fixtures/scenarios/"
 LICENSE = """SPDX-FileCopyrightText: SUSE LLC
 SPDX-License-Identifier: GPL-3.0-or-later
@@ -112,6 +114,8 @@ def main():
                 "--photofinish",
                 "--out",
                 str(SCENARIOS),
+                "--specs",
+                str(SPECS),
             ],
             check=True,
         )

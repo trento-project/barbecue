@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry
+# host-vmhdbprd01-saptune-unsupported on a stack of healthy-27-node-SAP-cluster: after its
+# action, the agents send the payloads of the entry, apart from the differences that ids.yaml
+# lists for it.
+name: "photofinish host-vmhdbprd01-saptune-unsupported"
+scenario: healthy-27-node-SAP-cluster
+stack: collector
+when:
+  - act: host-vmhdbprd01-saptune-unsupported
+then:
+  - payloads_match:
+      files:
+        - ../../../crates/barbecue/tests/fixtures/photofinish/hosts-overview/9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_unsupported.json
+      ids: ../../../scenarios/photofinish/healthy-27-node-SAP-cluster/ids.yaml
+      entry: host-vmhdbprd01-saptune-unsupported
+      within: 120s

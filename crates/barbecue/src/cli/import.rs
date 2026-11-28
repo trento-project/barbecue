@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `barbecue import <fixture-dir> --out <scenario-dir> [--name <n>]`, and
-//! `barbecue import <fixture-root> --photofinish --out <scenarios-root>`.
+//! `barbecue import <fixture-root> --photofinish --out <scenarios-root> --specs <specs-root>`.
 
 use crate::cli::progress;
 use crate::import::{self, photofinish};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Args;
 use std::path::PathBuf;
 
@@ -23,19 +23,24 @@ pub struct ImportArgs {
     /// The scenario name. Defaults to the name of the fixture folder.
     #[arg(long, conflicts_with = "photofinish")]
     pub name: Option<String>,
-    /// Import every photofinish entry: the scenarios, their named actions and the catalog of
-    /// `barbecue photofinish`.
-    #[arg(long)]
+    /// Import every photofinish entry: the scenarios, their named actions, the catalog of
+    /// `barbecue photofinish` and the specs.
+    #[arg(long, requires = "specs")]
     pub photofinish: bool,
+    /// With --photofinish, the folder of the specs (specs/photofinish).
+    #[arg(long, requires = "photofinish")]
+    pub specs: Option<PathBuf>,
 }
 
 pub fn run(args: ImportArgs) -> Result<()> {
     if args.photofinish {
-        let generated = photofinish::generate(&args.fixtures)?;
-        photofinish::write(&generated, &args.out)?;
+        let specs = args.specs.clone().context("--photofinish needs --specs")?;
+        let generated = photofinish::generate(&args.fixtures, &specs, &args.out)?;
+        photofinish::write(&generated, &args.out, &specs)?;
         progress(format!(
-            "imported {} scenarios from {}",
+            "imported {} scenarios and {} specs from {}",
             generated.scenarios.len(),
+            generated.specs.len(),
             args.fixtures.display()
         ));
         return Ok(());

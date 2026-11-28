@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry
+# host-vmdrbddev01-saptune-not-tuned on a stack of healthy-27-node-SAP-cluster: after its
+# action, the agents send the payloads of the entry, apart from the differences that ids.yaml
+# lists for it.
+name: "photofinish host-vmdrbddev01-saptune-not-tuned"
+scenario: healthy-27-node-SAP-cluster
+stack: collector
+when:
+  - act: host-vmdrbddev01-saptune-not-tuned
+then:
+  - payloads_match:
+      files:
+        - ../../../crates/barbecue/tests/fixtures/photofinish/hosts-overview/240f96b1-8d26-53b7-9e99-ffb0f2e735bf_saptune_discovery_not_tuned.json
+      ids: ../../../scenarios/photofinish/healthy-27-node-SAP-cluster/ids.yaml
+      entry: host-vmdrbddev01-saptune-not-tuned
+      within: 120s

@@ -285,6 +285,22 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
                 .ok_or_else(|| retry(format!("host {name} ({id}) is not registered in Trento")))?;
             check_fields(&format!("host {name}"), host, fields).map_err(retry)
         }
+        Step::DeregisterHost(name) => {
+            let id = scope.host_id(name)?;
+            io(env.trento()?.deregister_host(id).await)
+        }
+        Step::HostDeregistered { name } => {
+            let id = scope.host_id(name)?;
+            let hosts = io(env.trento()?.hosts().await)?;
+            if hosts
+                .iter()
+                .any(|h| h.get("id").and_then(Value::as_str) == Some(id))
+            {
+                Err(retry(format!("web still lists host {name} ({id})")))
+            } else {
+                Ok(())
+            }
+        }
         Step::Cluster { name, fields } => {
             let id = scope.cluster_id(name);
             let clusters = io(env.trento()?.clusters().await)?;
@@ -457,7 +473,21 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
                 )))
             }
         }
-        Step::PayloadsMatch { fixture, types } => payloads_match(env, scope, fixture, types).await,
+        Step::PayloadsMatch {
+            fixtures,
+            files,
+            types,
+            ids,
+            entry,
+        } => {
+            let source = Source {
+                fixtures,
+                files,
+                ids: ids.as_deref(),
+                entry: entry.as_deref(),
+            };
+            payloads_match(env, scope, &source, types).await
+        }
         Step::NoUnmatchedCalls(expect) => {
             if !expect {
                 return Ok(());
@@ -560,13 +590,23 @@ fn no_checks_selected(error: &anyhow::Error) -> bool {
     })
 }
 
+/// What `payloads_match` compares: fixture folders and files, and the expectations of an
+/// ids.yaml.
+struct Source<'a> {
+    fixtures: &'a [std::path::PathBuf],
+    files: &'a [std::path::PathBuf],
+    ids: Option<&'a std::path::Path>,
+    entry: Option<&'a str>,
+}
+
 /// The payloads of the spec's hosts that the controller collected, against the fixtures of
-/// `types` in the folder (the comparison of `barbecue roundtrip`). Missing payloads and
-/// differences are retried: the agents send again on their next discovery.
+/// `types` (the comparison of `barbecue roundtrip`, with the expectations of the ids.yaml).
+/// Missing payloads and differences are retried: the agents send again on their next
+/// discovery. A payload that ids.yaml lists as absent is not waited for.
 async fn payloads_match(
     env: &Env<'_>,
     scope: &Scope,
-    fixture: &std::path::Path,
+    source: &Source<'_>,
     types: &[String],
 ) -> Result<(), Fail> {
     if env.trento.is_some() {
@@ -577,10 +617,23 @@ async fn payloads_match(
         ));
     }
     let broken = |e: anyhow::Error| Fail::Broken(format!("{e:#}"));
-    let fixtures = roundtrip::load_fixtures(fixture).map_err(broken)?;
+    let mut fixtures = Vec::new();
+    for folder in source.fixtures {
+        fixtures.extend(roundtrip::load_fixtures(folder).map_err(broken)?);
+    }
+    for file in source.files {
+        fixtures.push(roundtrip::load_fixture(file).map_err(broken)?);
+    }
+    let expectations = match source.ids {
+        Some(ids) => roundtrip::Expectations::load(ids, source.entry).map_err(broken)?,
+        None => roundtrip::Expectations::default(),
+    };
     let mapping = roundtrip::map_types_to_hosts(&fixtures, &scope.hosts, types).map_err(broken)?;
     let collected = io(env.controller.collected().await)?;
-    let missing = roundtrip::missing(&roundtrip::wanted(&mapping), &collected);
+    let missing = roundtrip::missing(
+        &roundtrip::wanted_expecting(&mapping, &expectations),
+        &collected,
+    );
     if !missing.is_empty() {
         let names: Vec<String> = missing
             .iter()
@@ -588,12 +641,13 @@ async fn payloads_match(
             .collect();
         return Err(retry(format!("no payload yet for: {}", names.join(", "))));
     }
-    let report = roundtrip::compare_types(
+    let report = roundtrip::compare_expecting(
         &roundtrip::Rules::shipped(),
         &fixtures,
         types,
         &scope.hosts,
         &collected,
+        &expectations,
     )
     .map_err(broken)?;
     if report.differences == 0 {

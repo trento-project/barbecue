@@ -202,8 +202,10 @@ fn a_collector_spec_parses_payloads_match() {
     let step = &spec.then[0];
     assert_eq!(step.within, Duration::from_secs(30));
     match &step.step {
-        Step::PayloadsMatch { fixture, types } => {
-            assert_eq!(fixture, &photofinish("sap-system-java"));
+        Step::PayloadsMatch {
+            fixtures, types, ..
+        } => {
+            assert_eq!(fixtures, &[photofinish("sap-system-java")]);
             assert_eq!(types.len(), 4);
         }
         other => panic!("{other:?}"),
@@ -247,8 +249,8 @@ fn a_relative_fixture_is_relative_to_the_spec_file() {
     .unwrap();
     let spec = Spec::load(&file).unwrap();
     match &spec.then[0].step {
-        Step::PayloadsMatch { fixture, .. } => {
-            assert_eq!(fixture, &dir.path().join("fixtures/java"))
+        Step::PayloadsMatch { fixtures, .. } => {
+            assert_eq!(fixtures, &[dir.path().join("fixtures/java")])
         }
         other => panic!("{other:?}"),
     }
@@ -260,6 +262,113 @@ fn a_relative_fixture_is_relative_to_the_spec_file() {
     .unwrap();
     let error = format!("{:#}", Spec::load(&file).unwrap_err());
     assert!(error.contains("nowhere"), "{error}");
+}
+
+const JAVA_HOST: &str = "a18a203d-4f2f-4d21-b9a5-e300a9c5eeee_host_discovery.json";
+
+/// The ids.yaml of a photofinish entry `e` that expects `$.os_version` of vmnwjava01 to differ.
+const IDS: &str = r#"
+scenario: java
+entries:
+  e:
+    - host: vmnwjava01
+      discovery_type: host_discovery
+      path: $.os_version
+      reason: the entry changes it
+"#;
+
+/// A spec folder with one fixture file, an ids.yaml and `spec` as spec.yaml.
+fn entry_dir(spec: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::copy(
+        photofinish("sap-system-java").join(JAVA_HOST),
+        dir.path().join(JAVA_HOST),
+    )
+    .unwrap();
+    fs::write(dir.path().join("ids.yaml"), IDS).unwrap();
+    fs::write(dir.path().join("spec.yaml"), spec).unwrap();
+    dir
+}
+
+fn entry_spec(entry: &str) -> String {
+    format!(
+        "name: entry\nscenario: java\nstack: collector\nthen:\n  - payloads_match: {{ files: [{JAVA_HOST}], ids: ids.yaml{entry}, within: 1s }}\n"
+    )
+}
+
+/// A photofinish entry of single files: `files` instead of a folder, all types by default,
+/// and the expected differences of the entry in ids.yaml. Paths are relative to the spec.
+#[test]
+fn payloads_match_takes_files_ids_and_an_entry() {
+    let dir = entry_dir(&entry_spec(", entry: e"));
+    let spec = Spec::load(&dir.path().join("spec.yaml")).unwrap();
+    match &spec.then[0].step {
+        Step::PayloadsMatch {
+            fixtures,
+            files,
+            types,
+            ids,
+            entry,
+        } => {
+            assert!(fixtures.is_empty());
+            assert_eq!(files, &[dir.path().join(JAVA_HOST)]);
+            assert!(types.is_empty());
+            assert_eq!(ids.as_deref(), Some(dir.path().join("ids.yaml").as_path()));
+            assert_eq!(entry.as_deref(), Some("e"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn payloads_match_needs_a_source_that_exists_and_ids_for_an_entry() {
+    let cases = [
+        (
+            "name: s\nscenario: java\nstack: collector\nthen:\n  - payloads_match: { types: [host_discovery] }\n",
+            "fixture",
+        ),
+        (
+            "name: s\nscenario: java\nstack: collector\nthen:\n  - payloads_match: { files: [missing.json] }\n",
+            "missing.json",
+        ),
+        (
+            "name: s\nscenario: java\nstack: collector\nthen:\n  - payloads_match: { files: [missing.json], entry: e }\n",
+            "ids",
+        ),
+    ];
+    for (text, wanted) in cases {
+        let dir = entry_dir(text);
+        let error = format!(
+            "{:#}",
+            Spec::load(&dir.path().join("spec.yaml")).unwrap_err()
+        );
+        assert!(error.contains(wanted), "{wanted}: {error}");
+    }
+}
+
+/// A difference that the entry lists passes, the same difference without the entry fails.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_entry_passes_with_its_listed_differences_only() {
+    let collector = Collector::start().await;
+    collector.change("host_discovery", "os_version", json!("16.0"));
+    for (entry, code) in [(", entry: e", 0), ("", 1)] {
+        let dir = entry_dir(&entry_spec(entry));
+        let spec = Spec::load(&dir.path().join("spec.yaml")).unwrap();
+        let options = Options {
+            setup_timeout: Duration::from_secs(5),
+            setup_every: Duration::from_millis(100),
+            ..Options::default()
+        };
+        let report = Runner::collector(&collector.client, options)
+            .run(vec![("spec.yaml".into(), spec)])
+            .await;
+        assert_eq!(
+            report.exit_code(),
+            code,
+            "{entry:?}: {}",
+            report.text(false)
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

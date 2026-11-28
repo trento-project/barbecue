@@ -15,8 +15,10 @@
 //!   that landscape and the same landscape with the entry's payloads in place, written as
 //!   patches. `revert-<entry>` is the difference back.
 //!
-//! The output is the scenario folders and `photofinish.yaml`, the catalog that `barbecue
-//! photofinish` reads: the base scenarios, the action and the regions of each entry.
+//! The output is the scenario folders, `photofinish.yaml` (the catalog that `barbecue
+//! photofinish` reads: the base scenarios, the action and the regions of each entry), and the
+//! specs of specs/photofinish: one per entry, one per transition between two entries on the
+//! same payloads, and one per restore entry on a stack with a Trento server.
 
 use super::cluster::dc_of;
 use super::ids::{self, IdTables};
@@ -29,7 +31,7 @@ use barbecue_core::patch;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 /// The entries of `.photofinish.toml`, in the fixture root.
 pub const SOURCE: &str = "photofinish.yaml";
@@ -37,6 +39,8 @@ pub const SOURCE: &str = "photofinish.yaml";
 pub const CATALOG: &str = "photofinish.yaml";
 /// The landscape that the web e2e tests load first: entries prefer it.
 const PREFERRED_BASE: &str = "healthy-27-node-SAP-cluster";
+/// How long an entry spec waits for the payloads.
+const WITHIN: &str = "120s";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -210,6 +214,8 @@ pub struct Generated {
     pub scenarios: Vec<(String, Imported)>,
     /// `photofinish.yaml` of the scenarios root.
     pub catalog: String,
+    /// Spec files, relative to the specs root.
+    pub specs: Vec<(PathBuf, String)>,
 }
 
 /// One base scenario: a folder, or the folders of `demo`.
@@ -343,7 +349,11 @@ struct Variant {
 }
 
 /// Reads the entries and imports everything.
-pub fn generate(fixtures_root: &Path) -> Result<Generated> {
+pub fn generate(
+    fixtures_root: &Path,
+    specs_root: &Path,
+    scenarios_root: &Path,
+) -> Result<Generated> {
     let source_path = fixtures_root.join(SOURCE);
     let text = std::fs::read_to_string(&source_path)
         .with_context(|| format!("reading {}", source_path.display()))?;
@@ -473,9 +483,11 @@ pub fn generate(fixtures_root: &Path) -> Result<Generated> {
         ));
     }
 
+    let specs = specs(&catalog, &bases, fixtures_root, specs_root, scenarios_root)?;
     Ok(Generated {
         scenarios,
         catalog: catalog_yaml(&catalog)?,
+        specs,
     })
 }
 
@@ -1050,13 +1062,332 @@ fn catalog_yaml(catalog: &Catalog) -> Result<String> {
     ))
 }
 
-/// Writes the scenario folders and the catalog.
-pub fn write(generated: &Generated, scenarios_root: &Path) -> Result<()> {
+/// The relative path from the folder `from` to `to`. Both are absolute, or both relative to
+/// the same folder. `..` folds lexically.
+fn relative(from: &Path, to: &Path) -> PathBuf {
+    fn normal(p: &Path) -> Vec<Component<'_>> {
+        let mut out: Vec<Component<'_>> = Vec::new();
+        for c in p.components() {
+            match c {
+                Component::CurDir => {}
+                Component::ParentDir if matches!(out.last(), Some(Component::Normal(_))) => {
+                    out.pop();
+                }
+                other => out.push(other),
+            }
+        }
+        out
+    }
+    let (from, to) = (normal(from), normal(to));
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut out = PathBuf::new();
+    for _ in common..from.len() {
+        out.push("..");
+    }
+    for c in &to[common..] {
+        out.push(c.as_os_str());
+    }
+    out
+}
+
+fn yaml_text(text: &str) -> String {
+    serde_json::to_string(text).unwrap_or_default()
+}
+
+/// The specs: one per entry with an action, one per transition, one per restore on a stack
+/// with a server.
+fn specs(
+    catalog: &Catalog,
+    bases: &BTreeMap<String, Base>,
+    fixtures_root: &Path,
+    specs_root: &Path,
+    scenarios_root: &Path,
+) -> Result<Vec<(PathBuf, String)>> {
+    let mut out = Vec::new();
+    for (name, entry) in &catalog.entries {
+        let Some(base) = entry.bases.first() else {
+            continue;
+        };
+        let dir = specs_root.join(base);
+        let ids = relative(&dir, &scenarios_root.join(base).join("ids.yaml"));
+        let fixture = |file: &str| relative(&dir, &fixtures_root.join(file));
+        let header = super::comment(
+            &format!(
+                "Written by `barbecue import --photofinish`. The photofinish entry {name} on a \
+                 stack of {base}: after its action, the agents send the payloads of the entry, \
+                 apart from the differences that ids.yaml lists for it."
+            ),
+            "#",
+            "#",
+        );
+        let mut text = format!(
+            "{SPDX}
+{header}name: {}
+scenario: {base}
+stack: collector
+when:
+  - act: {name}
+then:
+  - payloads_match:
+",
+            yaml_text(&format!("photofinish {name}"))
+        );
+        if entry.directories.is_empty() {
+            text.push_str("      files:\n");
+            for file in &entry.files {
+                text.push_str(&format!("        - {}\n", fixture(file).display()));
+            }
+            text.push_str(&format!(
+                "      ids: {}\n      entry: {name}\n",
+                ids.display()
+            ));
+        } else if entry.directories.len() == 1 {
+            text.push_str(&format!(
+                "      fixture: {}\n      ids: {}\n",
+                fixture(&entry.directories[0]).display(),
+                ids.display()
+            ));
+        } else {
+            text.push_str("      fixtures:\n");
+            for folder in &entry.directories {
+                text.push_str(&format!("        - {}\n", fixture(folder).display()));
+            }
+            text.push_str(&format!("      ids: {}\n", ids.display()));
+        }
+        text.push_str(&format!("      within: {WITHIN}\n"));
+        out.push((PathBuf::from(base).join(format!("{name}.yaml")), text));
+    }
+    for (from, to) in TRANSITIONS {
+        let (Some(a), Some(b)) = (catalog.entries.get(*from), catalog.entries.get(*to)) else {
+            bail!("transition {from} -> {to}: no such entry");
+        };
+        let base = a.bases.first().context("a base")?;
+        ensure!(
+            b.bases.first() == Some(base),
+            "transition {from} -> {to}: the entries run on other scenarios"
+        );
+        ensure!(
+            a.overlaps(b),
+            "transition {from} -> {to}: the entries set other payloads"
+        );
+        let dir = specs_root.join(base);
+        let ids = relative(&dir, &scenarios_root.join(base).join("ids.yaml"));
+        let files = |e: &Entry| -> String {
+            e.files
+                .iter()
+                .map(|f| {
+                    format!(
+                        "        - {}\n",
+                        relative(&dir, &fixtures_root.join(f)).display()
+                    )
+                })
+                .collect()
+        };
+        let revert = a.revert.clone().context("a revert")?;
+        let header = super::comment(
+            &format!(
+                "Written by `barbecue import --photofinish`. A transition that Trento detects, \
+                 on a stack of {base}: from the photofinish entry {from}, through its revert, \
+                 to {to}."
+            ),
+            "#",
+            "#",
+        );
+        let text = format!(
+            "{SPDX}
+{header}name: {}
+scenario: {base}
+stack: collector
+given:
+  - act: {from}
+  - payloads_match:
+      files:
+{}      ids: {}
+      entry: {from}
+      within: {WITHIN}
+when:
+  - act: {revert}
+  - act: {to}
+then:
+  - payloads_match:
+      files:
+{}      ids: {}
+      entry: {to}
+      within: {WITHIN}
+",
+            yaml_text(&format!("photofinish transition {from} to {to}")),
+            files(a),
+            ids.display(),
+            files(b),
+            ids.display(),
+        );
+        out.push((
+            PathBuf::from(base).join(format!("{from}--to--{to}.yaml")),
+            text,
+        ));
+    }
+    for (name, entry) in catalog
+        .entries
+        .iter()
+        .filter(|(n, e)| n.ends_with("-restore") && e.action.is_some())
+    {
+        let base_name = entry.bases.first().context("a base")?;
+        let base = &bases[base_name];
+        let first = entry
+            .files
+            .first()
+            .and_then(|f| roundtrip::load_fixture(&fixtures_root.join(f)).ok())
+            .and_then(|f| base.host_of_agent.get(&f.agent_id).cloned())
+            .context("the host of a restore entry")?;
+        let mut hosts: Vec<String> = entry
+            .files
+            .iter()
+            .filter_map(|f| roundtrip::load_fixture(&fixtures_root.join(f)).ok())
+            .filter_map(|f| base.host_of_agent.get(&f.agent_id).cloned())
+            .collect();
+        hosts.sort();
+        hosts.dedup();
+        let header = super::comment(
+            &format!(
+                "Written by `barbecue import --photofinish`. Host restore after a \
+                 deregistration, on a stack of {base_name} with a Trento server. The agent of \
+                 {first} stops, and web deregisters the host. Then the photofinish entry {name} \
+                 starts the agent again, and web restores the host."
+            ),
+            "#",
+            "#",
+        );
+        let mut text = format!(
+            "{SPDX}
+{header}name: {}
+scenario: {base_name}
+given:
+  - act: agent-stop-{first}
+  - host: {{ name: {first}, heartbeat: critical, within: 120s }}
+  - deregister_host: {first}
+  - host_deregistered: {{ name: {first}, within: 60s }}
+when:
+  - act: {name}
+then:
+",
+            yaml_text(&format!("photofinish {name} after a deregistration")),
+        );
+        for host in &hosts {
+            text.push_str(&format!(
+                "  - host: {{ name: {host}, heartbeat: passing, within: 180s }}\n"
+            ));
+        }
+        out.push((
+            PathBuf::from(base_name)
+                .join("server")
+                .join(format!("{name}.yaml")),
+            text,
+        ));
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// The transitions between two entries on the same payloads that the specs prove.
+const TRANSITIONS: &[(&str, &str)] = &[
+    (
+        "sap-systems-overview-NWD-00-absent",
+        "sap-systems-overview-NWD-00-present",
+    ),
+    (
+        "sap-systems-overview-NWD-01-absent",
+        "sap-systems-overview-NWD-01-present",
+    ),
+    (
+        "sap-systems-overview-HDD-10-absent",
+        "sap-systems-overview-HDD-10-present",
+    ),
+    (
+        "sap-systems-overview-moved",
+        "sap-systems-overview-revert-moved",
+    ),
+    (
+        "sap-systems-overview-not-moved",
+        "sap-systems-overview-revert-not-moved",
+    ),
+    ("cluster-1-SOK", "cluster-1-SFAIL"),
+    ("cluster-4-SFAIL", "cluster-4-SOK"),
+    ("hana-database-detail-GREEN", "hana-database-detail-RED"),
+    ("hana-database-detail-RED", "hana-database-detail-YELLOW"),
+    ("hana-database-detail-YELLOW", "hana-database-detail-GRAY"),
+    ("hana-database-detail-GRAY", "hana-database-detail-GREEN"),
+    (
+        "hana-database-detail-secondary-stopped",
+        "hana-database-detail-all-stopped",
+    ),
+    ("sap-system-detail-GREEN", "sap-system-detail-RED"),
+    ("sap-system-detail-RED", "sap-system-detail-GREEN"),
+    (
+        "host-vmhdbprd01-saptune-compliant",
+        "host-vmhdbprd01-saptune-not-compliant",
+    ),
+    (
+        "host-vmhdbprd01-saptune-not-compliant",
+        "host-vmhdbprd01-saptune-not-tuned",
+    ),
+    (
+        "host-vmhdbprd01-saptune-not-tuned",
+        "host-vmhdbprd01-saptune-uninstalled",
+    ),
+    (
+        "host-vmhdbprd01-saptune-uninstalled",
+        "host-vmhdbprd01-saptune-compliant",
+    ),
+    (
+        "host-vmdrbddev01-saptune-uninstalled",
+        "host-vmdrbddev01-saptune-not-tuned",
+    ),
+    ("cluster-state-idle", "cluster-state-transition-engine"),
+    (
+        "cluster-state-transition-engine",
+        "cluster-state-policy-engine",
+    ),
+    ("cluster-state-policy-engine", "cluster-state-stopped"),
+    ("cluster-state-stopped", "cluster-state-idle"),
+    ("cluster-sbd-unhealthy", "cluster-sbd-healthy"),
+];
+
+/// Writes the scenario folders, the catalog and the specs. The specs folders lose the spec
+/// files that the import does not write any more.
+pub fn write(generated: &Generated, scenarios_root: &Path, specs_root: &Path) -> Result<()> {
     for (name, imported) in &generated.scenarios {
         super::write(&scenarios_root.join(name), imported)?;
     }
     let catalog = scenarios_root.join(CATALOG);
     std::fs::write(&catalog, &generated.catalog)
         .with_context(|| format!("writing {}", catalog.display()))?;
+    let wanted: BTreeSet<PathBuf> = generated
+        .specs
+        .iter()
+        .map(|(p, _)| specs_root.join(p))
+        .collect();
+    if specs_root.is_dir() {
+        remove_stale(specs_root, &wanted)?;
+    }
+    for (path, text) in &generated.specs {
+        let path = specs_root.join(path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating {}", parent.display()))?;
+        }
+        std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn remove_stale(dir: &Path, wanted: &BTreeSet<PathBuf>) -> Result<()> {
+    for entry in std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+        let path = entry?.path();
+        if path.is_dir() {
+            remove_stale(&path, wanted)?;
+        } else if path.extension().is_some_and(|e| e == "yaml") && !wanted.contains(&path) {
+            std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+        }
+    }
     Ok(())
 }

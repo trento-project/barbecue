@@ -599,9 +599,12 @@ fn the_import_spec_compares_the_payloads_on_a_collector_stack() {
     assert_eq!(spec.stack, barbecue::spec::model::StackKind::Collector);
     assert_eq!(spec.scenario_name(), "sap-system-java");
     match &spec.then[0].step {
-        barbecue::spec::model::Step::PayloadsMatch { fixture, types } => {
+        barbecue::spec::model::Step::PayloadsMatch {
+            fixtures, types, ..
+        } => {
+            assert_eq!(fixtures.len(), 1);
             assert_eq!(
-                fixture.canonicalize().unwrap(),
+                fixtures[0].canonicalize().unwrap(),
                 photofinish("sap-system-java").canonicalize().unwrap()
             );
             let mut wanted: Vec<String> = common_agent::HOST_LEVEL

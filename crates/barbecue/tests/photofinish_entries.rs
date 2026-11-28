@@ -16,7 +16,10 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
 }
 
 fn fixtures_root() -> PathBuf {
@@ -25,6 +28,10 @@ fn fixtures_root() -> PathBuf {
 
 fn scenarios_root() -> PathBuf {
     repo_root().join("scenarios/photofinish")
+}
+
+fn specs_root() -> PathBuf {
+    repo_root().join("specs/photofinish")
 }
 
 fn templates() -> PathBuf {
@@ -55,7 +62,8 @@ fn files_below(dir: &Path) -> BTreeSet<PathBuf> {
 /// The shipped scenarios and catalog are what the import writes now, and nothing more.
 #[test]
 fn the_shipped_files_are_a_fresh_import() {
-    let generated = photofinish::generate(&fixtures_root()).unwrap();
+    let generated =
+        photofinish::generate(&fixtures_root(), &specs_root(), &scenarios_root()).unwrap();
     let mut wanted = BTreeSet::new();
     for (name, imported) in &generated.scenarios {
         for (file, text) in [
@@ -79,6 +87,34 @@ fn the_shipped_files_are_a_fresh_import() {
     assert!(catalog == generated.catalog, "photofinish.yaml is stale");
     wanted.insert(PathBuf::from(photofinish::CATALOG));
     assert_eq!(files_below(&scenarios_root()), wanted);
+
+    let mut specs = BTreeSet::new();
+    for (path, text) in &generated.specs {
+        let shipped = std::fs::read_to_string(specs_root().join(path))
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        assert!(&shipped == text, "{} is stale", path.display());
+        specs.insert(path.clone());
+    }
+    assert_eq!(files_below(&specs_root()), specs);
+}
+
+/// Every spec of specs/photofinish loads: its steps fit its stack, and its fixture files and
+/// ids.yaml exist. Every entry with an action has its spec on its own landscape.
+#[test]
+fn every_photofinish_spec_loads() {
+    let mut names = BTreeSet::new();
+    for path in files_below(&specs_root()) {
+        let spec = barbecue::spec::model::Spec::load(&specs_root().join(&path))
+            .unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
+        let base = path.iter().next().unwrap().to_string_lossy().into_owned();
+        assert_eq!(spec.scenario, base, "{}", path.display());
+        names.insert(path.file_stem().unwrap().to_string_lossy().into_owned());
+    }
+    for (name, entry) in &catalog().entries {
+        if entry.action.is_some() {
+            assert!(names.contains(name), "no spec for {name}");
+        }
+    }
 }
 
 /// 82 entries: twelve load folders, seventy load files. One cannot come back.
@@ -270,6 +306,37 @@ async fn every_file_entry_comes_back_with_only_its_listed_differences() {
         eprintln!("entry {name} on {base}");
         check_entry(base, &[entry.action.as_deref().unwrap()], name, entry).await;
     }
+}
+
+/// The transitions of the specs: the first entry, its revert, then the second entry.
+#[tokio::test]
+async fn every_transition_comes_back_as_its_second_entry() {
+    let catalog = catalog();
+    let dir = specs_root().join("healthy-27-node-SAP-cluster");
+    let mut seen = 0;
+    for spec in std::fs::read_dir(&dir).unwrap() {
+        let path = spec.unwrap().path();
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let Some((from, to)) = stem.split_once("--to--") else {
+            continue;
+        };
+        let (a, b) = (entry(&catalog, from), entry(&catalog, to));
+        let revert = a.revert.as_deref().unwrap();
+        eprintln!("transition {from} to {to}");
+        check_entry(
+            &a.bases[0],
+            &[
+                a.action.as_deref().unwrap(),
+                revert,
+                b.action.as_deref().unwrap(),
+            ],
+            to,
+            b,
+        )
+        .await;
+        seen += 1;
+    }
+    assert_eq!(seen, 24, "{seen} transitions");
 }
 
 /// The model without `agent.running`: an entry starts the agents of its hosts, and its revert

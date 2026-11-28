@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry sap-systems-overview-GREEN
+# on a stack of healthy-27-node-SAP-cluster: after its action, the agents send the payloads of
+# the entry, apart from the differences that ids.yaml lists for it.
+name: "photofinish sap-systems-overview-GREEN"
+scenario: healthy-27-node-SAP-cluster
+stack: collector
+when:
+  - act: sap-systems-overview-GREEN
+then:
+  - payloads_match:
+      files:
+        - ../../../crates/barbecue/tests/fixtures/photofinish/healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_sap_system_discovery.json
+      ids: ../../../scenarios/photofinish/healthy-27-node-SAP-cluster/ids.yaml
+      entry: sap-systems-overview-GREEN
+      within: 120s

@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry host-vmhdbdev01-restore on a
+# stack of healthy-27-node-SAP-cluster: after its action, the agents send the payloads of the
+# entry, apart from the differences that ids.yaml lists for it.
+name: "photofinish host-vmhdbdev01-restore"
+scenario: healthy-27-node-SAP-cluster
+stack: collector
+when:
+  - act: host-vmhdbdev01-restore
+then:
+  - payloads_match:
+      files:
+        - ../../../crates/barbecue/tests/fixtures/photofinish/healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_host_discovery.json
+        - ../../../crates/barbecue/tests/fixtures/photofinish/healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_subscription_discovery.json
+        - ../../../crates/barbecue/tests/fixtures/photofinish/healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_cloud_discovery.json
+        - ../../../crates/barbecue/tests/fixtures/photofinish/healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery.json
+        - ../../../crates/barbecue/tests/fixtures/photofinish/healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery.json
+      ids: ../../../scenarios/photofinish/healthy-27-node-SAP-cluster/ids.yaml
+      entry: host-vmhdbdev01-restore
+      within: 120s

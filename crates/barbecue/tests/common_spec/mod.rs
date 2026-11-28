@@ -68,6 +68,8 @@ struct Inner {
     /// The agent of node02 starts paused (`agent.running: false` in the model after a reset),
     /// so web never sees node02.
     paused_node02: bool,
+    /// The host IDs that `DELETE /api/v1/hosts/<id>` deregistered: web lists them no more.
+    deregistered: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -111,6 +113,7 @@ impl Mock {
         let app = Router::new()
             .route("/api/session", post(session))
             .route("/api/v1/hosts", get(web_hosts))
+            .route("/api/v1/hosts/{id}", axum::routing::delete(web_deregister))
             .route("/api/v2/clusters", get(web_clusters))
             .route("/api/v1/databases", get(web_databases))
             .route("/api/v1/clusters/{id}/checks", post(web_post))
@@ -150,6 +153,9 @@ impl Mock {
     }
     pub fn pause_node02(&self) {
         self.with(|i| i.paused_node02 = true);
+    }
+    pub fn deregistered(&self) -> Vec<String> {
+        self.with(|i| i.deregistered.clone())
     }
     pub fn add_stale(&self, salt: &str, health: &str) {
         self.with(|i| i.known.push((salt.into(), health.into())));
@@ -318,12 +324,14 @@ async fn web_hosts(State(i): Shared, headers: HeaderMap) -> Response {
         i.calls.push(call);
     }
     let paused = i.paused_node02;
+    let deregistered = i.deregistered.clone();
     let hosts: Vec<Value> = known(&i)
         .iter()
         .flat_map(|(salt, health)| {
             hosts_of(salt)
                 .into_iter()
                 .filter(move |h| !(paused && h.name == "node02"))
+                .filter(|h| !deregistered.contains(&h.agent_id))
                 .map(move |h| {
                 json!({
                     "id": h.agent_id,
@@ -336,6 +344,14 @@ async fn web_hosts(State(i): Shared, headers: HeaderMap) -> Response {
         })
         .collect();
     Json(hosts).into_response()
+}
+
+async fn web_deregister(State(i): Shared, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    i.lock().unwrap().deregistered.push(id);
+    axum::http::StatusCode::NO_CONTENT.into_response()
 }
 
 async fn web_clusters(State(i): Shared, headers: HeaderMap) -> Response {

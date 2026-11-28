@@ -64,6 +64,45 @@ async fn a_server_spec_resets_with_salted_identities_unless_it_says_fixed() {
     assert_eq!(identities, [json!("salted"), json!("fixed")]);
 }
 
+/// `deregister_host` deletes a host of the spec in web, `host_deregistered` waits until web
+/// lists it no more, as a photofinish restore entry expects before it runs.
+#[tokio::test]
+async fn a_host_deregisters_through_the_web_api() {
+    let mock = Mock::start().await;
+    let text = spec(
+        "Deregister",
+        TWO_HOSTS_UP,
+        "  - deregister_host: node02\n",
+        "  - host_deregistered: { name: node02, within: 2s, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{:?}", report.specs[0].steps);
+    let node02 = agent_id(&machine_id("deregister", "node02"));
+    assert_eq!(mock.deregistered(), [node02]);
+}
+
+/// A host that web still lists fails `host_deregistered`.
+#[tokio::test]
+async fn a_registered_host_fails_host_deregistered() {
+    let mock = Mock::start().await;
+    let text = spec(
+        "Still there",
+        TWO_HOSTS_UP,
+        "",
+        "  - host_deregistered: { name: node02, within: 200ms, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 1, "{:?}", report.specs[0].steps);
+    let message = report.specs[0]
+        .steps
+        .last()
+        .unwrap()
+        .message
+        .clone()
+        .unwrap();
+    assert!(message.contains("node02"), "{message}");
+}
+
 /// A paused agent (the hosts of demo) never registers: the setup waits for the others.
 #[tokio::test]
 async fn setup_does_not_wait_for_a_paused_agent() {
