@@ -209,7 +209,8 @@ fn gcp_without_metadata_is_not_reproducible() {
     );
     assert_eq!(host["cloud"], json!({"provider": "gcp"}));
     assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].path, "$.Metadata");
+    // The agent sends no cloud payload at all: the note is on the whole payload.
+    assert_eq!(notes[0].path, "$");
 }
 
 #[test]
@@ -313,6 +314,7 @@ fn a_folder_becomes_one_host_with_its_sections_in_a_fixed_order() {
         [
             "name",
             "ip",
+            "machine_id",
             "sap_instances",
             "agent",
             "hardware",

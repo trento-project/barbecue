@@ -96,6 +96,7 @@ fn every_base_folder_has_a_fresh_import_under_scenarios_photofinish() {
             ("scenario.yaml", &imported.scenario),
             ("actions.yaml", &imported.actions),
             ("tui.yaml", &imported.tui),
+            ("ids.yaml", &imported.ids),
         ] {
             let shipped = std::fs::read_to_string(scenario_dir(dir).join(file)).unwrap();
             assert_eq!(

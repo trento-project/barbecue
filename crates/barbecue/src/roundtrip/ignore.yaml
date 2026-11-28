@@ -26,25 +26,31 @@
 #   3.2.0 sends `DBAddress: ""` where 2.1.0 fixtures have no key. A text against "" is a
 #   difference.
 
-# Values the comparison skips, with everything below them.
+# Values the comparison skips, with everything below them. A rule with `mapped: true` is an
+# ID that the ids.yaml of an imported scenario maps: a comparison with that map compares it.
 ignore:
   - discovery_type: host_discovery
     path: $.agent_version
     reason: The agent under test is 3.2.0. The fixtures name the agent that recorded them.
   - discovery_type: ha_cluster_discovery
     path: $.Id
+    mapped: true
     reason: >-
       The MD5 of /etc/corosync/authkey (getCorosyncAuthkeyMd5,
-      internal/core/cluster/cluster.go). The authkey derives from the scenario salt, and no
-      authkey with a given MD5 can be found.
+      internal/core/cluster/cluster.go). No authkey with a given MD5 can be found. An
+      imported scenario pins its authkey, and its ids.yaml maps the fixture Id to the Id that
+      the fake cluster sends: with that map the Ids compare.
   - discovery_type: ha_cluster_discovery
     path: $.Crmmon.Summary.LastChange.Time
     reason: A timestamp, the last CIB change that crm_mon reports.
   - discovery_type: sap_system_discovery
     path: $[*].Id
+    mapped: true
     reason: >-
       The MD5 of the HANA landscape id, of the sappfpar output or of /etc/machine-id
-      (detectSystemID, internal/core/sapsystem/sapsystem.go). An MD5 is not reversible.
+      (detectSystemID, internal/core/sapsystem/sapsystem.go). An MD5 is not reversible. An
+      imported scenario pins those inputs, and its ids.yaml maps each fixture Id to the Id
+      that the fake host sends: with that map the Ids compare.
   - discovery_type: sap_system_discovery
     path: $[*].Instances[*].SAPControl.Processes[*].starttime
     reason: A timestamp, when SAPControl says the process started.

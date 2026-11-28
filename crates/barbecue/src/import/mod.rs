@@ -11,6 +11,7 @@
 mod cloud;
 mod cluster;
 mod host;
+mod ids;
 mod packages;
 mod sap;
 
@@ -51,6 +52,7 @@ const FIRST_HOST_IP: [u8; 4] = [172, 31, 0, 11];
 const HOST_KEYS: &[&str] = &[
     "name",
     "ip",
+    "machine_id",
     "sap_instances",
     "agent",
     "hardware",
@@ -67,12 +69,14 @@ const HOST_KEYS: &[&str] = &[
 const SPDX: &str =
     "# SPDX-FileCopyrightText: SUSE LLC\n# SPDX-License-Identifier: GPL-3.0-or-later\n";
 
-/// The three files of an imported scenario folder.
+/// The files of an imported scenario folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Imported {
     pub scenario: String,
     pub actions: String,
     pub tui: String,
+    /// `ids.yaml`: the fixture IDs, the IDs of the fake hosts, and the expected differences.
+    pub ids: String,
 }
 
 /// Values that agent 3.2.0 derives with MD5 from inputs that no payload carries. The
@@ -81,8 +85,8 @@ const NOT_INVERTIBLE: &[(&str, &str)] = &[
     (
         "ha_cluster_discovery",
         "$.Id: the MD5 of /etc/corosync/authkey (internal/core/cluster/cluster.go). The nodes \
-         of one fixture cluster share one model cluster, so they share one authkey and one Id, \
-         which the loader derives from the cluster name and the salt.",
+         of one fixture cluster share one model cluster and one authkey, which holds the \
+         fixture Id as text (authkey_hex), so the fake cluster sends the MD5 of the fixture Id.",
     ),
     (
         "sap_system_discovery",
@@ -96,6 +100,14 @@ const NOT_INVERTIBLE: &[(&str, &str)] = &[
          eight profile values of DEFAULT.PFL; the Ids that it does not give are listed below.",
     ),
 ];
+
+/// The pinned machine ID of an imported host: its fixture agent ID without the dashes. The
+/// agent ID itself comes from `agent.force_id`; the machine ID is what the agent hashes for
+/// the ID of a diagnostics agent system (sapsystem.go getUniqueIDDiagnostics), so it is a
+/// constant of the scenario too.
+pub fn machine_id(agent_id: &str) -> String {
+    agent_id.chars().filter(|c| *c != '-').collect()
+}
 
 /// A fixture that this import does not map yet.
 struct Skipped {
@@ -167,6 +179,7 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
         );
         let mut host = mapped.host;
         host.insert("ip".into(), json!(ip));
+        host.insert("machine_id".into(), json!(machine_id(&fixture.agent_id)));
         let agent = host
             .entry("agent")
             .or_insert_with(|| json!({}))
@@ -314,6 +327,11 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
         header(source, &types, &skipped, &notes),
         serde_yaml_ng::to_string(&model)?
     );
+    let json_model = json!({ "name": name, "hosts": hosts, "clusters": clusters.clusters });
+    let mut tables = ids::IdTables::default();
+    tables.add(fixtures, &json_model)?;
+    let host_notes: Vec<ids::HostNote> = notes.iter().map(NoteLine::host_note).collect();
+    let id_map = tables.into_ids(name, ids::expected_of(&host_notes), BTreeMap::new())?;
     Ok(Imported {
         scenario,
         actions: format!(
@@ -321,6 +339,7 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
              # `barbecue import` writes none yet.\n"
         ),
         tui: tui_rows(&hosts)?,
+        ids: ids::ids_yaml(&id_map)?,
     })
 }
 
@@ -366,6 +385,7 @@ fn ordered(mut host: Map<String, Value>) -> Result<Mapping> {
 /// then the large trees and lists. Other keys follow in name order.
 const KEY_ORDER: &[&str] = &[
     "name",
+    "authkey_hex",
     "sid",
     "tag",
     "attrs",
@@ -421,10 +441,12 @@ fn in_key_order(value: serde_yaml_ng::Value) -> serde_yaml_ng::Value {
     }
 }
 
-/// A note of one host and discovery type, for the header.
+/// A note of one host and discovery type, for the header and `ids.yaml`.
 struct NoteLine {
+    host: String,
     discovery_type: String,
     path: String,
+    reason: String,
     text: String,
 }
 
@@ -432,11 +454,24 @@ fn note_lines(host: &str, discovery_type: &str, notes: &[Note]) -> Vec<NoteLine>
     notes
         .iter()
         .map(|n| NoteLine {
+            host: host.to_string(),
             discovery_type: discovery_type.to_string(),
             path: n.path.clone(),
+            reason: n.reason.clone(),
             text: format!("{host} {discovery_type} {}: {}", n.path, n.reason),
         })
         .collect()
+}
+
+impl NoteLine {
+    fn host_note(&self) -> ids::HostNote {
+        ids::HostNote {
+            host: self.host.clone(),
+            discovery_type: self.discovery_type.clone(),
+            path: self.path.clone(),
+            reason: self.reason.clone(),
+        }
+    }
 }
 
 /// Comment lines of at most about 96 columns: `first` starts the first line, `rest` the
@@ -492,32 +527,56 @@ fn header(source: &str, types: &[&str], skipped: &[Skipped], notes: &[NoteLine])
         "#",
         "#",
     ));
+    out.push_str("#\n");
+    out.push_str(&comment(
+        "The identities are fixed: the scenario pins every value that the agent hashes into an \
+         ID (agent.force_id and machine_id of each host, authkey_hex of each cluster, the \
+         landscape_id and the profile of each SAP system), so the salt of a spec run changes \
+         none of them. ids.yaml maps each fixture ID to the ID that the fake hosts send and \
+         web shows, and lists the differences that the round-trip expects.",
+        "#",
+        "#",
+    ));
     if !skipped.is_empty() {
         out.push_str("#\n# TODO: payloads of a type that this import does not know:\n");
         for s in skipped {
             out.push_str(&format!("# - {} ({})\n", s.file, s.discovery_type));
         }
     }
-    // A note on a path that the round-trip ignores is not a difference.
+    // A note on a path that the round-trip ignores is not a difference, and neither is one on
+    // an ID that ids.yaml maps.
     let rules = roundtrip::Rules::shipped();
     let (ignored, differences): (Vec<&NoteLine>, Vec<&NoteLine>) = notes
         .iter()
+        .filter(|n| n.path != "$")
         .partition(|n| rules.ignores(&n.discovery_type, &n.path));
+    let (mapped, ignored): (Vec<&NoteLine>, Vec<&NoteLine>) = ignored
+        .into_iter()
+        .partition(|n| !rules.ignores_unmapped(&n.discovery_type, &n.path));
     let derived: Vec<String> = NOT_INVERTIBLE
         .iter()
         .filter(|(t, _)| types.contains(t))
         .map(|(t, text)| format!("{t} {text}"))
-        .chain(ignored.iter().map(|n| n.text.clone()))
+        .chain(mapped.iter().map(|n| n.text.clone()))
         .collect();
     if !derived.is_empty() {
-        out.push_str("#\n# Not invertible, so the round-trip ignores them (ignore.yaml):\n");
+        out.push_str(
+            "#\n# Not invertible, so ids.yaml maps them and the round-trip compares them through it:\n",
+        );
         for line in &derived {
             out.push_str(&note_comment(line));
         }
     }
-    if !differences.is_empty() {
-        out.push_str("#\n# Not reproducible, so the round-trip shows these differences:\n");
-        for note in differences {
+    if !ignored.is_empty() {
+        out.push_str("#\n# Ignored by the round-trip (ignore.yaml):\n");
+        for note in ignored {
+            out.push_str(&note_comment(&note.text));
+        }
+    }
+    let absent: Vec<&NoteLine> = notes.iter().filter(|n| n.path == "$").collect();
+    if !differences.is_empty() || !absent.is_empty() {
+        out.push_str("#\n# Not reproducible, so ids.yaml lists them as expected differences:\n");
+        for note in absent.into_iter().chain(differences) {
             out.push_str(&note_comment(&note.text));
         }
     }
@@ -550,13 +609,14 @@ fn tui_rows(hosts: &[Map<String, Value>]) -> Result<String> {
     Ok(out)
 }
 
-/// Writes the three files into `out`, which may exist.
+/// Writes the files into `out`, which may exist.
 pub fn write(out: &Path, imported: &Imported) -> Result<()> {
     std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
     for (file, text) in [
         ("scenario.yaml", &imported.scenario),
         ("actions.yaml", &imported.actions),
         ("tui.yaml", &imported.tui),
+        ("ids.yaml", &imported.ids),
     ] {
         let path = out.join(file);
         std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;

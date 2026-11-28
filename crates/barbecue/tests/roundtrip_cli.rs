@@ -328,3 +328,79 @@ async fn types_limit_the_comparison() {
         stderr(&typo)
     );
 }
+
+/// The `ids.yaml` beside the scenario of the stack sets what the round-trip expects: a listed
+/// difference passes. `--entry` picks the list of one photofinish entry.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_ids_yaml_of_the_scenario_lists_the_expected_differences() {
+    let stack = Stack::start().await;
+    let ids = r#"
+scenario: angi
+expected:
+  - host: vmangi01
+    discovery_type: host_discovery
+    path: $.os_version
+    reason: the image says 16.0
+entries:
+  an-entry:
+    - host: vmangi02
+      discovery_type: host_discovery
+      path: $.os_version
+      reason: another list
+"#;
+    fs::write(stack.workdir.path().join("scenarios/angi/ids.yaml"), ids).unwrap();
+    for (host, agent) in [
+        ("vmangi01", "851a4dd3-9693-44c3-a40b-b32d22872e74"),
+        ("vmangi02", "4b67842f-ccf7-46a4-a344-9e918648b117"),
+    ] {
+        let mut fixture: Value = serde_json::from_str(
+            &fs::read_to_string(fixture_dir().join(format!("{agent}_host_discovery.json")))
+                .unwrap(),
+        )
+        .unwrap();
+        if host == "vmangi01" {
+            fixture["payload"]["os_version"] = json!("16.0");
+        }
+        stack
+            .post(host, "host_discovery", &fixture["payload"])
+            .await;
+    }
+    let base = stack
+        .roundtrip(&["--types", "host_discovery", "--wait", "5s"])
+        .await;
+    assert_eq!(
+        base.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&base),
+        stderr(&base)
+    );
+    assert!(
+        stdout(&base).contains("vmangi01 host_discovery: equal, 1 expected difference"),
+        "{}",
+        stdout(&base)
+    );
+    let entry = stack
+        .roundtrip(&[
+            "--types",
+            "host_discovery",
+            "--wait",
+            "5s",
+            "--entry",
+            "an-entry",
+        ])
+        .await;
+    assert_eq!(entry.status.code(), Some(1), "{}", stdout(&entry));
+    let unknown = stack
+        .roundtrip(&[
+            "--types",
+            "host_discovery",
+            "--wait",
+            "5s",
+            "--entry",
+            "nope",
+        ])
+        .await;
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(stderr(&unknown).contains("nope"), "{}", stderr(&unknown));
+}

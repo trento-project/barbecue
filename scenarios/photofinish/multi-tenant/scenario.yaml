@@ -8,7 +8,13 @@
 # 3.2.0 reads. `barbecue roundtrip --fixture <folder>` compares the payloads of the real agent
 # with the fixtures.
 #
-# Not invertible, so the round-trip ignores them (ignore.yaml):
+# The identities are fixed: the scenario pins every value that the agent hashes into an ID
+# (agent.force_id and machine_id of each host, authkey_hex of each cluster, the landscape_id and
+# the profile of each SAP system), so the salt of a spec run changes none of them. ids.yaml maps
+# each fixture ID to the ID that the fake hosts send and web shows, and lists the differences
+# that the round-trip expects.
+#
+# Not invertible, so ids.yaml maps them and the round-trip compares them through it:
 # - sap_system_discovery $[*].Id of a database: the MD5 of the landscape id in nameserver.ini
 #  (internal/core/sapsystem/sapsystem.go getUniqueIDHana). The import writes the fixture Id as
 #  the landscape id, so the hosts of one database share one Id.
@@ -24,6 +30,7 @@ name: multi-tenant
 hosts:
 - name: hanadb3
   ip: 172.31.0.11
+  machine_id: 544cbc99c8564b0a88cfe6b8db4606f6
   sap_instances:
   - '03'
   agent:
@@ -429,6 +436,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/HN1/HDB03/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HN1/HDB03/exe/sapstartsrv pf=/usr/sap/HN1/SYS/profile/HN1_HDB03_hanadb3 -D -u hn1adm
 - name: vmnwhso01
   ip: 172.31.0.12
+  machine_id: c0ecf7d1bdd34c29b768cfb97efcc585
   sap_instances:
   - '20'
   - '21'
@@ -916,6 +924,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NW1/D20/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NW1/D20/exe/sapstartsrv pf=/usr/sap/NW1/SYS/profile/NW1_D20_hsonw01 -D -u nw1adm
 - name: hanadb2
   ip: 172.31.0.13
+  machine_id: e0564d66be9e47639917655af1bb4b58
   sap_instances:
   - '03'
   agent:
@@ -1328,6 +1337,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/HN1/HDB03/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HN1/HDB03/exe/sapstartsrv pf=/usr/sap/HN1/SYS/profile/HN1_HDB03_hanadb2 -D -u hn1adm
 - name: vmnwhso02
   ip: 172.31.0.14
+  machine_id: edf755fdabc74883af818b06d836db37
   sap_instances:
   - '00'
   - '01'
@@ -1815,6 +1825,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NW2/D00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NW2/D00/exe/sapstartsrv pf=/usr/sap/NW2/SYS/profile/NW2_D00_hsonw02 -D -u nw2adm
 - name: hanadb1
   ip: 172.31.0.15
+  machine_id: f7a8969bdb9e4162b82ad5cfafe1c4e9
   sap_instances:
   - '03'
   agent:

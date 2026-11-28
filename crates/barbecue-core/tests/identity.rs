@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use barbecue_core::identity::{
-    agent_id, authkey, cluster_id, landscape_id, machine_id, web_cluster_id,
+    agent_id, authkey, cluster_id, landscape_id, machine_id, web_cluster_id, web_id,
+    web_sap_system_id,
 };
 use uuid::Uuid;
 
@@ -79,4 +80,31 @@ fn web_cluster_id_is_the_uuid_web_stores_for_the_authkey() {
     // stack, and the same value computed independently with Python uuid.uuid5.
     let key = authkey("hana-scale-up", "hana_cluster");
     assert_eq!(web_cluster_id(&key), "17a7ffc5-758f-5e8b-a3ed-13f63b9cd15f");
+}
+
+/// Web 3.2.0 keys a cluster and a database by uuid5 of the payload Id in the agent namespace
+/// (cluster_policy.ex generate_cluster_id, sap_system_policy.ex RegisterDatabaseInstance).
+/// The values are those of the web e2e fixtures for healthy-27 hana_cluster_1 and HDD.
+#[test]
+fn web_id_is_uuid5_of_the_payload_id() {
+    assert_eq!(
+        web_id("04b8f8c21f9fd8991224478e8c4362f8"),
+        "7965f822-0254-5858-abca-f6e8b4c27714"
+    );
+    assert_eq!(
+        web_id("fd44c254ccb14331e54015c720c7a1f2"),
+        "f534a4ad-cef7-5234-b196-e67082ffb50c"
+    );
+}
+
+/// A SAP system: uuid5 of the tenant in the namespace of its database ID
+/// (enrich_register_application_instance.ex). NWD on HDD of healthy-27, from the web e2e
+/// fixtures.
+#[test]
+fn web_sap_system_id_is_uuid5_of_the_tenant_below_the_database() {
+    assert_eq!(
+        web_sap_system_id("f534a4ad-cef7-5234-b196-e67082ffb50c", "HDD").as_deref(),
+        Some("67b247e4-ab5b-5094-993a-a4fd70d0e8d1")
+    );
+    assert_eq!(web_sap_system_id("not a uuid", "HDD"), None);
 }

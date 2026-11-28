@@ -48,3 +48,20 @@ pub fn cluster_id(authkey: &[u8]) -> String {
 pub fn web_cluster_id(authkey: &[u8]) -> String {
     agent_id(&cluster_id(authkey))
 }
+
+/// The ID web stores for a payload `Id` of a cluster or a HANA database: UUIDv5 of it in the
+/// agent namespace. Sources: web 3.2.0 `cluster_policy.ex` (`generate_cluster_id`) and
+/// `sap_system_policy.ex` (`database_id: UUID.uuid5(@uuid_namespace, id)`, line 113).
+pub fn web_id(payload_id: &str) -> String {
+    Uuid::new_v5(&AGENT_NAMESPACE, payload_id.as_bytes()).to_string()
+}
+
+/// The ID web stores for a SAP system: UUIDv5 of its tenant in the namespace of the web ID of
+/// its database. Source: web 3.2.0
+/// `lib/trento/infrastructure/commanded/middleware/enrich_register_application_instance.ex`
+/// (`sap_system_id: UUID.uuid5(database_id, tenant)`). `None` when the database ID is not a
+/// UUID.
+pub fn web_sap_system_id(web_database_id: &str, tenant: &str) -> Option<String> {
+    let namespace = Uuid::parse_str(web_database_id).ok()?;
+    Some(Uuid::new_v5(&namespace, tenant.as_bytes()).to_string())
+}

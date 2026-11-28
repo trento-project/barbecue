@@ -6,9 +6,13 @@
 //!
 //! Exit code 0: no differences. 1: differences. 2: a setup or infrastructure error (the
 //! fixture folder, the stack, or a payload that never arrived).
+//!
+//! An imported scenario has an `ids.yaml` beside `scenario.yaml`. The round-trip reads it by
+//! default: the fixture IDs map to the IDs of the fake hosts and compare, a difference that
+//! it lists passes, and a payload that it lists as absent is not waited for.
 
 use super::{ProjectArg, print_json, progress};
-use crate::roundtrip::{self, Rules};
+use crate::roundtrip::{self, Expectations, Rules};
 use crate::stack::StackDir;
 use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
@@ -30,6 +34,14 @@ pub struct RoundtripArgs {
     /// `host_discovery,cloud_discovery`. All types by default.
     #[arg(long, value_delimiter = ',')]
     pub types: Vec<String>,
+    /// The `ids.yaml` with the ID map and the expected differences. Defaults to the one
+    /// beside the scenario of the stack, when it has one.
+    #[arg(long)]
+    pub ids: Option<PathBuf>,
+    /// Expect the differences of this photofinish entry (`entries` in `ids.yaml`) instead of
+    /// those of the base folder.
+    #[arg(long)]
+    pub entry: Option<String>,
     /// Print the report as one JSON document.
     #[arg(long)]
     pub json: bool,
@@ -54,17 +66,32 @@ pub async fn run(args: RoundtripArgs) -> Result<i32> {
     roundtrip::check_types(&args.types)?;
     let fixtures = roundtrip::load_fixtures(&args.fixture)?;
     let stack = StackDir::open(&args.project.project)?;
+    let info = stack.read_info()?;
     // Only the controller of a collector stack receives the payloads: elsewhere they go to
     // web, and the wait could only time out.
     ensure!(
-        stack.read_info()?.collector,
+        info.collector,
         "stack {:?} is not in collector mode, so its controller holds no payloads; start it with `barbecue up --collector`",
         args.project.project
     );
+    let ids = args
+        .ids
+        .clone()
+        .or_else(|| Some(info.scenario.join("ids.yaml")).filter(|p| p.is_file()));
+    let expectations = match &ids {
+        Some(path) => {
+            progress(format!("expecting the differences of {}", path.display()));
+            Expectations::load(path, args.entry.as_deref())?
+        }
+        None if args.entry.is_some() => {
+            bail!("--entry needs an ids.yaml: the scenario has none, pass --ids")
+        }
+        None => Expectations::default(),
+    };
     let controller = stack.controller()?;
     let hosts = controller.hosts().await?;
     let mapping = roundtrip::map_types_to_hosts(&fixtures, &hosts, &args.types)?;
-    let wanted = roundtrip::wanted(&mapping);
+    let wanted = roundtrip::wanted_expecting(&mapping, &expectations);
 
     progress(format!(
         "waiting for {} payloads of {} hosts",
@@ -96,12 +123,13 @@ pub async fn run(args: RoundtripArgs) -> Result<i32> {
         tokio::time::sleep(Duration::from_secs(1)).await;
     };
 
-    let report = roundtrip::compare_types(
+    let report = roundtrip::compare_expecting(
         &Rules::shipped(),
         &fixtures,
         &args.types,
         &hosts,
         &collected,
+        &expectations,
     )?;
     if args.json {
         print_json(&report)?;

@@ -8,7 +8,13 @@
 # 3.2.0 reads. `barbecue roundtrip --fixture <folder>` compares the payloads of the real agent
 # with the fixtures.
 #
-# Not invertible, so the round-trip ignores them (ignore.yaml):
+# The identities are fixed: the scenario pins every value that the agent hashes into an ID
+# (agent.force_id and machine_id of each host, authkey_hex of each cluster, the landscape_id and
+# the profile of each SAP system), so the salt of a spec run changes none of them. ids.yaml maps
+# each fixture ID to the ID that the fake hosts send and web shows, and lists the differences
+# that the round-trip expects.
+#
+# Not invertible, so ids.yaml maps them and the round-trip compares them through it:
 # - sap_system_discovery $[*].Id of a database: the MD5 of the landscape id in nameserver.ini
 #  (internal/core/sapsystem/sapsystem.go getUniqueIDHana). The import writes the fixture Id as
 #  the landscape id, so the hosts of one database share one Id.
@@ -16,7 +22,7 @@
 #  prints the eight profile values of DEFAULT.PFL; the Ids that it does not give are listed
 #  below.
 #
-# Not reproducible, so the round-trip shows these differences:
+# Not reproducible, so ids.yaml lists them as expected differences:
 # - trento-vmnetweaver01 host_discovery $.ip_addresses: fakehost puts every address on eth0,
 #  where the kernel lists an address of a subnet that has one already (a secondary) after the
 #  others, and the IPv6 addresses after the IPv4 ones; the fixture host had more interfaces
@@ -25,6 +31,7 @@ name: single-hana-single-app
 hosts:
 - name: trento-hana01
   ip: 172.31.0.11
+  machine_id: c4914bd4efa3553a9a52e9b562e210e5
   sap_instances:
   - '00'
   agent:
@@ -307,6 +314,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/PRD/HDB00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/PRD/HDB00/exe/sapstartsrv pf=/usr/sap/PRD/SYS/profile/PRD_HDB00_trento-hana01 -D -u prdadm
 - name: trento-vmnetweaver01
   ip: 172.31.0.12
+  machine_id: e77ab524c4e45381bb595af8639d52a4
   sap_instances:
   - '00'
   - '01'

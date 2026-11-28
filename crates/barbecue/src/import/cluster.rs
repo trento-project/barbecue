@@ -622,9 +622,16 @@ fn agent_provider(model_provider: &str) -> &str {
     }
 }
 
+/// The pinned authkey of a model cluster: the fixture `Id` as text. The agent reports the MD5
+/// of the authkey file (cluster.go getCorosyncAuthkeyMd5), so the fake cluster sends the MD5
+/// of the fixture `Id`: a constant of the scenario, whatever the salt.
+pub fn authkey_hex(fixture_id: &str) -> String {
+    fixture_id.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Groups the payloads by cluster `Id` into model clusters. The `Id` is the MD5 of the
 /// authkey (not invertible): the nodes of one model cluster share one authkey, which the
-/// loader derives from the cluster name and the salt.
+/// import pins to the fixture `Id` ([`authkey_hex`]).
 ///
 /// The trees, the state and SBD come from the first online node. Another node gets its own
 /// CIB, crm_mon or state in `per_node` when its payload differs there, and `per_node.<host>
@@ -678,6 +685,7 @@ pub fn import_clusters(nodes: &[NodePayload]) -> Clusters {
 
         let mut cluster = Map::new();
         cluster.insert("name".into(), json!(name));
+        cluster.insert("authkey_hex".into(), json!(authkey_hex(&id)));
         cluster.insert(
             "nodes".into(),
             members.iter().map(|m| json!(m.host)).collect(),

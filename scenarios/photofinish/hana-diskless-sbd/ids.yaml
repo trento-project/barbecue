@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import`. Import again rather than edit it by hand.
+#
+# The identities of scenario hana-diskless-sbd. The scenario pins every value that agent 3.2.0 hashes
+# into an ID, so these IDs are constants: the salt of a spec run changes none of them.
+#
+# - replace: each web-visible ID of the photofinish fixtures, and the ID that web shows for
+#   the fake hosts. A web e2e test written against photofinish moves to barbecue with this
+#   search and replace. Host IDs are equal and not listed: the fake agents force them.
+# - hosts, clusters, databases, sap_systems: each ID as the payload carries it (fixture_id,
+#   id) and as web stores it (fixture_web_id, web_id). A cluster or database payload Id is
+#   the MD5 of the authkey or the landscape id, which hold the fixture Id, so the fake one
+#   is the MD5 of the fixture Id. Web keys a SAP system by its tenant below its database.
+# - expected: the payload differences of the base folder that the round-trip expects.
+#   `absent: true` is a payload that agent 3.2.0 never sends. entries.<entry>: the same for
+#   the files of one photofinish entry. A listed difference passes, an unlisted one fails.
+#   The rules of crates/barbecue/src/roundtrip/ignore.yaml apply as well: agent_version,
+#   timestamps and the addresses of the stack.
+
+scenario: hana-diskless-sbd
+replace:
+  b7926d18-1963-5251-918c-3d659625b48b: cf606e64-d7be-50d3-9ec3-8f693e8e53df
+  be02b772-eaa8-5d7d-a5a7-a576558f79bd: d3d04d97-07eb-57da-a206-7fee9db394be
+hosts:
+- name: vmh3shdb01
+  id: 0f6e6491-21f2-495e-9f2d-bc50b872efaf
+- name: vmh3shdb03
+  id: 43dcb497-2652-4254-b53a-3ff1d3b2a0ff
+- name: vmh3shdb02
+  id: 5f2632a9-7b18-4c37-955a-fe16cadaaef4
+clusters:
+- name: hana_diskless_sbd
+  fixture_id: a7b8d04c312f0323cc3c0e73770d54be
+  id: 345e175ef767d5425b2d845e3a14b13d
+  fixture_web_id: be02b772-eaa8-5d7d-a5a7-a576558f79bd
+  web_id: d3d04d97-07eb-57da-a206-7fee9db394be
+databases:
+- sid: H3S
+  fixture_id: ed918c768becd0dfc8218c233e1ae964
+  id: 42fd504eba5b620ab5c172900f2ae1b3
+  fixture_web_id: b7926d18-1963-5251-918c-3d659625b48b
+  web_id: cf606e64-d7be-50d3-9ec3-8f693e8e53df

@@ -335,7 +335,14 @@ fn nested_maps_keep_their_names_first_and_their_trees_last() {
     assert_eq!(
         keys(&yaml["clusters"][0]),
         [
-            "name", "nodes", "corosync", "state", "sbd", "cib", "crm_mon"
+            "name",
+            "authkey_hex",
+            "nodes",
+            "corosync",
+            "state",
+            "sbd",
+            "cib",
+            "crm_mon"
         ]
     );
     assert_eq!(

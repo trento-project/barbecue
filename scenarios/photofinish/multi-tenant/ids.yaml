@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import`. Import again rather than edit it by hand.
+#
+# The identities of scenario multi-tenant. The scenario pins every value that agent 3.2.0 hashes
+# into an ID, so these IDs are constants: the salt of a spec run changes none of them.
+#
+# - replace: each web-visible ID of the photofinish fixtures, and the ID that web shows for
+#   the fake hosts. A web e2e test written against photofinish moves to barbecue with this
+#   search and replace. Host IDs are equal and not listed: the fake agents force them.
+# - hosts, clusters, databases, sap_systems: each ID as the payload carries it (fixture_id,
+#   id) and as web stores it (fixture_web_id, web_id). A cluster or database payload Id is
+#   the MD5 of the authkey or the landscape id, which hold the fixture Id, so the fake one
+#   is the MD5 of the fixture Id. Web keys a SAP system by its tenant below its database.
+# - expected: the payload differences of the base folder that the round-trip expects.
+#   `absent: true` is a payload that agent 3.2.0 never sends. entries.<entry>: the same for
+#   the files of one photofinish entry. A listed difference passes, an unlisted one fails.
+#   The rules of crates/barbecue/src/roundtrip/ignore.yaml apply as well: agent_version,
+#   timestamps and the addresses of the stack.
+
+scenario: multi-tenant
+replace:
+  38b6e21e-c93c-58ae-8535-4c212444c781: 686f07b1-7f83-5d7b-8081-470e98adaf09
+  4431895a-870d-5ed4-a504-bad8d0bb4d04: ed97a0ef-f961-5b09-bf15-f59a01c13b57
+  99a0cb5f-a4e4-5b25-b4d9-af0dea659775: 4ff66b25-a859-5917-99d7-faa28e12a6ae
+hosts:
+- name: hanadb3
+  id: 544cbc99-c856-4b0a-88cf-e6b8db4606f6
+- name: vmnwhso01
+  id: c0ecf7d1-bdd3-4c29-b768-cfb97efcc585
+- name: hanadb2
+  id: e0564d66-be9e-4763-9917-655af1bb4b58
+- name: vmnwhso02
+  id: edf755fd-abc7-4883-af81-8b06d836db37
+- name: hanadb1
+  id: f7a8969b-db9e-4162-b82a-d5cfafe1c4e9
+databases:
+- sid: HN1
+  fixture_id: c0725f6b267f4216ba03be128ce08b27
+  id: 7131d64a8896a216c159553d367941a2
+  fixture_web_id: 38b6e21e-c93c-58ae-8535-4c212444c781
+  web_id: 686f07b1-7f83-5d7b-8081-470e98adaf09
+sap_systems:
+- sid: NW1
+  fixture_id: c6142334be9e40b3b7e92b4a1f68f220
+  id: 34fe0fd80c4510ecc2c84c5a15b62c72
+  tenant: DB1
+  database: HN1
+  fixture_web_id: 99a0cb5f-a4e4-5b25-b4d9-af0dea659775
+  web_id: 4ff66b25-a859-5917-99d7-faa28e12a6ae
+- sid: NW2
+  fixture_id: 5cb3affeab2d41ae8bbf5abc4482642b
+  id: bb3394b34ce646152ef5162da5d7a7ea
+  tenant: DB2
+  database: HN1
+  fixture_web_id: 4431895a-870d-5ed4-a504-bad8d0bb4d04
+  web_id: ed97a0ef-f961-5b09-bf15-f59a01c13b57

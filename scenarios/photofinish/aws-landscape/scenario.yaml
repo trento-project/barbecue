@@ -8,11 +8,17 @@
 # 3.2.0 reads. `barbecue roundtrip --fixture <folder>` compares the payloads of the real agent
 # with the fixtures.
 #
-# Not invertible, so the round-trip ignores them (ignore.yaml):
+# The identities are fixed: the scenario pins every value that the agent hashes into an ID
+# (agent.force_id and machine_id of each host, authkey_hex of each cluster, the landscape_id and
+# the profile of each SAP system), so the salt of a spec run changes none of them. ids.yaml maps
+# each fixture ID to the ID that the fake hosts send and web shows, and lists the differences
+# that the round-trip expects.
+#
+# Not invertible, so ids.yaml maps them and the round-trip compares them through it:
 # - ha_cluster_discovery $.Id: the MD5 of /etc/corosync/authkey
-#  (internal/core/cluster/cluster.go). The nodes of one fixture cluster share one model cluster,
-#  so they share one authkey and one Id, which the loader derives from the cluster name and the
-#  salt.
+#  (internal/core/cluster/cluster.go). The nodes of one fixture cluster share one model cluster
+#  and one authkey, which holds the fixture Id as text (authkey_hex), so the fake cluster sends
+#  the MD5 of the fixture Id.
 # - sap_system_discovery $[*].Id of a database: the MD5 of the landscape id in nameserver.ini
 #  (internal/core/sapsystem/sapsystem.go getUniqueIDHana). The import writes the fixture Id as
 #  the landscape id, so the hosts of one database share one Id.
@@ -24,6 +30,7 @@ name: aws-landscape
 hosts:
 - name: vmhdbdev02
   ip: 172.31.0.11
+  machine_id: 0a055c904cb654ceac9cae3fedaf40d4
   sap_instances:
   - '10'
   agent:
@@ -266,6 +273,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/HDD/HDB10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HDD/HDB10/exe/sapstartsrv pf=/usr/sap/HDD/SYS/profile/HDD_HDB10_vmhdbdev02 -D -u hddadm
 - name: vmhdbdev01
   ip: 172.31.0.12
+  machine_id: 13e8c25c31805a9a95c851ec38e50cfc
   sap_instances:
   - '10'
   agent:
@@ -658,6 +666,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/HDD/HDB10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HDD/HDB10/exe/sapstartsrv pf=/usr/sap/HDD/SYS/profile/HDD_HDB10_vmhdbdev01 -D -u hddadm
 - name: vmnwdev04
   ip: 172.31.0.13
+  machine_id: 1b0e929797dd55d698748efde4d84c90
   sap_instances:
   - '02'
   agent:
@@ -904,6 +913,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWD/D02/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWD/D02/exe/sapstartsrv pf=/usr/sap/NWD/SYS/profile/NWD_D02_sapnwdaas1 -D -u nwdadm
 - name: vmnwdev01
   ip: 172.31.0.14
+  machine_id: 7269ee5150075849aaa77c4a98b0c9ce
   sap_instances:
   - '00'
   agent:
@@ -1112,6 +1122,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWD/ASCS00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWD/ASCS00/exe/sapstartsrv pf=/usr/sap/NWD/SYS/profile/NWD_ASCS00_sapnwdas -D -u nwdadm
 - name: vmnwdev03
   ip: 172.31.0.15
+  machine_id: 9a3ec76add4f50139cf05eb4cf89898f
   sap_instances:
   - '01'
   agent:
@@ -1358,6 +1369,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWD/D01/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWD/D01/exe/sapstartsrv pf=/usr/sap/NWD/SYS/profile/NWD_D01_sapnwdpas -D -u nwdadm
 - name: vmnwdev02
   ip: 172.31.0.16
+  machine_id: fb2c6b8a99155969a6b78b5a42de1971
   sap_instances:
   - '10'
   agent:
@@ -1544,6 +1556,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWD/ERS10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWD/ERS10/exe/sapstartsrv pf=/usr/sap/NWD/SYS/profile/NWD_ERS10_sapnwder -D -u nwdadm
 clusters:
 - name: hana_cluster_1
+  authkey_hex: '3034623866386332316639666438393931323234343738653863343336326638'
   nodes:
   - vmhdbdev02
   - vmhdbdev01
@@ -2327,6 +2340,7 @@ clusters:
             id: rsc_SAPHanaTopology_HDD_HDB10
             migration-threshold: '5000'
 - name: netweaver_cluster
+  authkey_hex: '3035376630383363336265353931663433393865656438313664346338636437'
   nodes:
   - vmnwdev01
   - vmnwdev02
