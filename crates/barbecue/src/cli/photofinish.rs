@@ -12,11 +12,14 @@
 //! their next discovery.
 //!
 //! `--wait` waits until the hosts of the entry show it: every host of the regions of the
-//! entry applies the new files, then, on a stack with a Trento server, a discovery period
-//! later web lists each of them with a passing heartbeat, and on a collector stack the
-//! controller holds a new payload of each host and discovery type of the regions. A paused
-//! host is not waited for. The command line of photofinish (`run ...`) waits by default,
-//! because web's e2e tests check web right after `loadScenario`.
+//! entry applies the new files, then, on a stack with a Trento server, one discovery period
+//! plus a 2 s margin later web lists each of them with a passing heartbeat, and on a
+//! collector stack the controller holds a new payload of each host and discovery type of the
+//! regions. The period is the longest one of the discovery types of the regions
+//! (`agent::DISCOVERY_PERIODS`: 20 s for subscriptions and for `<host>:*`, else 10 s). A
+//! paused or stopped host is not waited for, and an entry without a running host does not
+//! wait. The command line of photofinish (`run ...`) waits by default, because web's e2e
+//! tests check web right after `loadScenario`.
 //!
 //! An agent stopped on purpose (`barbecue agent stop`, `agent-stop-<host>`: `agent.stopped`)
 //! stays stopped when an entry loads, also through the reset of a whole fleet, as web's e2e
@@ -29,6 +32,7 @@ use crate::import::photofinish::{CATALOG, Catalog};
 use crate::spec::model::parse_duration;
 use crate::stack::{ControllerClient, StackDir, StackInfo};
 use anyhow::{Context, Result, bail};
+use barbecue_core::agent;
 use barbecue_core::api::{CollectedPayload, Identities};
 use barbecue_core::model::{Patch, Scenario};
 use clap::Args;
@@ -67,10 +71,15 @@ pub struct PhotofinishArgs {
     /// Do not wait, also with the command line of photofinish.
     #[arg(long, conflicts_with = "wait")]
     pub no_wait: bool,
-    /// The discovery period of the agents: agent 3.2.0 discovers every 10 s.
-    #[arg(long, hide = true, default_value = "10s")]
-    pub discovery_period: String,
+    /// The discovery period to wait for after the change, instead of the longest period of
+    /// the discovery types of the regions of the entry.
+    #[arg(long, hide = true)]
+    pub discovery_period: Option<String>,
 }
+
+/// What the wait adds to one discovery period: the agent sends after its discovery, and web
+/// takes the payload in.
+const MARGIN: Duration = Duration::from_secs(2);
 
 /// `2s`, or `1.5s`.
 fn seconds(d: Duration) -> String {
@@ -118,7 +127,6 @@ fn entry_of(words: &[String]) -> Result<&str> {
 pub async fn run(args: PhotofinishArgs) -> Result<()> {
     let entry = entry_of(&args.words)?.to_string();
     let bound = wait_bound(&args)?;
-    let period = parse_duration(&args.discovery_period).context("--discovery-period")?;
     let stack = StackDir::open(&args.project.project)?;
     let info = stack.read_info()?;
     let catalog_path = match &args.catalog {
@@ -182,6 +190,7 @@ pub async fn run(args: PhotofinishArgs) -> Result<()> {
     let state = client.patches(&patches).await?;
     if let Some(bound) = bound {
         let regions = &catalog.entries[&entry].regions;
+        let period = period_of(args.discovery_period.as_deref(), regions)?;
         let waited = wait_for_entry(
             &info,
             &client,
@@ -192,7 +201,12 @@ pub async fn run(args: PhotofinishArgs) -> Result<()> {
             period,
         )
         .await?;
-        progress(format!("web shows {entry} after {}", seconds(waited)));
+        match waited {
+            Some(waited) => progress(format!("web shows {entry} after {}", seconds(waited))),
+            None => progress(format!(
+                "{entry} has no host with a running agent: nothing to wait for"
+            )),
+        }
     }
     if args.json {
         return print_json(&json!({
@@ -214,6 +228,32 @@ pub async fn run(args: PhotofinishArgs) -> Result<()> {
         state.scenario, plan.action, state.generation
     );
     Ok(())
+}
+
+/// The longest discovery period of the regions: `cluster:<name>` is the cluster discovery,
+/// `<host>:<type>` that type, and `<host>:*` every payload of the host. A type that no
+/// discovery sends gets the longest period.
+fn entry_period(regions: &[String]) -> Duration {
+    let longest = agent::longest_discovery_period();
+    regions
+        .iter()
+        .map(|region| match region.split_once(':') {
+            Some(("cluster", _)) => {
+                agent::discovery_period("ha_cluster_discovery").unwrap_or(longest)
+            }
+            Some((_, kind)) if kind != "*" => agent::discovery_period(kind).unwrap_or(longest),
+            _ => longest,
+        })
+        .max()
+        .unwrap_or(longest)
+}
+
+/// The discovery period to wait for: `--discovery-period`, or the one of the entry.
+fn period_of(given: Option<&str>, regions: &[String]) -> Result<Duration> {
+    match given {
+        Some(text) => parse_duration(text).context("--discovery-period"),
+        None => Ok(entry_period(regions)),
+    }
 }
 
 /// The hosts of `regions` and the discovery types of each: `<host>:<type>` is that type,
@@ -254,7 +294,7 @@ fn wanted(regions: &[String], model: &Value) -> BTreeMap<String, BTreeSet<String
 }
 
 /// Waits until the hosts of the regions show the entry, at most `bound`, and returns how long
-/// it took. See the module docs.
+/// it took, or `None` when no host of the entry has a running agent. See the module docs.
 async fn wait_for_entry(
     info: &StackInfo,
     client: &ControllerClient,
@@ -263,13 +303,17 @@ async fn wait_for_entry(
     generation: u64,
     bound: Duration,
     period: Duration,
-) -> Result<Duration> {
+) -> Result<Option<Duration>> {
     let start = Instant::now();
     let deadline = start + bound;
     let late =
         |what: String| anyhow::anyhow!("photofinish {entry}: after {}, {what}", seconds(bound));
     let model = client.state().await?.model;
     let wanted = wanted(regions, &model);
+    // A paused or stopped agent sends nothing, so web cannot show the entry on its host.
+    if wanted.is_empty() {
+        return Ok(None);
+    }
     // The hosts apply the files of the action.
     let hosts = loop {
         let hosts = client.hosts().await?;
@@ -292,11 +336,12 @@ async fn wait_for_entry(
     };
     if info.collector {
         wait_for_payloads(client, &wanted, deadline, &late).await?;
-        return Ok(start.elapsed());
+        return Ok(Some(start.elapsed()));
     }
-    // The agents discover every period: one period after the files, each host has sent
-    // what they say.
-    let fresh = Instant::now() + period;
+    // The agents discover every period: one period and the margin after the files, each
+    // host has sent what they say.
+    let window = period + MARGIN;
+    let fresh = Instant::now() + window;
     tokio::time::sleep_until(fresh.min(deadline).into()).await;
     let trento = info.trento().await?;
     let ids: BTreeMap<&str, &str> = hosts
@@ -323,9 +368,19 @@ async fn wait_for_entry(
             }
         }
         if missing.is_empty() && Instant::now() >= fresh {
-            return Ok(start.elapsed());
+            return Ok(Some(start.elapsed()));
         }
         if Instant::now() >= deadline {
+            if missing.is_empty() {
+                // Every host passes, but its agent may not have sent the entry yet.
+                return Err(late(format!(
+                    "web shows these hosts with a passing heartbeat, but they did not have one \
+                     discovery period plus {} ({}) to send the entry: {}",
+                    seconds(MARGIN),
+                    seconds(window),
+                    wanted.keys().cloned().collect::<Vec<_>>().join(", ")
+                )));
+            }
             return Err(late(format!(
                 "web does not show these hosts with a passing heartbeat: {}",
                 missing.join(", ")
@@ -457,6 +512,35 @@ mod tests {
         assert_eq!(bound(&["e"]), None);
         assert_eq!(bound(&["--wait", "e"]), fifty);
         assert_eq!(bound(&["--wait=5s", "e"]), Some(Duration::from_secs(5)));
+    }
+
+    fn regions(list: &[&str]) -> Vec<String> {
+        list.iter().map(|r| r.to_string()).collect()
+    }
+
+    #[test]
+    fn the_wait_of_an_entry_is_the_longest_discovery_period_of_its_regions() {
+        let secs = Duration::from_secs;
+        assert_eq!(entry_period(&regions(&["a:saptune_discovery"])), secs(10));
+        assert_eq!(entry_period(&regions(&["cluster:k"])), secs(10));
+        assert_eq!(
+            entry_period(&regions(&[
+                "a:saptune_discovery",
+                "b:subscription_discovery"
+            ])),
+            secs(20)
+        );
+        // Every payload of the host, its subscriptions too.
+        assert_eq!(entry_period(&regions(&["a:*"])), secs(20));
+        // A type that no discovery of agent 3.2.0 sends: the longest period.
+        assert_eq!(entry_period(&regions(&["a:other_discovery"])), secs(20));
+    }
+
+    #[test]
+    fn the_discovery_period_flag_overrides_the_period_of_the_entry() {
+        let all = regions(&["a:*"]);
+        assert_eq!(period_of(Some("0s"), &all).unwrap(), Duration::ZERO);
+        assert_eq!(period_of(None, &all).unwrap(), Duration::from_secs(20));
     }
 
     #[test]

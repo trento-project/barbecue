@@ -228,12 +228,21 @@ impl Stack {
     }
 
     async fn photofinish(&self, args: &[&str]) -> (Output, Duration) {
+        self.photofinish_every("0s", args).await
+    }
+
+    /// `barbecue photofinish` with the discovery period of the agents set to `period`.
+    async fn photofinish_every(&self, period: &str, args: &[&str]) -> (Output, Duration) {
+        let mut line = vec!["photofinish", "--discovery-period", period];
+        line.extend_from_slice(args);
+        self.barbecue(&line).await
+    }
+
+    async fn barbecue(&self, args: &[&str]) -> (Output, Duration) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_barbecue"));
         command
             .current_dir(self.workdir.path())
             .env_remove("BARBECUE_PROJECT")
-            .arg("photofinish")
-            .args(["--discovery-period", "0s"])
             .args(args);
         let start = Instant::now();
         let output = tokio::task::spawn_blocking(move || command.output().unwrap())
@@ -345,4 +354,51 @@ async fn wait_on_a_collector_stack_needs_a_new_payload() {
     let (output, _) = stack.photofinish(&["--wait=20s", "a-not-tuned"]).await;
     poster.abort();
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+}
+
+/// web lists host a with a passing heartbeat from the start. The agents send the entry at
+/// their next discovery, so the command waits one discovery period plus a 2 s margin after
+/// the hosts applied the change: 1 s + 2 s here.
+#[tokio::test(flavor = "multi_thread")]
+async fn wait_lasts_one_discovery_period_plus_a_margin() {
+    let stack = Stack::start(true).await;
+    let id = stack.agent_id("a").await;
+    stack.web.lock().unwrap().push((id, "passing".into()));
+    let (output, took) = stack
+        .photofinish_every("1s", &["--wait=20s", "a-not-tuned"])
+        .await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(took >= Duration::from_secs(3), "{took:?}");
+}
+
+/// A bound shorter than one discovery period plus the margin: web shows host a with a
+/// passing heartbeat, but its agent may not have sent the entry yet. The message names the
+/// host and the time it needs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wait_shorter_than_one_discovery_period_names_the_hosts() {
+    let stack = Stack::start(true).await;
+    let id = stack.agent_id("a").await;
+    stack.web.lock().unwrap().push((id, "passing".into()));
+    let (output, _) = stack
+        .photofinish_every("5s", &["--wait=2s", "a-not-tuned"])
+        .await;
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let message = stderr.trim_end();
+    assert!(message.ends_with(": a"), "{message}");
+    assert!(message.contains("7s"), "{message}");
+}
+
+/// An entry whose hosts all have a stopped agent: no host sends anything, so there is
+/// nothing to wait for in web.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_entry_without_a_running_host_does_not_wait() {
+    let stack = Stack::start(true).await;
+    let (stop, _) = stack.barbecue(&["agent", "stop", "a"]).await;
+    assert_eq!(stop.status.code(), Some(0), "{}", text(&stop));
+    let (output, took) = stack
+        .photofinish_every("5s", &["--wait=20s", "a-not-tuned"])
+        .await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(took < Duration::from_secs(4), "{took:?}");
 }
