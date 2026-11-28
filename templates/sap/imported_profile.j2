@@ -1,0 +1,8 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#- /usr/sap/<SID>/SYS/profile/DEFAULT.PFL of an imported system (`extra.item`, one system of
+   `host.sap.systems`): parseSAPProfile of agent v3.2.0 splits each line at the first `=` and
+   trims both sides. -#}
+{% for key, value in extra.item.profile | dictsort %}
+{{ key }} = {{ value }}
+{% endfor %}

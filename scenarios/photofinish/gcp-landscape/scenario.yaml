@@ -1,0 +1,3141 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Imported by `barbecue import` from the photofinish fixture folder gcp-landscape. Import it
+# again rather than edit it by hand.
+#
+# Each host keeps the agent ID of its fixture (agent.force_id) and holds the inputs that agent
+# 3.2.0 reads. `barbecue roundtrip --fixture <folder>` compares the payloads of the real agent
+# with the fixtures.
+#
+# Not invertible, so the round-trip ignores them (ignore.yaml):
+# - ha_cluster_discovery $.Id: the MD5 of /etc/corosync/authkey
+#  (internal/core/cluster/cluster.go). The nodes of one fixture cluster share one model cluster,
+#  so they share one authkey and one Id, which the loader derives from the cluster name and the
+#  salt.
+# - sap_system_discovery $[*].Id of a database: the MD5 of the landscape id in nameserver.ini
+#  (internal/core/sapsystem/sapsystem.go getUniqueIDHana). The import writes the fixture Id as
+#  the landscape id, so the hosts of one database share one Id.
+# - sap_system_discovery $[*].Id of an application: the MD5 of the sappfpar output. sappfpar
+#  prints the eight profile values of DEFAULT.PFL; the Ids that it does not give are listed
+#  below.
+# - vmnwdev02 sap_system_discovery $[0].Id: the MD5 of the sappfpar output, which used values
+#  that DEFAULT.PFL does not hold, so the preimage is not known
+# - vmnwdev01 sap_system_discovery $[0].Id: the MD5 of the sappfpar output, which used values
+#  that DEFAULT.PFL does not hold, so the preimage is not known
+# - vmnwdev04 sap_system_discovery $[0].Id: the MD5 of the sappfpar output, which used values
+#  that DEFAULT.PFL does not hold, so the preimage is not known
+# - vmnwdev03 sap_system_discovery $[0].Id: the MD5 of the sappfpar output, which used values
+#  that DEFAULT.PFL does not hold, so the preimage is not known
+#
+# Not reproducible, so the round-trip shows these differences:
+# - vmhdbdev02 cloud_discovery $.Metadata: agent 3.2.0 sends no cloud payload at all when the
+#  metadata request of azure or gcp fails (metadata.go NewCloudInstance), so null metadata
+#  cannot come back
+# - vmnwdev03 cloud_discovery $.Metadata: agent 3.2.0 sends no cloud payload at all when the
+#  metadata request of azure or gcp fails (metadata.go NewCloudInstance), so null metadata
+#  cannot come back
+
+name: gcp-landscape
+hosts:
+- name: vmnwdev02
+  ip: 172.31.0.11
+  sap_instances:
+  - '10'
+  agent:
+    force_id: 1b4c7585-66d6-47a5-bb6b-f7965f4885e4
+  hardware:
+    cpus: 2
+    memory_mb: 7951
+    sockets: 1
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp3
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP3
+      VERSION: 15-SP3
+      VERSION_ID: '15.3'
+  network:
+    addresses:
+    - 10.100.2.22/24
+    - 10.100.2.26/24
+    hosts:
+    - ip: 10.100.2.22
+      names:
+      - vmnwdev02.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net
+      - vmnwdev02
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    metadata:
+      /computeMetadata/v1/:
+        instance:
+          name: vmhana01
+          disks:
+          - deviceName: disk-0
+            index: 0
+          - deviceName: disk-1
+            index: 1
+          - deviceName: disk-2
+            index: 2
+          - deviceName: disk-3
+            index: 3
+          image: projects/123456/global/images/sles-15-sp1-sap-byos-v20220126
+          machineType: projects/123456/machineTypes/n1-highmem-8
+          networkInterfaces:
+          - network: projects/123456/networks/network
+          zone: projects/123456/zones/europe-west1-b
+        project:
+          projectId: '123456'
+    provider: gcp
+  subscription:
+    products:
+    - arch: x86_64
+      expires_at: 2026-10-18 06:23:46 UTC
+      identifier: SLES_SAP
+      starts_at: 2021-10-18 06:23:46 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      expires_at: 2026-10-18 06:23:46 UTC
+      identifier: sle-ha
+      starts_at: 2021-10-18 06:23:46 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-public-cloud
+      status: Registered
+      version: '15.3'
+  packages: {}
+  sap:
+    systems:
+    - sid: NWD
+      profile:
+        SAPDBHOST: 10.100.2.13
+        SAPGLOBALHOST: sapnwdas
+        SAPSYSTEMNAME: NWD
+        dbms/name: HDD
+        dbms/type: hdb
+        dbs/hdb/dbname: HDD
+        dbs/hdb/schema: SAPABAP1
+        enque/deque_wait_answer: 'TRUE'
+        enque/process_location: REMOTESA
+        enque/serverhost: sapnwdas
+        enque/serverinst: '00'
+        gw/acl_mode: '1'
+        gw/sec_info: $(DIR_GLOBAL)$(DIR_SEP)secinfo$(FT_DAT)
+        icf/user_recheck: '1'
+        icm/HTTP/ASJava/disable_url_session_tracking: 'TRUE'
+        is/HTTP/show_detailed_errors: 'FALSE'
+        login/password_downwards_compatibility: '0'
+        login/system_client: '001'
+        rdisp/autoabaptime: '0'
+        rdisp/btctime: '0'
+        rdisp/bufrefmode: sendoff
+        rdisp/mshost: sapnwdas
+        rdisp/msserv: sapmsNWD
+        rdisp/msserv_internal: '3900'
+        rsdb/ssfs_connect: '0'
+        rsec/ssfs_datapath: $(DIR_GLOBAL)$(DIR_SEP)security$(DIR_SEP)rsecssfs$(DIR_SEP)data
+        rsec/ssfs_keypath: $(DIR_GLOBAL)$(DIR_SEP)security$(DIR_SEP)rsecssfs$(DIR_SEP)key
+        service/protectedwebmethods: SDEFAULT
+        system/secure_communication: ON
+        system/type: ABAP
+        vmcj/enable: off
+      instances:
+      - name: ERS10
+        properties:
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '10'
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,ABAPSetServerInactive,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: sapnwder
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: ERS10
+        - property: Kernel Update
+          propertytype: NodeURL
+          value: https://launchpad.support.sap.com/#/softwarecenter/template/products/_APP=00200682500000001943&_EVENT=DISPHIER&HEADER=Y&FUNCTIONBAR=N&EVENT=TREE&NE=NAVIGATE&ENR=73554900100200005858&V=MAINT
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: NWD
+        - property: StartPriority
+          propertytype: Attribute
+          value: '0.5'
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,ABAPSetServerInactive,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://sapnwder:51013/sapparamEN.html
+        processes:
+        - name: enrepserver
+          description: EnqueueReplicator
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:56:49
+          pid: 6720
+          starttime: 2022 01 11 12:55:17
+          textstatus: Running
+        system_instances:
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: MESSAGESERVER|ENQUE
+          hostname: sapnwdas
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '1'
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: ENQREP
+          hostname: sapnwder
+          httpPort: 51013
+          httpsPort: 51014
+          instanceNr: 10
+          startPriority: '0.5'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdpas
+          httpPort: 50113
+          httpsPort: 50114
+          instanceNr: 1
+          startPriority: '3'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdaas1
+          httpPort: 50213
+          httpsPort: 50214
+          instanceNr: 2
+          startPriority: '3'
+    sapservices:
+    - LD_LIBRARY_PATH=/usr/sap/NWD/ERS10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWD/ERS10/exe/sapstartsrv pf=/usr/sap/NWD/SYS/profile/NWD_ERS10_sapnwder -D -u nwdadm
+- name: vmnwdev01
+  ip: 172.31.0.12
+  sap_instances:
+  - '00'
+  agent:
+    force_id: 653fa371-b322-4029-bfa0-a82b81c08c34
+  hardware:
+    cpus: 2
+    memory_mb: 7951
+    sockets: 1
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp3
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP3
+      VERSION: 15-SP3
+      VERSION_ID: '15.3'
+  network:
+    addresses:
+    - 10.100.2.21/24
+    - 10.100.2.25/24
+    hosts:
+    - ip: 10.100.2.21
+      names:
+      - vmnwdev01.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net
+      - vmnwdev01
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    metadata:
+      /computeMetadata/v1/:
+        instance:
+          name: vmhana01
+          disks:
+          - deviceName: disk-0
+            index: 0
+          - deviceName: disk-1
+            index: 1
+          - deviceName: disk-2
+            index: 2
+          - deviceName: disk-3
+            index: 3
+          image: ''
+          machineType: projects/123456/machineTypes/n1-highmem-8
+          networkInterfaces:
+          - network: projects/123456/networks/network
+          zone: projects/123456/zones/europe-west1-b
+        project:
+          projectId: '123456'
+    provider: gcp
+  subscription:
+    products:
+    - arch: x86_64
+      expires_at: 2026-10-18 06:23:46 UTC
+      identifier: SLES_SAP
+      starts_at: 2021-10-18 06:23:46 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      expires_at: 2026-10-18 06:23:46 UTC
+      identifier: sle-ha
+      starts_at: 2021-10-18 06:23:46 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-public-cloud
+      status: Registered
+      version: '15.3'
+  packages: {}
+  sap:
+    systems:
+    - sid: NWD
+      profile:
+        SAPDBHOST: 10.100.2.13
+        SAPGLOBALHOST: sapnwdas
+        SAPSYSTEMNAME: NWD
+        dbms/name: HDD
+        dbms/type: hdb
+        dbs/hdb/dbname: HDD
+        dbs/hdb/schema: SAPABAP1
+        enque/deque_wait_answer: 'TRUE'
+        enque/process_location: REMOTESA
+        enque/serverhost: sapnwdas
+        enque/serverinst: '00'
+        gw/acl_mode: '1'
+        gw/sec_info: $(DIR_GLOBAL)$(DIR_SEP)secinfo$(FT_DAT)
+        icf/user_recheck: '1'
+        icm/HTTP/ASJava/disable_url_session_tracking: 'TRUE'
+        is/HTTP/show_detailed_errors: 'FALSE'
+        login/password_downwards_compatibility: '0'
+        login/system_client: '001'
+        rdisp/autoabaptime: '0'
+        rdisp/btctime: '0'
+        rdisp/bufrefmode: sendoff
+        rdisp/mshost: sapnwdas
+        rdisp/msserv: sapmsNWD
+        rdisp/msserv_internal: '3900'
+        rsdb/ssfs_connect: '0'
+        rsec/ssfs_datapath: $(DIR_GLOBAL)$(DIR_SEP)security$(DIR_SEP)rsecssfs$(DIR_SEP)data
+        rsec/ssfs_keypath: $(DIR_GLOBAL)$(DIR_SEP)security$(DIR_SEP)rsecssfs$(DIR_SEP)key
+        service/protectedwebmethods: SDEFAULT
+        system/secure_communication: ON
+        system/type: ABAP
+        vmcj/enable: off
+      instances:
+      - name: ASCS00
+        properties:
+        - property: Syslog
+          propertytype: NodeWebmethod
+          value: ABAPReadSyslog
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '00'
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,ABAPSetServerInactive,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        - property: Enque Locks
+          propertytype: NodeWebmethod
+          value: EnqGetLockTable
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: sapnwdas
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: ASCS00
+        - property: Kernel Update
+          propertytype: NodeURL
+          value: https://launchpad.support.sap.com/#/softwarecenter/template/products/_APP=00200682500000001943&_EVENT=DISPHIER&HEADER=Y&FUNCTIONBAR=N&EVENT=TREE&NE=NAVIGATE&ENR=73554900100200005858&V=MAINT
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: NWD
+        - property: StartPriority
+          propertytype: Attribute
+          value: '1'
+        - property: CentralServices
+          propertytype: Attribute
+          value: YES
+        - property: Enque Statistic
+          propertytype: NodeWebmethod
+          value: EnqGetStatistic
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,ABAPSetServerInactive,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://sapnwdas:50013/sapparamEN.html
+        - property: SupportsUpdateSCSInstance
+          propertytype: Attribute
+          value: YES
+        processes:
+        - name: enserver
+          description: EnqueueServer
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:56:46
+          pid: 7379
+          starttime: 2022 01 11 12:55:17
+          textstatus: Running
+        - name: msg_server
+          description: MessageServer
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:56:46
+          pid: 7378
+          starttime: 2022 01 11 12:55:17
+          textstatus: Running
+        system_instances:
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: MESSAGESERVER|ENQUE
+          hostname: sapnwdas
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '1'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ENQREP
+          hostname: sapnwder
+          httpPort: 51013
+          httpsPort: 51014
+          instanceNr: 10
+          startPriority: '0.5'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdpas
+          httpPort: 50113
+          httpsPort: 50114
+          instanceNr: 1
+          startPriority: '3'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdaas1
+          httpPort: 50213
+          httpsPort: 50214
+          instanceNr: 2
+          startPriority: '3'
+    sapservices:
+    - LD_LIBRARY_PATH=/usr/sap/NWD/ASCS00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWD/ASCS00/exe/sapstartsrv pf=/usr/sap/NWD/SYS/profile/NWD_ASCS00_sapnwdas -D -u nwdadm
+- name: vmhdbdev01
+  ip: 172.31.0.13
+  sap_instances:
+  - '10'
+  agent:
+    force_id: 73d438ee-03bf-453d-a863-8767ef2840b5
+  hardware:
+    cpus: 4
+    memory_mb: 32107
+    sockets: 1
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp3
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP3
+      VERSION: 15-SP3
+      VERSION_ID: '15.3'
+  network:
+    addresses:
+    - 10.100.2.11/24
+    - 10.100.2.13/24
+    hosts:
+    - ip: 10.100.2.11
+      names:
+      - vmhdbdev01.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net
+      - vmhdbdev01
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    metadata:
+      /computeMetadata/v1/:
+        instance:
+          name: vmhana01
+          disks:
+          - deviceName: disk-0
+            index: 0
+          - deviceName: disk-1
+            index: 1
+          - deviceName: disk-2
+            index: 2
+          - deviceName: disk-3
+            index: 3
+          image: ''
+          machineType: projects/123456/machineTypes/n1-highmem-8
+          networkInterfaces:
+          - network: projects/123456/networks/network
+          zone: projects/123456/zones/europe-west1-b
+        project:
+          projectId: '123456'
+    provider: gcp
+  subscription:
+    products:
+    - arch: x86_64
+      expires_at: 2026-10-18 06:23:46 UTC
+      identifier: SLES_SAP
+      starts_at: 2021-10-18 06:23:46 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      expires_at: 2026-10-18 06:23:46 UTC
+      identifier: sle-ha
+      starts_at: 2021-10-18 06:23:46 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-public-cloud
+      status: Registered
+      version: '15.3'
+  packages: {}
+  sap:
+    systems:
+    - sid: HDD
+      profile:
+        HDB_LINKED_BINARIES: yes
+        HDB_SHARED_BINARIES: yes
+        SAPGLOBALHOST: vmhdbdev01
+        SAPSYSTEMNAME: HDD
+        hdbConfigType: DEFAULT
+        ssl/ciphersuites: 135:PFS:HIGH::EC_P256:EC_HIGH
+      landscape_id: fd44c254ccb14331e54015c720c7a1f2
+      databases:
+      - Active: yes
+        Container: ''
+        Database: HDD
+        Group: ''
+        GroupId: ''
+        Host: vmhdbdev01
+        SqlPort: '31015'
+        User: ''
+        UserId: ''
+      instances:
+      - name: HDB10
+        properties:
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '10'
+        - property: DBServices
+          propertytype: Attribute
+          value: YES
+        - property: HANA Roles
+          propertytype: Attribute
+          value: worker
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: vmhdbdev01
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: HDB10
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: HDD
+        - property: StartPriority
+          propertytype: Attribute
+          value: '0.3'
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://vmhdbdev01:51013/sapparamEN.html
+        processes:
+        - name: hdbdaemon
+          description: HDB Daemon
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:55:49
+          pid: 18862
+          starttime: 2022 01 11 12:56:11
+          textstatus: Running
+        - name: hdbxsengine
+          description: HDB XSEngine-HDD
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:55:31
+          pid: 20257
+          starttime: 2022 01 11 12:56:29
+          textstatus: Running
+        - name: hdbnameserver
+          description: HDB Nameserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:55:48
+          pid: 18893
+          starttime: 2022 01 11 12:56:12
+          textstatus: Running
+        - name: hdbindexserver
+          description: HDB Indexserver-HDD
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:55:31
+          pid: 20254
+          starttime: 2022 01 11 12:56:29
+          textstatus: Running
+        - name: hdbpreprocessor
+          description: HDB Preprocessor
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:55:31
+          pid: 20161
+          starttime: 2022 01 11 12:56:29
+          textstatus: Running
+        - name: hdbcompileserver
+          description: HDB Compileserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:55:31
+          pid: 20158
+          starttime: 2022 01 11 12:56:29
+          textstatus: Running
+        - name: hdbwebdispatcher
+          description: HDB Web Dispatcher
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:55:02
+          pid: 22620
+          starttime: 2022 01 11 12:56:58
+          textstatus: Running
+        system_instances:
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: HDB|HDB_WORKER
+          hostname: vmhdbdev01
+          httpPort: 51013
+          httpsPort: 51014
+          instanceNr: 10
+          startPriority: '0.3'
+        system_replication:
+          local_site_id: '1'
+          overall_replication_status: ACTIVE
+          service/vmhdbdev01/31001/CREATION_TIME: 2022-01-11 12:56:29.020885
+          service/vmhdbdev01/31001/DATABASE: SYSTEMDB
+          service/vmhdbdev01/31001/FULL_SYNC: DISABLED
+          service/vmhdbdev01/31001/HOST: vmhdbdev01
+          service/vmhdbdev01/31001/LAST_LOG_POSITION: '45295808'
+          service/vmhdbdev01/31001/LAST_LOG_POSITION_TIME: 2022-01-17 20:51:50.123508
+          service/vmhdbdev01/31001/LAST_RESET_TIME: 2022-01-11 12:56:29.020885
+          service/vmhdbdev01/31001/LAST_SAVEPOINT_LOG_POSITION: '45292482'
+          service/vmhdbdev01/31001/LAST_SAVEPOINT_START_TIME: 2022-01-17 20:48:30.381133
+          service/vmhdbdev01/31001/LAST_SAVEPOINT_VERSION: '2831'
+          service/vmhdbdev01/31001/OPERATION_MODE: logreplay
+          service/vmhdbdev01/31001/PORT: '31001'
+          service/vmhdbdev01/31001/REPLAYED_LOG_POSITION: '45295808'
+          service/vmhdbdev01/31001/REPLAYED_LOG_POSITION_TIME: 2022-01-17 20:51:50.123508
+          service/vmhdbdev01/31001/REPLICATION_MODE: SYNC
+          service/vmhdbdev01/31001/REPLICATION_STATUS: ACTIVE
+          service/vmhdbdev01/31001/REPLICATION_STATUS_DETAILS: ''
+          service/vmhdbdev01/31001/RESET_COUNT: '0'
+          service/vmhdbdev01/31001/SECONDARY_ACTIVE_STATUS: YES
+          service/vmhdbdev01/31001/SECONDARY_CONNECT_TIME: 2022-01-11 12:57:43.205984
+          service/vmhdbdev01/31001/SECONDARY_FAILOVER_COUNT: '0'
+          service/vmhdbdev01/31001/SECONDARY_HOST: vmhdbdev02
+          service/vmhdbdev01/31001/SECONDARY_PORT: '31001'
+          service/vmhdbdev01/31001/SECONDARY_RECONNECT_COUNT: '0'
+          service/vmhdbdev01/31001/SECONDARY_SITE_ID: '2'
+          service/vmhdbdev01/31001/SECONDARY_SITE_NAME: WDF
+          service/vmhdbdev01/31001/SERVICE_NAME: nameserver
+          service/vmhdbdev01/31001/SHIPPED_DELTA_REPLICA_COUNT: '0'
+          service/vmhdbdev01/31001/SHIPPED_DELTA_REPLICA_DURATION: '0'
+          service/vmhdbdev01/31001/SHIPPED_DELTA_REPLICA_SIZE: '0'
+          service/vmhdbdev01/31001/SHIPPED_FULL_REPLICA_COUNT: '0'
+          service/vmhdbdev01/31001/SHIPPED_FULL_REPLICA_DURATION: '0'
+          service/vmhdbdev01/31001/SHIPPED_FULL_REPLICA_SIZE: '0'
+          service/vmhdbdev01/31001/SHIPPED_LAST_DELTA_REPLICA_END_TIME: '-'
+          service/vmhdbdev01/31001/SHIPPED_LAST_DELTA_REPLICA_SIZE: '0'
+          service/vmhdbdev01/31001/SHIPPED_LAST_DELTA_REPLICA_START_TIME: '-'
+          service/vmhdbdev01/31001/SHIPPED_LAST_FULL_REPLICA_END_TIME: '-'
+          service/vmhdbdev01/31001/SHIPPED_LAST_FULL_REPLICA_SIZE: '0'
+          service/vmhdbdev01/31001/SHIPPED_LAST_FULL_REPLICA_START_TIME: '-'
+          service/vmhdbdev01/31001/SHIPPED_LOG_BUFFERS_COUNT: '125075'
+          service/vmhdbdev01/31001/SHIPPED_LOG_BUFFERS_DURATION: '332381033'
+          service/vmhdbdev01/31001/SHIPPED_LOG_BUFFERS_SIZE: '555040768'
+          service/vmhdbdev01/31001/SHIPPED_LOG_POSITION: '45295808'
+          service/vmhdbdev01/31001/SHIPPED_LOG_POSITION_TIME: 2022-01-17 20:51:50.123508
+          service/vmhdbdev01/31001/SHIPPED_SAVEPOINT_LOG_POSITION: '0'
+          service/vmhdbdev01/31001/SHIPPED_SAVEPOINT_START_TIME: '-'
+          service/vmhdbdev01/31001/SHIPPED_SAVEPOINT_VERSION: '0'
+          service/vmhdbdev01/31001/SITE_ID: '1'
+          service/vmhdbdev01/31001/SITE_NAME: NBG
+          service/vmhdbdev01/31001/VOLUME_ID: '1'
+          service/vmhdbdev01/31003/CREATION_TIME: 2022-01-11 12:56:53.983097
+          service/vmhdbdev01/31003/DATABASE: HDD
+          service/vmhdbdev01/31003/FULL_SYNC: DISABLED
+          service/vmhdbdev01/31003/HOST: vmhdbdev01
+          service/vmhdbdev01/31003/LAST_LOG_POSITION: '247644160'
+          service/vmhdbdev01/31003/LAST_LOG_POSITION_TIME: 2022-01-17 20:51:54.241756
+          service/vmhdbdev01/31003/LAST_RESET_TIME: 2022-01-11 12:56:53.983097
+          service/vmhdbdev01/31003/LAST_SAVEPOINT_LOG_POSITION: '247637826'
+          service/vmhdbdev01/31003/LAST_SAVEPOINT_START_TIME: 2022-01-17 20:49:47.741144
+          service/vmhdbdev01/31003/LAST_SAVEPOINT_VERSION: '2790'
+          service/vmhdbdev01/31003/OPERATION_MODE: logreplay
+          service/vmhdbdev01/31003/PORT: '31003'
+          service/vmhdbdev01/31003/REPLAYED_LOG_POSITION: '247644160'
+          service/vmhdbdev01/31003/REPLAYED_LOG_POSITION_TIME: 2022-01-17 20:51:54.241756
+          service/vmhdbdev01/31003/REPLICATION_MODE: SYNC
+          service/vmhdbdev01/31003/REPLICATION_STATUS: ACTIVE
+          service/vmhdbdev01/31003/REPLICATION_STATUS_DETAILS: ''
+          service/vmhdbdev01/31003/RESET_COUNT: '0'
+          service/vmhdbdev01/31003/SECONDARY_ACTIVE_STATUS: YES
+          service/vmhdbdev01/31003/SECONDARY_CONNECT_TIME: 2022-01-11 13:01:20.044302
+          service/vmhdbdev01/31003/SECONDARY_FAILOVER_COUNT: '0'
+          service/vmhdbdev01/31003/SECONDARY_HOST: vmhdbdev02
+          service/vmhdbdev01/31003/SECONDARY_PORT: '31003'
+          service/vmhdbdev01/31003/SECONDARY_RECONNECT_COUNT: '7'
+          service/vmhdbdev01/31003/SECONDARY_SITE_ID: '2'
+          service/vmhdbdev01/31003/SECONDARY_SITE_NAME: WDF
+          service/vmhdbdev01/31003/SERVICE_NAME: indexserver
+          service/vmhdbdev01/31003/SHIPPED_DELTA_REPLICA_COUNT: '0'
+          service/vmhdbdev01/31003/SHIPPED_DELTA_REPLICA_DURATION: '0'
+          service/vmhdbdev01/31003/SHIPPED_DELTA_REPLICA_SIZE: '0'
+          service/vmhdbdev01/31003/SHIPPED_FULL_REPLICA_COUNT: '0'
+          service/vmhdbdev01/31003/SHIPPED_FULL_REPLICA_DURATION: '0'
+          service/vmhdbdev01/31003/SHIPPED_FULL_REPLICA_SIZE: '0'
+          service/vmhdbdev01/31003/SHIPPED_LAST_DELTA_REPLICA_END_TIME: '-'
+          service/vmhdbdev01/31003/SHIPPED_LAST_DELTA_REPLICA_SIZE: '0'
+          service/vmhdbdev01/31003/SHIPPED_LAST_DELTA_REPLICA_START_TIME: '-'
+          service/vmhdbdev01/31003/SHIPPED_LAST_FULL_REPLICA_END_TIME: '-'
+          service/vmhdbdev01/31003/SHIPPED_LAST_FULL_REPLICA_SIZE: '0'
+          service/vmhdbdev01/31003/SHIPPED_LAST_FULL_REPLICA_START_TIME: '-'
+          service/vmhdbdev01/31003/SHIPPED_LOG_BUFFERS_COUNT: '682002'
+          service/vmhdbdev01/31003/SHIPPED_LOG_BUFFERS_DURATION: '1761449260'
+          service/vmhdbdev01/31003/SHIPPED_LOG_BUFFERS_SIZE: '3481903104'
+          service/vmhdbdev01/31003/SHIPPED_LOG_POSITION: '247644160'
+          service/vmhdbdev01/31003/SHIPPED_LOG_POSITION_TIME: 2022-01-17 20:51:54.241756
+          service/vmhdbdev01/31003/SHIPPED_SAVEPOINT_LOG_POSITION: '0'
+          service/vmhdbdev01/31003/SHIPPED_SAVEPOINT_START_TIME: '-'
+          service/vmhdbdev01/31003/SHIPPED_SAVEPOINT_VERSION: '0'
+          service/vmhdbdev01/31003/SITE_ID: '1'
+          service/vmhdbdev01/31003/SITE_NAME: NBG
+          service/vmhdbdev01/31003/VOLUME_ID: '3'
+          service/vmhdbdev01/31007/CREATION_TIME: 2022-01-11 12:56:58.348403
+          service/vmhdbdev01/31007/DATABASE: HDD
+          service/vmhdbdev01/31007/FULL_SYNC: DISABLED
+          service/vmhdbdev01/31007/HOST: vmhdbdev01
+          service/vmhdbdev01/31007/LAST_LOG_POSITION: '4670464'
+          service/vmhdbdev01/31007/LAST_LOG_POSITION_TIME: 2022-01-17 20:51:22.341237
+          service/vmhdbdev01/31007/LAST_RESET_TIME: 2022-01-11 12:56:58.348403
+          service/vmhdbdev01/31007/LAST_SAVEPOINT_LOG_POSITION: '4669955'
+          service/vmhdbdev01/31007/LAST_SAVEPOINT_START_TIME: 2022-01-17 20:50:22.414771
+          service/vmhdbdev01/31007/LAST_SAVEPOINT_VERSION: '2874'
+          service/vmhdbdev01/31007/OPERATION_MODE: logreplay
+          service/vmhdbdev01/31007/PORT: '31007'
+          service/vmhdbdev01/31007/REPLAYED_LOG_POSITION: '4670405'
+          service/vmhdbdev01/31007/REPLAYED_LOG_POSITION_TIME: 2022-01-17 20:51:22.341237
+          service/vmhdbdev01/31007/REPLICATION_MODE: SYNC
+          service/vmhdbdev01/31007/REPLICATION_STATUS: ACTIVE
+          service/vmhdbdev01/31007/REPLICATION_STATUS_DETAILS: ''
+          service/vmhdbdev01/31007/RESET_COUNT: '0'
+          service/vmhdbdev01/31007/SECONDARY_ACTIVE_STATUS: YES
+          service/vmhdbdev01/31007/SECONDARY_CONNECT_TIME: 2022-01-11 13:01:20.647048
+          service/vmhdbdev01/31007/SECONDARY_FAILOVER_COUNT: '0'
+          service/vmhdbdev01/31007/SECONDARY_HOST: vmhdbdev02
+          service/vmhdbdev01/31007/SECONDARY_PORT: '31007'
+          service/vmhdbdev01/31007/SECONDARY_RECONNECT_COUNT: '7'
+          service/vmhdbdev01/31007/SECONDARY_SITE_ID: '2'
+          service/vmhdbdev01/31007/SECONDARY_SITE_NAME: WDF
+          service/vmhdbdev01/31007/SERVICE_NAME: xsengine
+          service/vmhdbdev01/31007/SHIPPED_DELTA_REPLICA_COUNT: '0'
+          service/vmhdbdev01/31007/SHIPPED_DELTA_REPLICA_DURATION: '0'
+          service/vmhdbdev01/31007/SHIPPED_DELTA_REPLICA_SIZE: '0'
+          service/vmhdbdev01/31007/SHIPPED_FULL_REPLICA_COUNT: '0'
+          service/vmhdbdev01/31007/SHIPPED_FULL_REPLICA_DURATION: '0'
+          service/vmhdbdev01/31007/SHIPPED_FULL_REPLICA_SIZE: '0'
+          service/vmhdbdev01/31007/SHIPPED_LAST_DELTA_REPLICA_END_TIME: '-'
+          service/vmhdbdev01/31007/SHIPPED_LAST_DELTA_REPLICA_SIZE: '0'
+          service/vmhdbdev01/31007/SHIPPED_LAST_DELTA_REPLICA_START_TIME: '-'
+          service/vmhdbdev01/31007/SHIPPED_LAST_FULL_REPLICA_END_TIME: '-'
+          service/vmhdbdev01/31007/SHIPPED_LAST_FULL_REPLICA_SIZE: '0'
+          service/vmhdbdev01/31007/SHIPPED_LAST_FULL_REPLICA_START_TIME: '-'
+          service/vmhdbdev01/31007/SHIPPED_LOG_BUFFERS_COUNT: '65496'
+          service/vmhdbdev01/31007/SHIPPED_LOG_BUFFERS_DURATION: '180172567'
+          service/vmhdbdev01/31007/SHIPPED_LOG_BUFFERS_SIZE: '268271616'
+          service/vmhdbdev01/31007/SHIPPED_LOG_POSITION: '4670464'
+          service/vmhdbdev01/31007/SHIPPED_LOG_POSITION_TIME: 2022-01-17 20:51:22.341237
+          service/vmhdbdev01/31007/SHIPPED_SAVEPOINT_LOG_POSITION: '0'
+          service/vmhdbdev01/31007/SHIPPED_SAVEPOINT_START_TIME: '-'
+          service/vmhdbdev01/31007/SHIPPED_SAVEPOINT_VERSION: '0'
+          service/vmhdbdev01/31007/SITE_ID: '1'
+          service/vmhdbdev01/31007/SITE_NAME: NBG
+          service/vmhdbdev01/31007/VOLUME_ID: '2'
+          site/1/REPLICATION_MODE: PRIMARY
+          site/1/SITE_NAME: NBG
+          site/2/REPLICATION_MODE: SYNC
+          site/2/REPLICATION_STATUS: ACTIVE
+          site/2/SITE_NAME: WDF
+          site/2/SOURCE_SITE_ID: '1'
+        host_configuration:
+          failoverActualGroup: default
+          failoverConfigGroup: default
+          failoverStatus: ''
+          host: vmhdbdev01
+          hostActive: yes
+          hostActualRoles: worker
+          hostConfigRoles: worker
+          hostStatus: ok
+          indexServerActualRole: master
+          indexServerConfigRole: worker
+          nameServerActualRole: master
+          nameServerConfigRole: master 1
+          removeStatus: ''
+          storageActualPartition: '1'
+          storageConfigPartition: '1'
+          storagePartition: '1'
+          workerActualGroups: default
+          workerConfigGroups: default
+        sr_state:
+          hasConsumers: 'true'
+          isConsumer: 'false'
+          isPrimarySuspended: 'false'
+          isSource: 'true'
+          isTakeoverActive: 'false'
+          mapping/vmhdbdev01:
+          - WDF/vmhdbdev02
+          - NBG/vmhdbdev01
+          mode: primary
+          online: 'true'
+          operation_mode: primary
+          siteMapping/NBG: WDF
+          siteOperationMode/NBG: primary
+          siteOperationMode/WDF: logreplay
+          siteReplicationMode/NBG: primary
+          siteReplicationMode/WDF: sync
+          siteTier/NBG: '1'
+          siteTier/WDF: '2'
+          site_id: '1'
+          site_name: NBG
+    sapservices:
+    - LD_LIBRARY_PATH=/usr/sap/HDD/HDB10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HDD/HDB10/exe/sapstartsrv pf=/usr/sap/HDD/SYS/profile/HDD_HDB10_vmhdbdev01 -D -u hddadm
+- name: vmnwdev04
+  ip: 172.31.0.14
+  sap_instances:
+  - '02'
+  agent:
+    force_id: a1af7f7b-03bd-47ad-be1c-7995991e8c55
+  hardware:
+    cpus: 2
+    memory_mb: 7951
+    sockets: 1
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp3
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP3
+      VERSION: 15-SP3
+      VERSION_ID: '15.3'
+  network:
+    addresses:
+    - 10.100.2.24/24
+    - 10.100.2.28/24
+    hosts:
+    - ip: 10.100.2.24
+      names:
+      - vmnwdev04.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net
+      - vmnwdev04
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    metadata:
+      /computeMetadata/v1/:
+        instance:
+          name: vmhana01
+          disks:
+          - deviceName: disk-0
+            index: 0
+          - deviceName: disk-1
+            index: 1
+          - deviceName: disk-2
+            index: 2
+          - deviceName: disk-3
+            index: 3
+          image: 'projects/123456/global/images/    '
+          machineType: projects/123456/machineTypes/n1-highmem-8
+          networkInterfaces:
+          - network: projects/123456/networks/network
+          zone: projects/123456/zones/europe-west1-b
+        project:
+          projectId: '123456'
+    provider: gcp
+  subscription:
+    products:
+    - arch: x86_64
+      expires_at: 2026-10-18 06:23:46 UTC
+      identifier: SLES_SAP
+      starts_at: 2021-10-18 06:23:46 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      expires_at: 2026-10-18 06:23:46 UTC
+      identifier: sle-ha
+      starts_at: 2021-10-18 06:23:46 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-public-cloud
+      status: Registered
+      version: '15.3'
+  packages: {}
+  sap:
+    systems:
+    - sid: NWD
+      profile:
+        SAPDBHOST: 10.100.2.13
+        SAPGLOBALHOST: sapnwdas
+        SAPSYSTEMNAME: NWD
+        dbms/name: HDD
+        dbms/type: hdb
+        dbs/hdb/dbname: HDD
+        dbs/hdb/schema: SAPABAP1
+        enque/deque_wait_answer: 'TRUE'
+        enque/process_location: REMOTESA
+        enque/serverhost: sapnwdas
+        enque/serverinst: '00'
+        gw/acl_mode: '1'
+        gw/sec_info: $(DIR_GLOBAL)$(DIR_SEP)secinfo$(FT_DAT)
+        icf/user_recheck: '1'
+        icm/HTTP/ASJava/disable_url_session_tracking: 'TRUE'
+        is/HTTP/show_detailed_errors: 'FALSE'
+        login/password_downwards_compatibility: '0'
+        login/system_client: '001'
+        rdisp/autoabaptime: '0'
+        rdisp/btctime: '0'
+        rdisp/bufrefmode: sendoff
+        rdisp/mshost: sapnwdas
+        rdisp/msserv: sapmsNWD
+        rdisp/msserv_internal: '3900'
+        rsdb/ssfs_connect: '0'
+        rsec/ssfs_datapath: $(DIR_GLOBAL)$(DIR_SEP)security$(DIR_SEP)rsecssfs$(DIR_SEP)data
+        rsec/ssfs_keypath: $(DIR_GLOBAL)$(DIR_SEP)security$(DIR_SEP)rsecssfs$(DIR_SEP)key
+        service/protectedwebmethods: SDEFAULT
+        system/secure_communication: ON
+        system/type: ABAP
+        vmcj/enable: off
+      instances:
+      - name: D02
+        properties:
+        - property: ICM
+          propertytype: NodeURL
+          value: HTTP://sapnwdaas1:0/sap/admin/public/index.html
+        - property: IGS
+          propertytype: NodeURL
+          value: http://sapnwdaas1:40280
+        - property: Syslog
+          propertytype: NodeWebmethod
+          value: ABAPReadSyslog
+        - property: ICM Cache
+          propertytype: NodeWebmethod
+          value: ICMGetCacheEntries
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '02'
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,ABAPSetServerInactive,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        - property: ICM Threads
+          propertytype: NodeWebmethod
+          value: ICMGetThreadList
+        - property: Open Alerts
+          propertytype: NodeWebmethod
+          value: GetAlertTree
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: sapnwdaas1
+        - property: ABAP WP Table
+          propertytype: NodeWebmethod
+          value: ABAPGetWPTable
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: D02
+        - property: Kernel Update
+          propertytype: NodeURL
+          value: https://launchpad.support.sap.com/#/softwarecenter/template/products/_APP=00200682500000001943&_EVENT=DISPHIER&HEADER=Y&FUNCTIONBAR=N&EVENT=TREE&NE=NAVIGATE&ENR=73554900100200005858&V=MAINT
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: NWD
+        - property: StartPriority
+          propertytype: Attribute
+          value: '3'
+        - property: Current Status
+          propertytype: NodeWebmethod
+          value: GetAlertTree
+        - property: Gateway Clients
+          propertytype: NodeWebmethod
+          value: GWGetClientList
+        - property: ICM Connections
+          propertytype: NodeWebmethod
+          value: ICMGetConnectionList
+        - property: Queue Statistic
+          propertytype: NodeWebmethod
+          value: GetQueueStatistic
+        - property: Gateway Connections
+          propertytype: NodeWebmethod
+          value: GWGetConnectionList
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,ABAPSetServerInactive,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: ICM Proxy Connections
+          propertytype: NodeWebmethod
+          value: ICMGetProxyConnectionList
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://sapnwdaas1:50213/sapparamEN.html
+        processes:
+        - name: gwrd
+          description: Gateway
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:47:01
+          pid: 26496
+          starttime: 2022 01 11 13:05:00
+          textstatus: Running
+        - name: icman
+          description: ICM
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:47:01
+          pid: 26497
+          starttime: 2022 01 11 13:05:00
+          textstatus: Running
+        - name: igswd_mt
+          description: IGS Watchdog
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:47:04
+          pid: 26476
+          starttime: 2022 01 11 13:04:57
+          textstatus: Running
+        - name: disp+work
+          description: Dispatcher
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:47:04
+          pid: 26475
+          starttime: 2022 01 11 13:04:57
+          textstatus: Running
+        system_instances:
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: MESSAGESERVER|ENQUE
+          hostname: sapnwdas
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '1'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ENQREP
+          hostname: sapnwder
+          httpPort: 51013
+          httpsPort: 51014
+          instanceNr: 10
+          startPriority: '0.5'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdpas
+          httpPort: 50113
+          httpsPort: 50114
+          instanceNr: 1
+          startPriority: '3'
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdaas1
+          httpPort: 50213
+          httpsPort: 50214
+          instanceNr: 2
+          startPriority: '3'
+    sapservices:
+    - LD_LIBRARY_PATH=/usr/sap/NWD/D02/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWD/D02/exe/sapstartsrv pf=/usr/sap/NWD/SYS/profile/NWD_D02_sapnwdaas1 -D -u nwdadm
+- name: vmhdbdev02
+  ip: 172.31.0.15
+  sap_instances:
+  - '10'
+  agent:
+    force_id: f7012ac4-6f6b-45e6-b6c1-e154d43d0e42
+  hardware:
+    cpus: 4
+    memory_mb: 32107
+    sockets: 1
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp3
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP3
+      VERSION: 15-SP3
+      VERSION_ID: '15.3'
+  network:
+    addresses:
+    - 10.100.2.12/24
+    hosts:
+    - ip: 10.100.2.12
+      names:
+      - vmhdbdev02.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net
+      - vmhdbdev02
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    provider: gcp
+  subscription:
+    products:
+    - arch: x86_64
+      expires_at: 2026-10-18 06:23:46 UTC
+      identifier: SLES_SAP
+      starts_at: 2021-10-18 06:23:46 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      expires_at: 2026-10-18 06:23:46 UTC
+      identifier: sle-ha
+      starts_at: 2021-10-18 06:23:46 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-public-cloud
+      status: Registered
+      version: '15.3'
+  packages: {}
+  sap:
+    systems:
+    - sid: HDD
+      profile:
+        HDB_LINKED_BINARIES: yes
+        HDB_SHARED_BINARIES: yes
+        SAPGLOBALHOST: vmhdbdev02
+        SAPSYSTEMNAME: HDD
+        hdbConfigType: DEFAULT
+        ssl/ciphersuites: 135:PFS:HIGH::EC_P256:EC_HIGH
+      landscape_id: fd44c254ccb14331e54015c720c7a1f2
+      databases:
+      - Active: yes
+        Container: ''
+        Database: HDD
+        Group: ''
+        GroupId: ''
+        Host: vmhdbdev02
+        SqlPort: '31015'
+        User: ''
+        UserId: ''
+      instances:
+      - name: HDB10
+        properties:
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '10'
+        - property: DBServices
+          propertytype: Attribute
+          value: YES
+        - property: HANA Roles
+          propertytype: Attribute
+          value: worker
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: vmhdbdev02
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: HDB10
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: HDD
+        - property: StartPriority
+          propertytype: Attribute
+          value: '0.3'
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://vmhdbdev02:51013/sapparamEN.html
+        processes:
+        - name: hdbdaemon
+          description: HDB Daemon
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:54:31
+          pid: 24133
+          starttime: 2022 01 11 12:57:31
+          textstatus: Running
+        - name: hdbxsengine
+          description: HDB XSEngine-HDD
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:54:17
+          pid: 24925
+          starttime: 2022 01 11 12:57:45
+          textstatus: Running
+        - name: hdbnameserver
+          description: HDB Nameserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:54:30
+          pid: 24153
+          starttime: 2022 01 11 12:57:32
+          textstatus: Running
+        - name: hdbindexserver
+          description: HDB Indexserver-HDD
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:54:17
+          pid: 24916
+          starttime: 2022 01 11 12:57:45
+          textstatus: Running
+        - name: hdbpreprocessor
+          description: HDB Preprocessor
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:54:18
+          pid: 24822
+          starttime: 2022 01 11 12:57:44
+          textstatus: Running
+        - name: hdbcompileserver
+          description: HDB Compileserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:54:18
+          pid: 24819
+          starttime: 2022 01 11 12:57:44
+          textstatus: Running
+        - name: hdbwebdispatcher
+          description: HDB Web Dispatcher
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:54:09
+          pid: 25653
+          starttime: 2022 01 11 12:57:53
+          textstatus: Running
+        system_instances:
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: HDB|HDB_WORKER
+          hostname: vmhdbdev02
+          httpPort: 51013
+          httpsPort: 51014
+          instanceNr: 10
+          startPriority: '0.3'
+        system_replication:
+          local_site_id: '2'
+          site/2/PRIMARY_MASTERS: vmhdbdev01
+          site/2/REPLICATION_MODE: SYNC
+          site/2/SITE_NAME: WDF
+          site/2/SOURCE_SITE_ID: '1'
+        host_configuration:
+          failoverActualGroup: default
+          failoverConfigGroup: default
+          failoverStatus: ''
+          host: vmhdbdev02
+          hostActive: yes
+          hostActualRoles: worker
+          hostConfigRoles: worker
+          hostStatus: ok
+          indexServerActualRole: master
+          indexServerConfigRole: worker
+          nameServerActualRole: master
+          nameServerConfigRole: master 1
+          removeStatus: ''
+          storageActualPartition: '1'
+          storageConfigPartition: '1'
+          storagePartition: '1'
+          workerActualGroups: default
+          workerConfigGroups: default
+        sr_state:
+          active_primary_site: '1'
+          hasConsumers: 'false'
+          isConsumer: 'true'
+          isPrimarySuspended: 'false'
+          isSource: 'false'
+          isTakeoverActive: 'false'
+          isTimetravelEnabled: 'false'
+          mapping/vmhdbdev02:
+          - WDF/vmhdbdev02
+          - NBG/vmhdbdev01
+          mode: sync
+          online: 'true'
+          operation_mode: logreplay
+          primary_masters: vmhdbdev01
+          replayMode: auto
+          siteMapping/NBG: WDF
+          siteOperationMode/NBG: primary
+          siteOperationMode/WDF: logreplay
+          siteReplicationMode/NBG: primary
+          siteReplicationMode/WDF: sync
+          siteTier/NBG: '1'
+          siteTier/WDF: '2'
+          site_id: '2'
+          site_name: WDF
+    sapservices:
+    - LD_LIBRARY_PATH=/usr/sap/HDD/HDB10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HDD/HDB10/exe/sapstartsrv pf=/usr/sap/HDD/SYS/profile/HDD_HDB10_vmhdbdev02 -D -u hddadm
+- name: vmnwdev03
+  ip: 172.31.0.16
+  sap_instances:
+  - '01'
+  agent:
+    force_id: f7b89bd5-45bc-4372-bec5-dd41eb1cc217
+  hardware:
+    cpus: 2
+    memory_mb: 7951
+    sockets: 1
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp3
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP3
+      VERSION: 15-SP3
+      VERSION_ID: '15.3'
+  network:
+    addresses:
+    - 10.100.2.23/24
+    - 10.100.2.27/24
+    hosts:
+    - ip: 10.100.2.23
+      names:
+      - vmnwdev03.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net
+      - vmnwdev03
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    provider: gcp
+  subscription:
+    products:
+    - arch: x86_64
+      expires_at: 2026-10-18 06:23:46 UTC
+      identifier: SLES_SAP
+      starts_at: 2021-10-18 06:23:46 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      expires_at: 2026-10-18 06:23:46 UTC
+      identifier: sle-ha
+      starts_at: 2021-10-18 06:23:46 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.3'
+    - arch: x86_64
+      identifier: sle-module-public-cloud
+      status: Registered
+      version: '15.3'
+  packages: {}
+  sap:
+    systems:
+    - sid: NWD
+      profile:
+        SAPDBHOST: 10.100.2.13
+        SAPGLOBALHOST: sapnwdas
+        SAPSYSTEMNAME: NWD
+        dbms/name: HDD
+        dbms/type: hdb
+        dbs/hdb/dbname: HDD
+        dbs/hdb/schema: SAPABAP1
+        enque/deque_wait_answer: 'TRUE'
+        enque/process_location: REMOTESA
+        enque/serverhost: sapnwdas
+        enque/serverinst: '00'
+        gw/acl_mode: '1'
+        gw/sec_info: $(DIR_GLOBAL)$(DIR_SEP)secinfo$(FT_DAT)
+        icf/user_recheck: '1'
+        icm/HTTP/ASJava/disable_url_session_tracking: 'TRUE'
+        is/HTTP/show_detailed_errors: 'FALSE'
+        login/password_downwards_compatibility: '0'
+        login/system_client: '001'
+        rdisp/autoabaptime: '0'
+        rdisp/btctime: '0'
+        rdisp/bufrefmode: sendoff
+        rdisp/mshost: sapnwdas
+        rdisp/msserv: sapmsNWD
+        rdisp/msserv_internal: '3900'
+        rsdb/ssfs_connect: '0'
+        rsec/ssfs_datapath: $(DIR_GLOBAL)$(DIR_SEP)security$(DIR_SEP)rsecssfs$(DIR_SEP)data
+        rsec/ssfs_keypath: $(DIR_GLOBAL)$(DIR_SEP)security$(DIR_SEP)rsecssfs$(DIR_SEP)key
+        service/protectedwebmethods: SDEFAULT
+        system/secure_communication: ON
+        system/type: ABAP
+        vmcj/enable: off
+      instances:
+      - name: D01
+        properties:
+        - property: ICM
+          propertytype: NodeURL
+          value: HTTP://sapnwdpas:0/sap/admin/public/index.html
+        - property: IGS
+          propertytype: NodeURL
+          value: http://sapnwdpas:40180
+        - property: Syslog
+          propertytype: NodeWebmethod
+          value: ABAPReadSyslog
+        - property: ICM Cache
+          propertytype: NodeWebmethod
+          value: ICMGetCacheEntries
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '01'
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,ABAPSetServerInactive,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        - property: ICM Threads
+          propertytype: NodeWebmethod
+          value: ICMGetThreadList
+        - property: Open Alerts
+          propertytype: NodeWebmethod
+          value: GetAlertTree
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: sapnwdpas
+        - property: ABAP WP Table
+          propertytype: NodeWebmethod
+          value: ABAPGetWPTable
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: D01
+        - property: Kernel Update
+          propertytype: NodeURL
+          value: https://launchpad.support.sap.com/#/softwarecenter/template/products/_APP=00200682500000001943&_EVENT=DISPHIER&HEADER=Y&FUNCTIONBAR=N&EVENT=TREE&NE=NAVIGATE&ENR=73554900100200005858&V=MAINT
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: NWD
+        - property: StartPriority
+          propertytype: Attribute
+          value: '3'
+        - property: Current Status
+          propertytype: NodeWebmethod
+          value: GetAlertTree
+        - property: Gateway Clients
+          propertytype: NodeWebmethod
+          value: GWGetClientList
+        - property: ICM Connections
+          propertytype: NodeWebmethod
+          value: ICMGetConnectionList
+        - property: Queue Statistic
+          propertytype: NodeWebmethod
+          value: GetQueueStatistic
+        - property: Gateway Connections
+          propertytype: NodeWebmethod
+          value: GWGetConnectionList
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,ABAPSetServerInactive,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: ICM Proxy Connections
+          propertytype: NodeWebmethod
+          value: ICMGetProxyConnectionList
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://sapnwdpas:50113/sapparamEN.html
+        processes:
+        - name: gwrd
+          description: Gateway
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:48:10
+          pid: 27224
+          starttime: 2022 01 11 13:03:58
+          textstatus: Running
+        - name: icman
+          description: ICM
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:48:10
+          pid: 27225
+          starttime: 2022 01 11 13:03:58
+          textstatus: Running
+        - name: igswd_mt
+          description: IGS Watchdog
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:48:13
+          pid: 26907
+          starttime: 2022 01 11 13:03:55
+          textstatus: Running
+        - name: disp+work
+          description: Dispatcher
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:48:13
+          pid: 26906
+          starttime: 2022 01 11 13:03:55
+          textstatus: Running
+        system_instances:
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: MESSAGESERVER|ENQUE
+          hostname: sapnwdas
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '1'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ENQREP
+          hostname: sapnwder
+          httpPort: 51013
+          httpsPort: 51014
+          instanceNr: 10
+          startPriority: '0.5'
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdpas
+          httpPort: 50113
+          httpsPort: 50114
+          instanceNr: 1
+          startPriority: '3'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdaas1
+          httpPort: 50213
+          httpsPort: 50214
+          instanceNr: 2
+          startPriority: '3'
+    sapservices:
+    - LD_LIBRARY_PATH=/usr/sap/NWD/D01/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWD/D01/exe/sapstartsrv pf=/usr/sap/NWD/SYS/profile/NWD_D01_sapnwdpas -D -u nwdadm
+clusters:
+- name: netweaver_cluster
+  nodes:
+  - vmnwdev02
+  - vmnwdev01
+  corosync:
+    consensus: 24000
+    join: 60
+    max_messages: 20
+    token: 20000
+    token_retransmits_before_loss_const: 10
+  state: S_IDLE
+  sbd:
+    config:
+      SBD_DELAY_START: yes
+      SBD_DEVICE: /dev/disk/by-id/scsi-36001405f01eb5f4c5c941e499beb055d
+      SBD_MOVE_TO_ROOT_CGROUP: auto
+      SBD_OPTS: ''
+      SBD_PACEMAKER: yes
+      SBD_STARTMODE: always
+      SBD_SYNC_RESOURCE_STARTUP: no
+      SBD_TIMEOUT_ACTION: flush,reboot
+      SBD_WATCHDOG_DEV: /dev/watchdog
+      SBD_WATCHDOG_TIMEOUT: '5'
+    devices:
+    - device: /dev/disk/by-id/scsi-36001405f01eb5f4c5c941e499beb055d
+      dump:
+        header_version: '2.1'
+        sector_size: 512
+        slots: 255
+        timeout_allocate: 2
+        timeout_loop: 1
+        timeout_msgwait: 10
+        timeout_watchdog: 5
+        uuid: 4e8adda1-da35-4ee4-92b9-a134494861f0
+      list:
+      - name: vmnwdev01
+        id: 0
+        status: clear
+      - name: vmnwdev02
+        id: 1
+        status: clear
+      status: healthy
+  cib:
+    tag: cib
+    children:
+    - tag: configuration
+      children:
+      - tag: crm_config
+        children:
+        - tag: cluster_property_set
+          attrs:
+            id: cib-bootstrap-options
+          children:
+          - tag: nvpair
+            attrs:
+              name: have-watchdog
+              id: cib-bootstrap-options-have-watchdog
+              value: 'true'
+          - tag: nvpair
+            attrs:
+              name: dc-version
+              id: cib-bootstrap-options-dc-version
+              value: 2.0.5+20201202.ba59be712-4.13.1-2.0.5+20201202.ba59be712
+          - tag: nvpair
+            attrs:
+              name: cluster-infrastructure
+              id: cib-bootstrap-options-cluster-infrastructure
+              value: corosync
+          - tag: nvpair
+            attrs:
+              name: cluster-name
+              id: cib-bootstrap-options-cluster-name
+              value: netweaver_cluster
+          - tag: nvpair
+            attrs:
+              name: stonith-enabled
+              id: cib-bootstrap-options-stonith-enabled
+              value: 'true'
+          - tag: nvpair
+            attrs:
+              name: stonith-timeout
+              id: cib-bootstrap-options-stonith-timeout
+              value: 144s
+          - tag: nvpair
+            attrs:
+              name: maintenance-mode
+              id: cib-bootstrap-options-maintenance-mode
+              value: 'false'
+      - tag: nodes
+        children:
+        - tag: node
+          attrs:
+            id: '1'
+            uname: vmnwdev01
+        - tag: node
+          attrs:
+            id: '2'
+            uname: vmnwdev02
+      - tag: resources
+        children:
+        - tag: primitive
+          attrs:
+            class: stonith
+            id: stonith-sbd
+            type: external/sbd
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: stonith-sbd-instance_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: pcmk_delay_max
+                id: stonith-sbd-instance_attributes-pcmk_delay_max
+                value: 30s
+        - tag: group
+          attrs:
+            id: grp_NWD_ASCS00
+          children:
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_ip_NWD_ASCS00
+              provider: heartbeat
+              type: IPaddr2
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_ip_NWD_ASCS00-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: ip
+                  id: rsc_ip_NWD_ASCS00-instance_attributes-ip
+                  value: 10.100.2.25
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_ip_NWD_ASCS00-monitor-10s
+                  interval: 10s
+                  timeout: 20s
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_fs_NWD_ASCS00
+              provider: heartbeat
+              type: Filesystem
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_fs_NWD_ASCS00-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: device
+                  id: rsc_fs_NWD_ASCS00-instance_attributes-device
+                  value: 10.100.2.33:/NWD/ASCS
+              - tag: nvpair
+                attrs:
+                  name: directory
+                  id: rsc_fs_NWD_ASCS00-instance_attributes-directory
+                  value: /usr/sap/NWD/ASCS00
+              - tag: nvpair
+                attrs:
+                  name: fstype
+                  id: rsc_fs_NWD_ASCS00-instance_attributes-fstype
+                  value: nfs4
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: start
+                  id: rsc_fs_NWD_ASCS00-start-0
+                  interval: '0'
+                  timeout: 60s
+              - tag: op
+                attrs:
+                  name: stop
+                  id: rsc_fs_NWD_ASCS00-stop-0
+                  interval: '0'
+                  timeout: 60s
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_fs_NWD_ASCS00-monitor-20s
+                  interval: 20s
+                  timeout: 40s
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_sap_NWD_ASCS00
+              provider: heartbeat
+              type: SAPInstance
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_sap_NWD_ASCS00-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: InstanceName
+                  id: rsc_sap_NWD_ASCS00-instance_attributes-InstanceName
+                  value: NWD_ASCS00_sapnwdas
+              - tag: nvpair
+                attrs:
+                  name: START_PROFILE
+                  id: rsc_sap_NWD_ASCS00-instance_attributes-START_PROFILE
+                  value: /sapmnt/NWD/profile/NWD_ASCS00_sapnwdas
+              - tag: nvpair
+                attrs:
+                  name: AUTOMATIC_RECOVER
+                  id: rsc_sap_NWD_ASCS00-instance_attributes-AUTOMATIC_RECOVER
+                  value: 'false'
+            - tag: meta_attributes
+              attrs:
+                id: rsc_sap_NWD_ASCS00-meta_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: resource-stickiness
+                  id: rsc_sap_NWD_ASCS00-meta_attributes-resource-stickiness
+                  value: '5000'
+              - tag: nvpair
+                attrs:
+                  name: failure-timeout
+                  id: rsc_sap_NWD_ASCS00-meta_attributes-failure-timeout
+                  value: '60'
+              - tag: nvpair
+                attrs:
+                  name: migration-threshold
+                  id: rsc_sap_NWD_ASCS00-meta_attributes-migration-threshold
+                  value: '1'
+              - tag: nvpair
+                attrs:
+                  name: priority
+                  id: rsc_sap_NWD_ASCS00-meta_attributes-priority
+                  value: '10'
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_sap_NWD_ASCS00-operations-monitor-120
+                  interval: '120'
+                  timeout: '60'
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_socat_NWD_ASCS00
+              provider: heartbeat
+              type: azure-lb
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_socat_NWD_ASCS00-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: port
+                  id: rsc_socat_NWD_ASCS00-instance_attributes-port
+                  value: '62000'
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_socat_NWD_ASCS00-monitor-10
+                  interval: '10'
+                  timeout: 20s
+        - tag: group
+          attrs:
+            id: grp_NWD_ERS10
+          children:
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_ip_NWD_ERS10
+              provider: heartbeat
+              type: IPaddr2
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_ip_NWD_ERS10-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: ip
+                  id: rsc_ip_NWD_ERS10-instance_attributes-ip
+                  value: 10.100.2.26
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_ip_NWD_ERS10-monitor-10s
+                  interval: 10s
+                  timeout: 20s
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_fs_NWD_ERS10
+              provider: heartbeat
+              type: Filesystem
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_fs_NWD_ERS10-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: device
+                  id: rsc_fs_NWD_ERS10-instance_attributes-device
+                  value: 10.100.2.33:/NWD/ERS
+              - tag: nvpair
+                attrs:
+                  name: directory
+                  id: rsc_fs_NWD_ERS10-instance_attributes-directory
+                  value: /usr/sap/NWD/ERS10
+              - tag: nvpair
+                attrs:
+                  name: fstype
+                  id: rsc_fs_NWD_ERS10-instance_attributes-fstype
+                  value: nfs4
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: start
+                  id: rsc_fs_NWD_ERS10-start-0
+                  interval: '0'
+                  timeout: 60s
+              - tag: op
+                attrs:
+                  name: stop
+                  id: rsc_fs_NWD_ERS10-stop-0
+                  interval: '0'
+                  timeout: 60s
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_fs_NWD_ERS10-monitor-20s
+                  interval: 20s
+                  timeout: 40s
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_sap_NWD_ERS10
+              provider: heartbeat
+              type: SAPInstance
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_sap_NWD_ERS10-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: InstanceName
+                  id: rsc_sap_NWD_ERS10-instance_attributes-InstanceName
+                  value: NWD_ERS10_sapnwder
+              - tag: nvpair
+                attrs:
+                  name: START_PROFILE
+                  id: rsc_sap_NWD_ERS10-instance_attributes-START_PROFILE
+                  value: /sapmnt/NWD/profile/NWD_ERS10_sapnwder
+              - tag: nvpair
+                attrs:
+                  name: AUTOMATIC_RECOVER
+                  id: rsc_sap_NWD_ERS10-instance_attributes-AUTOMATIC_RECOVER
+                  value: 'false'
+              - tag: nvpair
+                attrs:
+                  name: IS_ERS
+                  id: rsc_sap_NWD_ERS10-instance_attributes-IS_ERS
+                  value: 'true'
+            - tag: meta_attributes
+              attrs:
+                id: rsc_sap_NWD_ERS10-meta_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: priority
+                  id: rsc_sap_NWD_ERS10-meta_attributes-priority
+                  value: '1000'
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_sap_NWD_ERS10-operations-monitor-120
+                  interval: '120'
+                  timeout: '60'
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_socat_NWD_ERS10
+              provider: heartbeat
+              type: azure-lb
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_socat_NWD_ERS10-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: port
+                  id: rsc_socat_NWD_ERS10-instance_attributes-port
+                  value: '62110'
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_socat_NWD_ERS10-monitor-10
+                  interval: '10'
+                  timeout: 20s
+      - tag: constraints
+        children:
+        - tag: rsc_location
+          attrs:
+            id: loc_sap_NWD_failover_to_ers
+            rsc: rsc_sap_NWD_ASCS00
+  crm_mon:
+    tag: crm_mon
+    attrs:
+      version: 2.0.5
+    children:
+    - tag: summary
+      children:
+      - tag: current_dc
+        attrs:
+          name: vmnwdev01
+          id: '1'
+      - tag: nodes_configured
+        attrs:
+          number: '2'
+      - tag: last_change
+        attrs:
+          time: Tue Jan 11 12:55:06 2022
+      - tag: resources_configured
+        attrs:
+          blocked: '0'
+          disabled: '0'
+          number: '9'
+      - tag: cluster_options
+        attrs:
+          stonith-enabled: 'true'
+    - tag: nodes
+      children:
+      - tag: node
+        attrs:
+          name: vmnwdev01
+          expected_up: 'true'
+          id: '1'
+          is_dc: 'true'
+          maintenance: 'false'
+          online: 'true'
+          pending: 'false'
+          resources_running: '5'
+          shutdown: 'false'
+          standby: 'false'
+          standby_onfail: 'false'
+          type: member
+          unclean: 'false'
+      - tag: node
+        attrs:
+          name: vmnwdev02
+          expected_up: 'true'
+          id: '2'
+          is_dc: 'false'
+          maintenance: 'false'
+          online: 'true'
+          pending: 'false'
+          resources_running: '4'
+          shutdown: 'false'
+          standby: 'false'
+          standby_onfail: 'false'
+          type: member
+          unclean: 'false'
+    - tag: resources
+      children:
+      - tag: resource
+        attrs:
+          active: 'true'
+          blocked: 'false'
+          failed: 'false'
+          failure_ignored: 'false'
+          id: stonith-sbd
+          managed: 'true'
+          nodes_running_on: '1'
+          orphaned: 'false'
+          resource_agent: stonith:external/sbd
+          role: Started
+        children:
+        - tag: node
+          attrs:
+            name: vmnwdev01
+            cached: 'true'
+            id: '1'
+      - tag: group
+        attrs:
+          id: grp_NWD_ASCS00
+        children:
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_ip_NWD_ASCS00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::heartbeat:IPaddr2
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vmnwdev01
+              cached: 'true'
+              id: '1'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_fs_NWD_ASCS00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::heartbeat:Filesystem
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vmnwdev01
+              cached: 'true'
+              id: '1'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_sap_NWD_ASCS00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::heartbeat:SAPInstance
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vmnwdev01
+              cached: 'true'
+              id: '1'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_socat_NWD_ASCS00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::heartbeat:azure-lb
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vmnwdev01
+              cached: 'true'
+              id: '1'
+      - tag: group
+        attrs:
+          id: grp_NWD_ERS10
+        children:
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_ip_NWD_ERS10
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::heartbeat:IPaddr2
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vmnwdev02
+              cached: 'true'
+              id: '2'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_fs_NWD_ERS10
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::heartbeat:Filesystem
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vmnwdev02
+              cached: 'true'
+              id: '2'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_sap_NWD_ERS10
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::heartbeat:SAPInstance
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vmnwdev02
+              cached: 'true'
+              id: '2'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_socat_NWD_ERS10
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::heartbeat:azure-lb
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vmnwdev02
+              cached: 'true'
+              id: '2'
+    - tag: node_attributes
+      children:
+      - tag: node
+        attrs:
+          name: vmnwdev02
+        children:
+        - tag: attribute
+          attrs:
+            name: runs_ers_NWD
+            value: '1'
+    - tag: node_history
+      children:
+      - tag: node
+        attrs:
+          name: vmnwdev01
+        children:
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: stonith-sbd
+            migration-threshold: '3'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_sap_NWD_ASCS00
+            migration-threshold: '1'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_socat_NWD_ASCS00
+            migration-threshold: '3'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_ip_NWD_ASCS00
+            migration-threshold: '3'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_fs_NWD_ASCS00
+            migration-threshold: '3'
+      - tag: node
+        attrs:
+          name: vmnwdev02
+        children:
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_ip_NWD_ERS10
+            migration-threshold: '3'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_fs_NWD_ERS10
+            migration-threshold: '3'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_sap_NWD_ERS10
+            migration-threshold: '3'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_socat_NWD_ERS10
+            migration-threshold: '3'
+- name: hana_cluster_1
+  nodes:
+  - vmhdbdev01
+  - vmhdbdev02
+  corosync:
+    consensus: 24000
+    join: 60
+    max_messages: 20
+    token: 20000
+    token_retransmits_before_loss_const: 10
+  state: S_IDLE
+  sbd:
+    config:
+      SBD_DELAY_START: yes
+      SBD_DEVICE: /dev/disk/by-id/scsi-1LIO-ORG_IBLOCK:182cb1b1-a815-4b82-b538-7a166b9bbb4a
+      SBD_MOVE_TO_ROOT_CGROUP: auto
+      SBD_OPTS: ''
+      SBD_PACEMAKER: yes
+      SBD_STARTMODE: always
+      SBD_SYNC_RESOURCE_STARTUP: no
+      SBD_TIMEOUT_ACTION: flush,reboot
+      SBD_WATCHDOG_DEV: /dev/watchdog
+      SBD_WATCHDOG_TIMEOUT: '5'
+    devices:
+    - device: /dev/disk/by-id/scsi-1LIO-ORG_IBLOCK:182cb1b1-a815-4b82-b538-7a166b9bbb4a
+      dump:
+        header_version: '2.1'
+        sector_size: 512
+        slots: 255
+        timeout_allocate: 2
+        timeout_loop: 1
+        timeout_msgwait: 10
+        timeout_watchdog: 5
+        uuid: cc39771e-ea2f-4fb1-8968-a6176aee3d0a
+      list:
+      - name: vmhdbdev01
+        id: 0
+        status: clear
+      - name: vmhdbdev02
+        id: 1
+        status: clear
+      status: healthy
+  cib:
+    tag: cib
+    children:
+    - tag: configuration
+      children:
+      - tag: crm_config
+        children:
+        - tag: cluster_property_set
+          attrs:
+            id: cib-bootstrap-options
+          children:
+          - tag: nvpair
+            attrs:
+              name: have-watchdog
+              id: cib-bootstrap-options-have-watchdog
+              value: 'true'
+          - tag: nvpair
+            attrs:
+              name: dc-version
+              id: cib-bootstrap-options-dc-version
+              value: 2.0.5+20201202.ba59be712-4.13.1-2.0.5+20201202.ba59be712
+          - tag: nvpair
+            attrs:
+              name: cluster-infrastructure
+              id: cib-bootstrap-options-cluster-infrastructure
+              value: corosync
+          - tag: nvpair
+            attrs:
+              name: cluster-name
+              id: cib-bootstrap-options-cluster-name
+              value: hana_cluster_1
+          - tag: nvpair
+            attrs:
+              name: stonith-enabled
+              id: cib-bootstrap-options-stonith-enabled
+              value: 'true'
+          - tag: nvpair
+            attrs:
+              name: stonith-timeout
+              id: cib-bootstrap-options-stonith-timeout
+              value: 144s
+          - tag: nvpair
+            attrs:
+              name: maintenance-mode
+              id: cib-bootstrap-options-maintenance-mode
+              value: 'false'
+        - tag: cluster_property_set
+          attrs:
+            id: SAPHanaSR
+          children:
+          - tag: nvpair
+            attrs:
+              name: hana_hdd_site_srHook_WDF
+              id: SAPHanaSR-hana_hdd_site_srHook_WDF
+              value: PRIM
+      - tag: nodes
+        children:
+        - tag: node
+          attrs:
+            id: '1'
+            uname: vmhdbdev01
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: nodes-1
+            children:
+            - tag: nvpair
+              attrs:
+                name: lpa_hdd_lpt
+                id: nodes-1-lpa_hdd_lpt
+                value: '10'
+            - tag: nvpair
+              attrs:
+                name: hana_hdd_vhost
+                id: nodes-1-hana_hdd_vhost
+                value: vmhdbdev01
+            - tag: nvpair
+              attrs:
+                name: hana_hdd_site
+                id: nodes-1-hana_hdd_site
+                value: NBG
+            - tag: nvpair
+              attrs:
+                name: hana_hdd_op_mode
+                id: nodes-1-hana_hdd_op_mode
+                value: logreplay
+            - tag: nvpair
+              attrs:
+                name: hana_hdd_srmode
+                id: nodes-1-hana_hdd_srmode
+                value: sync
+            - tag: nvpair
+              attrs:
+                name: hana_hdd_remoteHost
+                id: nodes-1-hana_hdd_remoteHost
+                value: vmhdbdev02
+        - tag: node
+          attrs:
+            id: '2'
+            uname: vmhdbdev02
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: nodes-2
+            children:
+            - tag: nvpair
+              attrs:
+                name: lpa_hdd_lpt
+                id: nodes-2-lpa_hdd_lpt
+                value: '1643125026'
+            - tag: nvpair
+              attrs:
+                name: hana_hdd_op_mode
+                id: nodes-2-hana_hdd_op_mode
+                value: logreplay
+            - tag: nvpair
+              attrs:
+                name: hana_hdd_vhost
+                id: nodes-2-hana_hdd_vhost
+                value: vmhdbdev02
+            - tag: nvpair
+              attrs:
+                name: hana_hdd_remoteHost
+                id: nodes-2-hana_hdd_remoteHost
+                value: vmhdbdev01
+            - tag: nvpair
+              attrs:
+                name: hana_hdd_site
+                id: nodes-2-hana_hdd_site
+                value: WDF
+            - tag: nvpair
+              attrs:
+                name: hana_hdd_srmode
+                id: nodes-2-hana_hdd_srmode
+                value: sync
+      - tag: resources
+        children:
+        - tag: primitive
+          attrs:
+            class: stonith
+            id: stonith-sbd
+            type: external/sbd
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: stonith-sbd-instance_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: pcmk_delay_max
+                id: stonith-sbd-instance_attributes-pcmk_delay_max
+                value: '15'
+          - tag: operations
+            children:
+            - tag: op
+              attrs:
+                name: monitor
+                id: stonith-sbd-monitor-15
+                interval: '15'
+                timeout: '15'
+        - tag: master
+          attrs:
+            id: msl_SAPHana_HDD_HDB10
+          children:
+          - tag: meta_attributes
+            attrs:
+              id: msl_SAPHana_HDD_HDB10-meta_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: clone-max
+                id: msl_SAPHana_HDD_HDB10-meta_attributes-clone-max
+                value: '2'
+            - tag: nvpair
+              attrs:
+                name: clone-node-max
+                id: msl_SAPHana_HDD_HDB10-meta_attributes-clone-node-max
+                value: '1'
+            - tag: nvpair
+              attrs:
+                name: interleave
+                id: msl_SAPHana_HDD_HDB10-meta_attributes-interleave
+                value: 'true'
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_SAPHana_HDD_HDB10
+              provider: suse
+              type: SAPHana
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_SAPHana_HDD_HDB10-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: SID
+                  id: rsc_SAPHana_HDD_HDB10-instance_attributes-SID
+                  value: HDD
+              - tag: nvpair
+                attrs:
+                  name: InstanceNumber
+                  id: rsc_SAPHana_HDD_HDB10-instance_attributes-InstanceNumber
+                  value: '10'
+              - tag: nvpair
+                attrs:
+                  name: PREFER_SITE_TAKEOVER
+                  id: rsc_SAPHana_HDD_HDB10-instance_attributes-PREFER_SITE_TAKEOVER
+                  value: 'True'
+              - tag: nvpair
+                attrs:
+                  name: AUTOMATED_REGISTER
+                  id: rsc_SAPHana_HDD_HDB10-instance_attributes-AUTOMATED_REGISTER
+                  value: 'False'
+              - tag: nvpair
+                attrs:
+                  name: DUPLICATE_PRIMARY_TIMEOUT
+                  id: rsc_SAPHana_HDD_HDB10-instance_attributes-DUPLICATE_PRIMARY_TIMEOUT
+                  value: '7200'
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: start
+                  id: rsc_SAPHana_HDD_HDB10-start-0
+                  interval: '0'
+                  timeout: '3600'
+              - tag: op
+                attrs:
+                  name: stop
+                  id: rsc_SAPHana_HDD_HDB10-stop-0
+                  interval: '0'
+                  timeout: '3600'
+              - tag: op
+                attrs:
+                  name: promote
+                  id: rsc_SAPHana_HDD_HDB10-promote-0
+                  interval: '0'
+                  timeout: '3600'
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_SAPHana_HDD_HDB10-monitor-60
+                  interval: '60'
+                  role: Master
+                  timeout: '700'
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_SAPHana_HDD_HDB10-monitor-61
+                  interval: '61'
+                  role: Slave
+                  timeout: '700'
+        - tag: clone
+          attrs:
+            id: cln_SAPHanaTopology_HDD_HDB10
+          children:
+          - tag: meta_attributes
+            attrs:
+              id: cln_SAPHanaTopology_HDD_HDB10-meta_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: clone-node-max
+                id: cln_SAPHanaTopology_HDD_HDB10-meta_attributes-clone-node-max
+                value: '1'
+            - tag: nvpair
+              attrs:
+                name: interleave
+                id: cln_SAPHanaTopology_HDD_HDB10-meta_attributes-interleave
+                value: 'true'
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_SAPHanaTopology_HDD_HDB10
+              provider: suse
+              type: SAPHanaTopology
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_SAPHanaTopology_HDD_HDB10-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: SID
+                  id: rsc_SAPHanaTopology_HDD_HDB10-instance_attributes-SID
+                  value: HDD
+              - tag: nvpair
+                attrs:
+                  name: InstanceNumber
+                  id: rsc_SAPHanaTopology_HDD_HDB10-instance_attributes-InstanceNumber
+                  value: '10'
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_SAPHanaTopology_HDD_HDB10-monitor-10
+                  interval: '10'
+                  timeout: '600'
+              - tag: op
+                attrs:
+                  name: start
+                  id: rsc_SAPHanaTopology_HDD_HDB10-start-0
+                  interval: '0'
+                  timeout: '600'
+              - tag: op
+                attrs:
+                  name: stop
+                  id: rsc_SAPHanaTopology_HDD_HDB10-stop-0
+                  interval: '0'
+                  timeout: '300'
+        - tag: group
+          attrs:
+            id: g_ip_HDD_HDB10
+          children:
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_ip_HDD_HDB10
+              provider: heartbeat
+              type: IPaddr2
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_ip_HDD_HDB10-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: ip
+                  id: rsc_ip_HDD_HDB10-instance_attributes-ip
+                  value: 10.100.2.13
+              - tag: nvpair
+                attrs:
+                  name: cidr_netmask
+                  id: rsc_ip_HDD_HDB10-instance_attributes-cidr_netmask
+                  value: '24'
+              - tag: nvpair
+                attrs:
+                  name: nic
+                  id: rsc_ip_HDD_HDB10-instance_attributes-nic
+                  value: eth0
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: start
+                  id: rsc_ip_HDD_HDB10-start-0
+                  interval: '0'
+                  timeout: '20'
+              - tag: op
+                attrs:
+                  name: stop
+                  id: rsc_ip_HDD_HDB10-stop-0
+                  interval: '0'
+                  timeout: '20'
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_ip_HDD_HDB10-monitor-10
+                  interval: '10'
+                  timeout: '20'
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_socat_HDD_HDB10
+              provider: heartbeat
+              type: azure-lb
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_socat_HDD_HDB10-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: port
+                  id: rsc_socat_HDD_HDB10-instance_attributes-port
+                  value: '62510'
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_socat_HDD_HDB10-monitor-10
+                  interval: '10'
+                  timeout: '20'
+      - tag: constraints
+  crm_mon:
+    tag: crm_mon
+    attrs:
+      version: 2.0.5
+    children:
+    - tag: summary
+      children:
+      - tag: current_dc
+        attrs:
+          name: vmhdbdev01
+          id: '1'
+      - tag: nodes_configured
+        attrs:
+          number: '2'
+      - tag: last_change
+        attrs:
+          time: Tue Jan 25 15:37:06 2022
+      - tag: resources_configured
+        attrs:
+          blocked: '0'
+          disabled: '0'
+          number: '7'
+      - tag: cluster_options
+        attrs:
+          stonith-enabled: 'true'
+    - tag: nodes
+      children:
+      - tag: node
+        attrs:
+          name: vmhdbdev01
+          expected_up: 'true'
+          id: '1'
+          is_dc: 'true'
+          maintenance: 'false'
+          online: 'true'
+          pending: 'false'
+          resources_running: '2'
+          shutdown: 'false'
+          standby: 'false'
+          standby_onfail: 'false'
+          type: member
+          unclean: 'false'
+      - tag: node
+        attrs:
+          name: vmhdbdev02
+          expected_up: 'true'
+          id: '2'
+          is_dc: 'false'
+          maintenance: 'false'
+          online: 'true'
+          pending: 'false'
+          resources_running: '4'
+          shutdown: 'false'
+          standby: 'false'
+          standby_onfail: 'false'
+          type: member
+          unclean: 'false'
+    - tag: resources
+      children:
+      - tag: resource
+        attrs:
+          active: 'true'
+          blocked: 'false'
+          failed: 'false'
+          failure_ignored: 'false'
+          id: stonith-sbd
+          managed: 'true'
+          nodes_running_on: '1'
+          orphaned: 'false'
+          resource_agent: stonith:external/sbd
+          role: Started
+        children:
+        - tag: node
+          attrs:
+            name: vmhdbdev01
+            cached: 'true'
+            id: '1'
+      - tag: clone
+        attrs:
+          failed: 'false'
+          failure_ignored: 'false'
+          id: msl_SAPHana_HDD_HDB10
+          managed: 'true'
+          multi_state: 'true'
+          unique: 'false'
+        children:
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHana_HDD_HDB10
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHana
+            role: Master
+          children:
+          - tag: node
+            attrs:
+              name: vmhdbdev02
+              cached: 'true'
+              id: '2'
+        - tag: resource
+          attrs:
+            active: 'false'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHana_HDD_HDB10
+            managed: 'true'
+            nodes_running_on: '0'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHana
+            role: Stopped
+      - tag: clone
+        attrs:
+          failed: 'false'
+          failure_ignored: 'false'
+          id: cln_SAPHanaTopology_HDD_HDB10
+          managed: 'true'
+          multi_state: 'false'
+          unique: 'false'
+        children:
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaTopology_HDD_HDB10
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaTopology
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vmhdbdev02
+              cached: 'true'
+              id: '2'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaTopology_HDD_HDB10
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaTopology
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vmhdbdev01
+              cached: 'true'
+              id: '1'
+      - tag: group
+        attrs:
+          id: g_ip_HDD_HDB10
+        children:
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_ip_HDD_HDB10
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::heartbeat:IPaddr2
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vmhdbdev02
+              cached: 'true'
+              id: '2'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_socat_HDD_HDB10
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::heartbeat:azure-lb
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vmhdbdev02
+              cached: 'true'
+              id: '2'
+    - tag: node_attributes
+      children:
+      - tag: node
+        attrs:
+          name: vmhdbdev01
+        children:
+        - tag: attribute
+          attrs:
+            name: hana_hdd_clone_state
+            value: UNDEFINED
+        - tag: attribute
+          attrs:
+            name: hana_hdd_op_mode
+            value: logreplay
+        - tag: attribute
+          attrs:
+            name: hana_hdd_remoteHost
+            value: vmhdbdev02
+        - tag: attribute
+          attrs:
+            name: hana_hdd_roles
+            value: '1:P:master1::worker:'
+        - tag: attribute
+          attrs:
+            name: hana_hdd_site
+            value: NBG
+        - tag: attribute
+          attrs:
+            name: hana_hdd_srmode
+            value: sync
+        - tag: attribute
+          attrs:
+            name: hana_hdd_sync_state
+            value: SFAIL
+        - tag: attribute
+          attrs:
+            name: hana_hdd_version
+            value: 2.00.057.00.1629894416
+        - tag: attribute
+          attrs:
+            name: hana_hdd_vhost
+            value: vmhdbdev01
+        - tag: attribute
+          attrs:
+            name: lpa_hdd_lpt
+            value: '10'
+        - tag: attribute
+          attrs:
+            name: master-rsc_SAPHana_HDD_HDB10
+            value: '-9000'
+      - tag: node
+        attrs:
+          name: vmhdbdev02
+        children:
+        - tag: attribute
+          attrs:
+            name: hana_hdd_clone_state
+            value: PROMOTED
+        - tag: attribute
+          attrs:
+            name: hana_hdd_op_mode
+            value: logreplay
+        - tag: attribute
+          attrs:
+            name: hana_hdd_remoteHost
+            value: vmhdbdev01
+        - tag: attribute
+          attrs:
+            name: hana_hdd_roles
+            value: 4:P:master1:master:worker:master
+        - tag: attribute
+          attrs:
+            name: hana_hdd_site
+            value: WDF
+        - tag: attribute
+          attrs:
+            name: hana_hdd_srmode
+            value: sync
+        - tag: attribute
+          attrs:
+            name: hana_hdd_sync_state
+            value: PRIM
+        - tag: attribute
+          attrs:
+            name: hana_hdd_version
+            value: 2.00.057.00.1629894416
+        - tag: attribute
+          attrs:
+            name: hana_hdd_vhost
+            value: vmhdbdev02
+        - tag: attribute
+          attrs:
+            name: lpa_hdd_lpt
+            value: '1643125026'
+        - tag: attribute
+          attrs:
+            name: master-rsc_SAPHana_HDD_HDB10
+            value: '150'
+    - tag: node_history
+      children:
+      - tag: node
+        attrs:
+          name: vmhdbdev02
+        children:
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_ip_HDD_HDB10
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_socat_HDD_HDB10
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHana_HDD_HDB10
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaTopology_HDD_HDB10
+            migration-threshold: '5000'
+      - tag: node
+        attrs:
+          name: vmhdbdev01
+        children:
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: stonith-sbd
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_ip_HDD_HDB10
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_socat_HDD_HDB10
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '1000000'
+            id: rsc_SAPHana_HDD_HDB10
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaTopology_HDD_HDB10
+            migration-threshold: '5000'

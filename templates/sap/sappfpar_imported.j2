@@ -1,0 +1,10 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#- `sappfpar SAPSYSTEMNAME SAPGLOBALHOST SAPFQDN SAPDBHOST dbs/hdb/dbname dbs/hdb/schema
+   rdisp/msp/msserv rdisp/msserv_internal name=<SID>` of an imported host: the eight values of
+   DEFAULT.PFL with nothing between them and no newline. Agent v3.2.0 takes the MD5 of this
+   text as the Id of an application system (sapsystem.go getUniqueIDApplication). -#}
+{% set sid = args[-1][5:] %}
+{% for s in host.sap.systems if s.sid == sid %}
+{% for key in args[:-1] %}{{ s.profile[key] | default("") }}{% endfor %}
+{% endfor %}

@@ -1,0 +1,5 @@
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Copied unchanged from trento-project/web 3.2.0,
+test/fixtures/scenarios/hana-scale-up-multi-tier/42f15836-de3e-4bda-936f-1af85f683c08_sap_system_discovery.json

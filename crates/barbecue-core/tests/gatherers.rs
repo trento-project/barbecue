@@ -1011,7 +1011,7 @@ fn gopsutil_os_version(os_release: &str) -> Option<String> {
 
 #[test]
 fn an_imported_host_gets_the_fqdn_and_the_os_version_of_its_fixture() {
-    let dir = root().join("scenarios/sap-system-java");
+    let dir = root().join("scenarios/photofinish/sap-system-java");
     let templates = root().join("templates");
     let scenario = Scenario::load(&dir, &templates, None).unwrap();
     let renderer = Renderer::new(&templates, &dir).unwrap();

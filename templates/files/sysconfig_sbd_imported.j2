@@ -1,0 +1,7 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{# /etc/sysconfig/sbd of an imported cluster: every key of `sbd.config`. The agent reads the
+   file with envparse (internal/core/cluster/sbd.go), which removes the double quotes. #}
+{% for key, value in cluster.sbd.config | dictsort %}
+{{ key }}="{{ value | string | replace('\\', '\\\\') | replace('"', '\\"') }}"
+{% endfor %}

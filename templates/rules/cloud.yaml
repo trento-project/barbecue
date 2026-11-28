@@ -8,6 +8,14 @@
 # only where the expression holds, so a host without the data answers "no rule".
 # `fakehost` sends `su -lc "<cmd>" <user>` as argv = the split command with `user` set.
 commands:
+  # Bare metal (`barbecue import` writes it for a host whose folder has no cloud payload):
+  # systemd-detect-virt prints `none` and exits 1, so agent v3.2.0 counts an error, finds no
+  # provider and sends no cloud payload (internal/core/cloud/metadata.go).
+  - id: systemd-detect-virt-bare-metal
+    when: host.cloud is defined and host.cloud.provider is defined and host.cloud.provider == "bare-metal"
+    command: systemd-detect-virt
+    stdout: "none\n"
+    exit_code: 1
   - id: dmidecode-string
     when: host.cloud is defined and host.cloud.provider is defined
     command: dmidecode

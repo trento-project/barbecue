@@ -1,0 +1,1820 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Imported by `barbecue import` from the photofinish fixture folder hana-diskless-sbd. Import it
+# again rather than edit it by hand.
+#
+# Each host keeps the agent ID of its fixture (agent.force_id) and holds the inputs that agent
+# 3.2.0 reads. `barbecue roundtrip --fixture <folder>` compares the payloads of the real agent
+# with the fixtures.
+#
+# Not invertible, so the round-trip ignores them (ignore.yaml):
+# - ha_cluster_discovery $.Id: the MD5 of /etc/corosync/authkey
+#  (internal/core/cluster/cluster.go). The nodes of one fixture cluster share one model cluster,
+#  so they share one authkey and one Id, which the loader derives from the cluster name and the
+#  salt.
+# - sap_system_discovery $[*].Id of a database: the MD5 of the landscape id in nameserver.ini
+#  (internal/core/sapsystem/sapsystem.go getUniqueIDHana). The import writes the fixture Id as
+#  the landscape id, so the hosts of one database share one Id.
+# - sap_system_discovery $[*].Id of an application: the MD5 of the sappfpar output. sappfpar
+#  prints the eight profile values of DEFAULT.PFL; the Ids that it does not give are listed
+#  below.
+
+name: hana-diskless-sbd
+hosts:
+- name: vmh3shdb01
+  ip: 172.31.0.11
+  sap_instances:
+  - '00'
+  agent:
+    force_id: 0f6e6491-21f2-495e-9f2d-bc50b872efaf
+  hardware:
+    cpus: 56
+    memory_mb: 1547378
+    sockets: 2
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp4
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP4
+      VERSION: 15-SP4
+      VERSION_ID: '15.4'
+  network:
+    addresses:
+    - 10.110.1.11/24
+    - 10.110.1.14/24
+    - 10.110.1.15/24
+    hosts:
+    - ip: 10.110.1.11
+      names:
+      - vmh3shdb01.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net
+      - vmh3shdb01
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    provider: vmware
+  subscription:
+    products:
+    - arch: x86_64
+      identifier: SLES_SAP
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-ha
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-manager-tools
+      status: Registered
+      version: '15'
+  packages:
+    saptune:
+      version: 3.1.1
+  saptune:
+    status:
+      $schema: file:///usr/share/saptune/schemas/1.0/saptune_status.schema.json
+      argv: saptune --format json status
+      command: status
+      exit code: 0
+      messages:
+      - message: |
+          sysctl.go:75: Parameter 'fs.aio-max-nr' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(18446744073709551615).
+        priority: WARNING
+      - message: |
+          ini.go:310: block device related section settings detected: Traversing all block devices can take a considerable amount of time.
+        priority: NOTICE
+      pid: 31165
+      publish time: 2024-01-23 12:49:30.488
+      result:
+        Notes applied:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes applied by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Notes enabled:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes enabled additionally: []
+        Notes enabled by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Solution applied:
+        - Solution ID: HANA
+          applied partially: false
+        Solution enabled:
+        - HANA
+        configured version: '3'
+        package version: 3.1.1
+        remember message: |2+
+
+          The systemd system state is NOT ok.
+          Please call 'saptune check' to get guidance to resolve the issues!
+
+        services:
+          sapconf: []
+          saptune:
+          - enabled
+          - active
+          tuned:
+          - disabled
+          - inactive
+        staging:
+          Notes staged: []
+          Solutions staged: []
+          staging enabled: false
+        systemd system state: degraded
+        tuning state: compliant
+        virtualization: vmware
+  sap:
+    systems:
+    - sid: H3S
+      profile:
+        HDB_LINKED_BINARIES: yes
+        HDB_SHARED_BINARIES: yes
+        SAPGLOBALHOST: vmh3shdb01
+        SAPSYSTEMNAME: H3S
+        hdbConfigType: DEFAULT
+        ssl/ciphersuites: 550:PFS:HIGH::EC_P256:EC_HIGH
+        ssl/client_ciphersuites: 150:PFS:HIGH::EC_P256:EC_HIGH
+      landscape_id: ed918c768becd0dfc8218c233e1ae964
+      databases:
+      - Active: no
+        Container: ''
+        Database: H3S
+        Group: ''
+        GroupId: ''
+        Host: vmh3shdb01
+        SqlPort: '30015'
+        User: ''
+        UserId: ''
+      instances:
+      - name: HDB00
+        properties:
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://vmh3shdb01:50013/sapparamEN.html
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,ABAPSetServerInactive,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: DBServices
+          propertytype: Attribute
+          value: YES
+        - property: HANA Roles
+          propertytype: Attribute
+          value: worker
+        - property: StartPriority
+          propertytype: Attribute
+          value: '0.3'
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '00'
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: H3S
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: vmh3shdb01
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: HDB00
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,ABAPSetServerInactive,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        processes:
+        - name: hdbdaemon
+          description: HDB Daemon
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:11:16
+          pid: 29005
+          starttime: 2023 08 31 03:49:08
+          textstatus: Running
+        - name: hdbcompileserver
+          description: HDB Compileserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:11:05
+          pid: 30006
+          starttime: 2023 08 31 03:49:19
+          textstatus: Running
+        - name: hdbnameserver
+          description: HDB Nameserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:11:16
+          pid: 29028
+          starttime: 2023 08 31 03:49:08
+          textstatus: Running
+        - name: hdbpreprocessor
+          description: HDB Preprocessor
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:11:05
+          pid: 30009
+          starttime: 2023 08 31 03:49:19
+          textstatus: Running
+        - name: hdbwebdispatcher
+          description: HDB Web Dispatcher
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:11:04
+          pid: 30040
+          starttime: 2023 08 31 03:49:20
+          textstatus: Running
+        system_instances:
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: HDB|HDB_WORKER
+          hostname: vmh3shdb01
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '0.3'
+        system_replication:
+          local_site_id: '1'
+          overall_in_sync_status: SYSTEM_NOT_IN_SYNC
+          overall_replication_status: ERROR
+          service/vmh3shdb01/30001/CREATION_TIME: 2023-08-31 03:49:20.052365
+          service/vmh3shdb01/30001/DATABASE: SYSTEMDB
+          service/vmh3shdb01/30001/FULL_SYNC: DISABLED
+          service/vmh3shdb01/30001/HOST: vmh3shdb01
+          service/vmh3shdb01/30001/LAST_LOG_POSITION: '261571584'
+          service/vmh3shdb01/30001/LAST_LOG_POSITION_TIME: 2023-08-31 04:00:24.801839
+          service/vmh3shdb01/30001/LAST_RESET_TIME: 2023-08-31 03:49:20.052365
+          service/vmh3shdb01/30001/LAST_SAVEPOINT_LOG_POSITION: '261571330'
+          service/vmh3shdb01/30001/LAST_SAVEPOINT_START_TIME: 2023-08-31 03:59:50.494174
+          service/vmh3shdb01/30001/LAST_SAVEPOINT_VERSION: '49808'
+          service/vmh3shdb01/30001/OPERATION_MODE: logreplay_readaccess
+          service/vmh3shdb01/30001/PORT: '30001'
+          service/vmh3shdb01/30001/REPLAYED_LOG_POSITION: '261571584'
+          service/vmh3shdb01/30001/REPLAYED_LOG_POSITION_TIME: 2023-08-31 04:00:24.801839
+          service/vmh3shdb01/30001/REPLICATION_MODE: SYNC
+          service/vmh3shdb01/30001/REPLICATION_STATUS: ACTIVE
+          service/vmh3shdb01/30001/REPLICATION_STATUS_DETAILS: ''
+          service/vmh3shdb01/30001/RESET_COUNT: '0'
+          service/vmh3shdb01/30001/SECONDARY_ACTIVE_STATUS: YES
+          service/vmh3shdb01/30001/SECONDARY_CONNECT_TIME: 2023-08-31 03:49:46.356550
+          service/vmh3shdb01/30001/SECONDARY_FAILOVER_COUNT: '0'
+          service/vmh3shdb01/30001/SECONDARY_FULLY_SYNCED: 'True'
+          service/vmh3shdb01/30001/SECONDARY_HOST: vmh3shdb02
+          service/vmh3shdb01/30001/SECONDARY_PORT: '30001'
+          service/vmh3shdb01/30001/SECONDARY_RECONNECT_COUNT: '0'
+          service/vmh3shdb01/30001/SECONDARY_SITE_ID: '2'
+          service/vmh3shdb01/30001/SECONDARY_SITE_NAME: Trento
+          service/vmh3shdb01/30001/SERVICE_NAME: nameserver
+          service/vmh3shdb01/30001/SHIPPED_DELTA_REPLICA_COUNT: '0'
+          service/vmh3shdb01/30001/SHIPPED_DELTA_REPLICA_DURATION: '0'
+          service/vmh3shdb01/30001/SHIPPED_DELTA_REPLICA_SIZE: '0'
+          service/vmh3shdb01/30001/SHIPPED_FULL_REPLICA_COUNT: '0'
+          service/vmh3shdb01/30001/SHIPPED_FULL_REPLICA_DURATION: '0'
+          service/vmh3shdb01/30001/SHIPPED_FULL_REPLICA_SIZE: '0'
+          service/vmh3shdb01/30001/SHIPPED_LAST_DELTA_REPLICA_END_TIME: '-'
+          service/vmh3shdb01/30001/SHIPPED_LAST_DELTA_REPLICA_SIZE: '0'
+          service/vmh3shdb01/30001/SHIPPED_LAST_DELTA_REPLICA_START_TIME: '-'
+          service/vmh3shdb01/30001/SHIPPED_LAST_FULL_REPLICA_END_TIME: '-'
+          service/vmh3shdb01/30001/SHIPPED_LAST_FULL_REPLICA_SIZE: '0'
+          service/vmh3shdb01/30001/SHIPPED_LAST_FULL_REPLICA_START_TIME: '-'
+          service/vmh3shdb01/30001/SHIPPED_LOG_BUFFERS_COUNT: '199'
+          service/vmh3shdb01/30001/SHIPPED_LOG_BUFFERS_DURATION: '124946'
+          service/vmh3shdb01/30001/SHIPPED_LOG_BUFFERS_SIZE: '2875392'
+          service/vmh3shdb01/30001/SHIPPED_LOG_POSITION: '261571584'
+          service/vmh3shdb01/30001/SHIPPED_LOG_POSITION_TIME: 2023-08-31 04:00:24.801839
+          service/vmh3shdb01/30001/SHIPPED_SAVEPOINT_LOG_POSITION: '0'
+          service/vmh3shdb01/30001/SHIPPED_SAVEPOINT_START_TIME: '-'
+          service/vmh3shdb01/30001/SHIPPED_SAVEPOINT_VERSION: '0'
+          service/vmh3shdb01/30001/SITE_ID: '1'
+          service/vmh3shdb01/30001/SITE_NAME: Rome
+          service/vmh3shdb01/30001/VOLUME_ID: '1'
+          service/vmh3shdb01/30003/CREATION_TIME: '-'
+          service/vmh3shdb01/30003/DATABASE: H3S
+          service/vmh3shdb01/30003/FULL_SYNC: DISABLED
+          service/vmh3shdb01/30003/HOST: vmh3shdb01
+          service/vmh3shdb01/30003/LAST_LOG_POSITION: '0'
+          service/vmh3shdb01/30003/LAST_LOG_POSITION_TIME: '-'
+          service/vmh3shdb01/30003/LAST_RESET_TIME: '-'
+          service/vmh3shdb01/30003/LAST_SAVEPOINT_LOG_POSITION: '0'
+          service/vmh3shdb01/30003/LAST_SAVEPOINT_START_TIME: '-'
+          service/vmh3shdb01/30003/LAST_SAVEPOINT_VERSION: '0'
+          service/vmh3shdb01/30003/OPERATION_MODE: logreplay_readaccess
+          service/vmh3shdb01/30003/PORT: '30003'
+          service/vmh3shdb01/30003/REPLAYED_LOG_POSITION: '0'
+          service/vmh3shdb01/30003/REPLAYED_LOG_POSITION_TIME: '-'
+          service/vmh3shdb01/30003/REPLICATION_MODE: SYNC
+          service/vmh3shdb01/30003/REPLICATION_STATUS: ERROR
+          service/vmh3shdb01/30003/REPLICATION_STATUS_DETAILS: Database 'H3S' was stopped and not yet initialized
+          service/vmh3shdb01/30003/RESET_COUNT: '0'
+          service/vmh3shdb01/30003/SECONDARY_ACTIVE_STATUS: NO
+          service/vmh3shdb01/30003/SECONDARY_CONNECT_TIME: '-'
+          service/vmh3shdb01/30003/SECONDARY_FAILOVER_COUNT: '0'
+          service/vmh3shdb01/30003/SECONDARY_FULLY_SYNCED: 'False'
+          service/vmh3shdb01/30003/SECONDARY_HOST: vmh3shdb02
+          service/vmh3shdb01/30003/SECONDARY_PORT: '30003'
+          service/vmh3shdb01/30003/SECONDARY_RECONNECT_COUNT: '0'
+          service/vmh3shdb01/30003/SECONDARY_SITE_ID: '2'
+          service/vmh3shdb01/30003/SECONDARY_SITE_NAME: Trento
+          service/vmh3shdb01/30003/SERVICE_NAME: indexserver
+          service/vmh3shdb01/30003/SHIPPED_DELTA_REPLICA_COUNT: '0'
+          service/vmh3shdb01/30003/SHIPPED_DELTA_REPLICA_DURATION: '0'
+          service/vmh3shdb01/30003/SHIPPED_DELTA_REPLICA_SIZE: '0'
+          service/vmh3shdb01/30003/SHIPPED_FULL_REPLICA_COUNT: '0'
+          service/vmh3shdb01/30003/SHIPPED_FULL_REPLICA_DURATION: '0'
+          service/vmh3shdb01/30003/SHIPPED_FULL_REPLICA_SIZE: '0'
+          service/vmh3shdb01/30003/SHIPPED_LAST_DELTA_REPLICA_END_TIME: '-'
+          service/vmh3shdb01/30003/SHIPPED_LAST_DELTA_REPLICA_SIZE: '0'
+          service/vmh3shdb01/30003/SHIPPED_LAST_DELTA_REPLICA_START_TIME: '-'
+          service/vmh3shdb01/30003/SHIPPED_LAST_FULL_REPLICA_END_TIME: '-'
+          service/vmh3shdb01/30003/SHIPPED_LAST_FULL_REPLICA_SIZE: '0'
+          service/vmh3shdb01/30003/SHIPPED_LAST_FULL_REPLICA_START_TIME: '-'
+          service/vmh3shdb01/30003/SHIPPED_LOG_BUFFERS_COUNT: '0'
+          service/vmh3shdb01/30003/SHIPPED_LOG_BUFFERS_DURATION: '0'
+          service/vmh3shdb01/30003/SHIPPED_LOG_BUFFERS_SIZE: '0'
+          service/vmh3shdb01/30003/SHIPPED_LOG_POSITION: '0'
+          service/vmh3shdb01/30003/SHIPPED_LOG_POSITION_TIME: '-'
+          service/vmh3shdb01/30003/SHIPPED_SAVEPOINT_LOG_POSITION: '0'
+          service/vmh3shdb01/30003/SHIPPED_SAVEPOINT_START_TIME: '-'
+          service/vmh3shdb01/30003/SHIPPED_SAVEPOINT_VERSION: '0'
+          service/vmh3shdb01/30003/SITE_ID: '1'
+          service/vmh3shdb01/30003/SITE_NAME: Rome
+          service/vmh3shdb01/30003/VOLUME_ID: '3'
+          service/vmh3shdb01/30007/CREATION_TIME: '-'
+          service/vmh3shdb01/30007/DATABASE: H3S
+          service/vmh3shdb01/30007/FULL_SYNC: DISABLED
+          service/vmh3shdb01/30007/HOST: vmh3shdb01
+          service/vmh3shdb01/30007/LAST_LOG_POSITION: '0'
+          service/vmh3shdb01/30007/LAST_LOG_POSITION_TIME: '-'
+          service/vmh3shdb01/30007/LAST_RESET_TIME: '-'
+          service/vmh3shdb01/30007/LAST_SAVEPOINT_LOG_POSITION: '0'
+          service/vmh3shdb01/30007/LAST_SAVEPOINT_START_TIME: '-'
+          service/vmh3shdb01/30007/LAST_SAVEPOINT_VERSION: '0'
+          service/vmh3shdb01/30007/OPERATION_MODE: logreplay_readaccess
+          service/vmh3shdb01/30007/PORT: '30007'
+          service/vmh3shdb01/30007/REPLAYED_LOG_POSITION: '0'
+          service/vmh3shdb01/30007/REPLAYED_LOG_POSITION_TIME: '-'
+          service/vmh3shdb01/30007/REPLICATION_MODE: SYNC
+          service/vmh3shdb01/30007/REPLICATION_STATUS: ERROR
+          service/vmh3shdb01/30007/REPLICATION_STATUS_DETAILS: Database 'H3S' was stopped and not yet initialized
+          service/vmh3shdb01/30007/RESET_COUNT: '0'
+          service/vmh3shdb01/30007/SECONDARY_ACTIVE_STATUS: NO
+          service/vmh3shdb01/30007/SECONDARY_CONNECT_TIME: '-'
+          service/vmh3shdb01/30007/SECONDARY_FAILOVER_COUNT: '0'
+          service/vmh3shdb01/30007/SECONDARY_FULLY_SYNCED: 'False'
+          service/vmh3shdb01/30007/SECONDARY_HOST: vmh3shdb02
+          service/vmh3shdb01/30007/SECONDARY_PORT: '30007'
+          service/vmh3shdb01/30007/SECONDARY_RECONNECT_COUNT: '0'
+          service/vmh3shdb01/30007/SECONDARY_SITE_ID: '2'
+          service/vmh3shdb01/30007/SECONDARY_SITE_NAME: Trento
+          service/vmh3shdb01/30007/SERVICE_NAME: xsengine
+          service/vmh3shdb01/30007/SHIPPED_DELTA_REPLICA_COUNT: '0'
+          service/vmh3shdb01/30007/SHIPPED_DELTA_REPLICA_DURATION: '0'
+          service/vmh3shdb01/30007/SHIPPED_DELTA_REPLICA_SIZE: '0'
+          service/vmh3shdb01/30007/SHIPPED_FULL_REPLICA_COUNT: '0'
+          service/vmh3shdb01/30007/SHIPPED_FULL_REPLICA_DURATION: '0'
+          service/vmh3shdb01/30007/SHIPPED_FULL_REPLICA_SIZE: '0'
+          service/vmh3shdb01/30007/SHIPPED_LAST_DELTA_REPLICA_END_TIME: '-'
+          service/vmh3shdb01/30007/SHIPPED_LAST_DELTA_REPLICA_SIZE: '0'
+          service/vmh3shdb01/30007/SHIPPED_LAST_DELTA_REPLICA_START_TIME: '-'
+          service/vmh3shdb01/30007/SHIPPED_LAST_FULL_REPLICA_END_TIME: '-'
+          service/vmh3shdb01/30007/SHIPPED_LAST_FULL_REPLICA_SIZE: '0'
+          service/vmh3shdb01/30007/SHIPPED_LAST_FULL_REPLICA_START_TIME: '-'
+          service/vmh3shdb01/30007/SHIPPED_LOG_BUFFERS_COUNT: '0'
+          service/vmh3shdb01/30007/SHIPPED_LOG_BUFFERS_DURATION: '0'
+          service/vmh3shdb01/30007/SHIPPED_LOG_BUFFERS_SIZE: '0'
+          service/vmh3shdb01/30007/SHIPPED_LOG_POSITION: '0'
+          service/vmh3shdb01/30007/SHIPPED_LOG_POSITION_TIME: '-'
+          service/vmh3shdb01/30007/SHIPPED_SAVEPOINT_LOG_POSITION: '0'
+          service/vmh3shdb01/30007/SHIPPED_SAVEPOINT_START_TIME: '-'
+          service/vmh3shdb01/30007/SHIPPED_SAVEPOINT_VERSION: '0'
+          service/vmh3shdb01/30007/SITE_ID: '1'
+          service/vmh3shdb01/30007/SITE_NAME: Rome
+          service/vmh3shdb01/30007/VOLUME_ID: '2'
+          site/1/REPLICATION_MODE: PRIMARY
+          site/1/SITE_NAME: Rome
+          site/2/REPLICATION_MODE: SYNC
+          site/2/REPLICATION_STATUS: ERROR
+          site/2/SECONDARY_FULLY_SYNCED: 'False'
+          site/2/SITE_NAME: Trento
+          site/2/SOURCE_SITE_ID: '1'
+        host_configuration:
+          failoverActualGroup: default
+          failoverConfigGroup: default
+          failoverStatus: ''
+          host: vmh3shdb01
+          hostActive: partial
+          hostActualRoles: worker
+          hostConfigRoles: worker
+          hostStatus: ok
+          indexServerActualRole: master
+          indexServerConfigRole: worker
+          nameServerActualRole: master
+          nameServerConfigRole: master 1
+          removeStatus: ''
+          storageActualPartition: '1'
+          storageConfigPartition: '1'
+          storagePartition: '1'
+          workerActualGroups: default
+          workerConfigGroups: default
+        sr_state:
+          hasConsumers: 'true'
+          isConsumer: 'false'
+          isPrimarySuspended: 'false'
+          isSource: 'true'
+          isTakeoverActive: 'false'
+          mapping/vmh3shdb01:
+          - Milan/gvahas03
+          - Trento/vmh3shdb02
+          - Rome/vmh3shdb01
+          mode: primary
+          online: 'true'
+          operation_mode: primary
+          siteMapping/Rome: Trento
+          siteOperationMode/Rome: primary
+          siteOperationMode/Trento: logreplay_readaccess
+          siteReplicationMode/Rome: primary
+          siteReplicationMode/Trento: sync
+          siteTier/Rome: '1'
+          siteTier/Trento: '2'
+          site_id: '1'
+          site_name: Rome
+    sapservices:
+    - LD_LIBRARY_PATH=/usr/sap/H3S/HDB00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/H3S/HDB00/exe/sapstartsrv pf=/usr/sap/H3S/SYS/profile/H3S_HDB00_vmh3shdb01 -D -u h3sadm
+- name: vmh3shdb03
+  ip: 172.31.0.12
+  agent:
+    force_id: 43dcb497-2652-4254-b53a-3ff1d3b2a0ff
+  hardware:
+    cpus: 16
+    memory_mb: 128418
+    sockets: 1
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp4
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP4
+      VERSION: 15-SP4
+      VERSION_ID: '15.4'
+  network:
+    addresses:
+    - 10.110.1.13/24
+    hosts:
+    - ip: 10.110.1.13
+      names:
+      - vmh3shdb03.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net
+      - vmh3shdb03
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    provider: vmware
+  subscription:
+    products:
+    - arch: x86_64
+      identifier: SLES_SAP
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-ha
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-manager-tools
+      status: Registered
+      version: '15'
+  packages:
+    saptune:
+      version: 3.1.1
+  saptune:
+    status:
+      $schema: file:///usr/share/saptune/schemas/1.0/saptune_status.schema.json
+      argv: saptune --format json status
+      command: status
+      exit code: 1
+      messages: []
+      pid: 12182
+      publish time: 2024-01-23 12:49:33.428
+      result:
+        Notes applied: []
+        Notes applied by Solution: []
+        Notes enabled: []
+        Notes enabled additionally: []
+        Notes enabled by Solution: []
+        Solution applied: []
+        Solution enabled: []
+        configured version: '3'
+        package version: 3.1.1
+        remember message: |2+
+
+          Remember: if you wish to automatically activate the note's and solution's tuning options after a reboot, you must enable and start saptune.service by running:
+           'saptune service enablestart'.
+          Your system has not yet been tuned. Please visit `saptune note` and `saptune solution` to start tuning.
+          The systemd system state is NOT ok.
+          Please call 'saptune check' to get guidance to resolve the issues!
+
+        services:
+          sapconf:
+          - enabled
+          - active
+          saptune:
+          - disabled
+          - inactive
+          tuned:
+          - disabled
+          - inactive
+        staging:
+          Notes staged: []
+          Solutions staged: []
+          staging enabled: false
+        systemd system state: degraded
+        tuning state: not tuned
+        virtualization: vmware
+- name: vmh3shdb02
+  ip: 172.31.0.13
+  sap_instances:
+  - '00'
+  agent:
+    force_id: 5f2632a9-7b18-4c37-955a-fe16cadaaef4
+  hardware:
+    cpus: 56
+    memory_mb: 1547378
+    sockets: 1
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp4
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP4
+      VERSION: 15-SP4
+      VERSION_ID: '15.4'
+  network:
+    addresses:
+    - 10.110.1.12/24
+    - 10.110.1.16/24
+    hosts:
+    - ip: 10.110.1.12
+      names:
+      - vmh3shdb02.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net
+      - vmh3shdb02
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    provider: vmware
+  subscription:
+    products:
+    - arch: x86_64
+      identifier: SLES_SAP
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-ha
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.4'
+    - arch: x86_64
+      identifier: sle-manager-tools
+      status: Registered
+      version: '15'
+  packages:
+    saptune:
+      version: 3.1.1
+  saptune:
+    status:
+      $schema: file:///usr/share/saptune/schemas/1.0/saptune_status.schema.json
+      argv: saptune --format json status
+      command: status
+      exit code: 0
+      messages:
+      - message: |
+          sysctl.go:75: Parameter 'fs.aio-max-nr' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(18446744073709551615).
+        priority: WARNING
+      - message: |
+          ini.go:310: block device related section settings detected: Traversing all block devices can take a considerable amount of time.
+        priority: NOTICE
+      pid: 31165
+      publish time: 2024-01-23 12:49:30.488
+      result:
+        Notes applied:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes applied by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Notes enabled:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes enabled additionally: []
+        Notes enabled by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Solution applied:
+        - Solution ID: HANA
+          applied partially: false
+        Solution enabled:
+        - HANA
+        configured version: '3'
+        package version: 3.1.1
+        remember message: |2+
+
+          The systemd system state is NOT ok.
+          Please call 'saptune check' to get guidance to resolve the issues!
+
+        services:
+          sapconf: []
+          saptune:
+          - enabled
+          - active
+          tuned:
+          - disabled
+          - inactive
+        staging:
+          Notes staged: []
+          Solutions staged: []
+          staging enabled: false
+        systemd system state: degraded
+        tuning state: compliant
+        virtualization: vmware
+  sap:
+    systems:
+    - sid: H3S
+      profile:
+        HDB_LINKED_BINARIES: yes
+        HDB_SHARED_BINARIES: yes
+        SAPGLOBALHOST: vmh3shdb02
+        SAPSYSTEMNAME: H3S
+        hdbConfigType: DEFAULT
+        ssl/ciphersuites: 550:PFS:HIGH::EC_P256:EC_HIGH
+        ssl/client_ciphersuites: 150:PFS:HIGH::EC_P256:EC_HIGH
+      landscape_id: ed918c768becd0dfc8218c233e1ae964
+      databases:
+      - Active: no
+        Container: ''
+        Database: H3S
+        Group: ''
+        GroupId: ''
+        Host: vmh3shdb02
+        SqlPort: '30015'
+        User: ''
+        UserId: ''
+      instances:
+      - name: HDB00
+        properties:
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://vmh3shdb02:50013/sapparamEN.html
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,ABAPSetServerInactive,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: DBServices
+          propertytype: Attribute
+          value: YES
+        - property: HANA Roles
+          propertytype: Attribute
+          value: worker
+        - property: StartPriority
+          propertytype: Attribute
+          value: '0.3'
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '00'
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: H3S
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: vmh3shdb02
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: HDB00
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,ABAPSetServerInactive,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        processes:
+        - name: hdbdaemon
+          description: HDB Daemon
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:10:44
+          pid: 10187
+          starttime: 2023 08 31 03:49:38
+          textstatus: Running
+        - name: hdbcompileserver
+          description: HDB Compileserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:10:36
+          pid: 10872
+          starttime: 2023 08 31 03:49:46
+          textstatus: Running
+        - name: hdbnameserver
+          description: HDB Nameserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:10:44
+          pid: 10210
+          starttime: 2023 08 31 03:49:38
+          textstatus: Running
+        - name: hdbpreprocessor
+          description: HDB Preprocessor
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:10:36
+          pid: 10879
+          starttime: 2023 08 31 03:49:46
+          textstatus: Running
+        - name: hdbwebdispatcher
+          description: HDB Web Dispatcher
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:10:36
+          pid: 10928
+          starttime: 2023 08 31 03:49:46
+          textstatus: Running
+        system_instances:
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: HDB|HDB_WORKER
+          hostname: vmh3shdb02
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '0.3'
+        system_replication:
+          local_site_id: '2'
+          site/2/PRIMARY_MASTERS: vmh3shdb01
+          site/2/REPLICATION_MODE: SYNC
+          site/2/SITE_NAME: Trento
+          site/2/SOURCE_SITE_ID: '1'
+        host_configuration:
+          failoverActualGroup: default
+          failoverConfigGroup: default
+          failoverStatus: ''
+          host: vmh3shdb02
+          hostActive: partial
+          hostActualRoles: worker
+          hostConfigRoles: worker
+          hostStatus: ok
+          indexServerActualRole: master
+          indexServerConfigRole: worker
+          nameServerActualRole: master
+          nameServerConfigRole: master 1
+          removeStatus: ''
+          storageActualPartition: '1'
+          storageConfigPartition: '1'
+          storagePartition: '1'
+          workerActualGroups: default
+          workerConfigGroups: default
+        sr_state:
+          active_primary_site: '1'
+          hasConsumers: 'false'
+          isConsumer: 'true'
+          isPrimarySuspended: 'false'
+          isSource: 'false'
+          isTakeoverActive: 'false'
+          isTimetravelEnabled: 'false'
+          mapping/vmh3shdb02:
+          - Milan/gvahas03
+          - Trento/vmh3shdb02
+          - Rome/vmh3shdb01
+          mode: sync
+          online: 'true'
+          operation_mode: logreplay_readaccess
+          primary_masters: vmh3shdb01
+          replayMode: auto
+          siteMapping/Rome: Trento
+          siteOperationMode/Rome: primary
+          siteOperationMode/Trento: logreplay_readaccess
+          siteReplicationMode/Rome: primary
+          siteReplicationMode/Trento: sync
+          siteTier/Rome: '1'
+          siteTier/Trento: '2'
+          site_id: '2'
+          site_name: Trento
+    sapservices:
+    - LD_LIBRARY_PATH=/usr/sap/H3S/HDB00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/H3S/HDB00/exe/sapstartsrv pf=/usr/sap/H3S/SYS/profile/H3S_HDB00_vmh3shdb02 -D -u h3sadm
+clusters:
+- name: hana_diskless_sbd
+  nodes:
+  - vmh3shdb01
+  - vmh3shdb03
+  - vmh3shdb02
+  corosync:
+    consensus: 6000
+    join: 60
+    max_messages: 20
+    token: 5000
+    token_retransmits_before_loss_const: 10
+  state: S_IDLE
+  sbd:
+    config:
+      SBD_DELAY_START: yes
+      SBD_MOVE_TO_ROOT_CGROUP: auto
+      SBD_OPTS: -C 600 -Z
+      SBD_PACEMAKER: yes
+      SBD_STARTMODE: always
+      SBD_SYNC_RESOURCE_STARTUP: yes
+      SBD_TIMEOUT_ACTION: flush,crashdump
+      SBD_WATCHDOG_DEV: /dev/watchdog
+      SBD_WATCHDOG_TIMEOUT: '5'
+  cib:
+    tag: cib
+    children:
+    - tag: configuration
+      children:
+      - tag: crm_config
+        children:
+        - tag: cluster_property_set
+          attrs:
+            id: cib-bootstrap-options
+          children:
+          - tag: nvpair
+            attrs:
+              name: have-watchdog
+              id: cib-bootstrap-options-have-watchdog
+              value: 'true'
+          - tag: nvpair
+            attrs:
+              name: dc-version
+              id: cib-bootstrap-options-dc-version
+              value: 2.1.2+20211124.ada5c3b36-150400.4.9.2-2.1.2+20211124.ada5c3b36
+          - tag: nvpair
+            attrs:
+              name: cluster-infrastructure
+              id: cib-bootstrap-options-cluster-infrastructure
+              value: corosync
+          - tag: nvpair
+            attrs:
+              name: cluster-name
+              id: cib-bootstrap-options-cluster-name
+              value: hana_diskless_sbd
+          - tag: nvpair
+            attrs:
+              name: stonith-enabled
+              id: cib-bootstrap-options-stonith-enabled
+              value: 'true'
+          - tag: nvpair
+            attrs:
+              name: stonith-watchdog-timeout
+              id: cib-bootstrap-options-stonith-watchdog-timeout
+              value: '-1'
+          - tag: nvpair
+            attrs:
+              name: last-lrm-refresh
+              id: cib-bootstrap-options-last-lrm-refresh
+              value: '1693446099'
+          - tag: nvpair
+            attrs:
+              name: maintenance-mode
+              id: cib-bootstrap-options-maintenance-mode
+              value: 'false'
+        - tag: cluster_property_set
+          attrs:
+            id: SAPHanaSR
+          children:
+          - tag: nvpair
+            attrs:
+              name: hana_h3s_site_srHook_Milan
+              id: SAPHanaSR-hana_h3s_site_srHook_Milan
+              value: SFAIL
+          - tag: nvpair
+            attrs:
+              name: hana_h3s_site_srHook_Trento
+              id: SAPHanaSR-hana_h3s_site_srHook_Trento
+              value: SWAIT
+          - tag: nvpair
+            attrs:
+              name: hana_h3s_site_srHook_Rome
+              id: SAPHanaSR-hana_h3s_site_srHook_Rome
+              value: PRIM
+      - tag: nodes
+        children:
+        - tag: node
+          attrs:
+            id: '1'
+            uname: vmh3shdb03
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: nodes-1
+            children:
+            - tag: nvpair
+              attrs:
+                name: hana_h3s_srmode
+                id: nodes-1-hana_h3s_srmode
+                value: sync
+            - tag: nvpair
+              attrs:
+                name: hana_h3s_remoteHost
+                id: nodes-1-hana_h3s_remoteHost
+                value: vmh3shdb02
+        - tag: node
+          attrs:
+            id: '2'
+            uname: vmh3shdb01
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: nodes-2
+            children:
+            - tag: nvpair
+              attrs:
+                name: lpa_h3s_lpt
+                id: nodes-2-lpa_h3s_lpt
+                value: '1693447179'
+            - tag: nvpair
+              attrs:
+                name: hana_h3s_srmode
+                id: nodes-2-hana_h3s_srmode
+                value: sync
+            - tag: nvpair
+              attrs:
+                name: hana_h3s_site
+                id: nodes-2-hana_h3s_site
+                value: Rome
+            - tag: nvpair
+              attrs:
+                name: hana_h3s_remoteHost
+                id: nodes-2-hana_h3s_remoteHost
+                value: vmh3shdb02
+            - tag: nvpair
+              attrs:
+                name: hana_h3s_op_mode
+                id: nodes-2-hana_h3s_op_mode
+                value: logreplay_readaccess
+            - tag: nvpair
+              attrs:
+                name: hana_h3s_vhost
+                id: nodes-2-hana_h3s_vhost
+                value: vmh3shdb01
+        - tag: node
+          attrs:
+            id: '3'
+            uname: vmh3shdb02
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: nodes-3
+            children:
+            - tag: nvpair
+              attrs:
+                name: lpa_h3s_lpt
+                id: nodes-3-lpa_h3s_lpt
+                value: '10'
+            - tag: nvpair
+              attrs:
+                name: hana_h3s_op_mode
+                id: nodes-3-hana_h3s_op_mode
+                value: logreplay_readaccess
+            - tag: nvpair
+              attrs:
+                name: hana_h3s_site
+                id: nodes-3-hana_h3s_site
+                value: Trento
+            - tag: nvpair
+              attrs:
+                name: hana_h3s_srmode
+                id: nodes-3-hana_h3s_srmode
+                value: sync
+            - tag: nvpair
+              attrs:
+                name: hana_h3s_remoteHost
+                id: nodes-3-hana_h3s_remoteHost
+                value: vmh3shdb01
+            - tag: nvpair
+              attrs:
+                name: hana_h3s_vhost
+                id: nodes-3-hana_h3s_vhost
+                value: vmh3shdb02
+      - tag: resources
+        children:
+        - tag: primitive
+          attrs:
+            class: ocf
+            id: admin-ip
+            provider: heartbeat
+            type: IPaddr2
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: admin-ip-instance_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: ip
+                id: admin-ip-instance_attributes-ip
+                value: 10.110.1.14
+          - tag: operations
+            children:
+            - tag: op
+              attrs:
+                name: monitor
+                id: admin-ip-monitor-10
+                interval: '10'
+                timeout: '20'
+        - tag: primitive
+          attrs:
+            class: ocf
+            id: rsc_ip_H3S_HDB00_master
+            provider: heartbeat
+            type: IPaddr2
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: rsc_ip_H3S_HDB00_master-instance_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: ip
+                id: rsc_ip_H3S_HDB00-instance_attributes-ip
+                value: 10.110.1.15
+            - tag: nvpair
+              attrs:
+                name: cidr_netmask
+                id: rsc_ip_H3S_HDB00-instance_attributes-cidr_netmask
+                value: '23'
+          - tag: meta_attributes
+            attrs:
+              id: rsc_ip_H3S_HDB00_master-meta_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: target-role
+                id: rsc_ip_H3S_HDB00-meta_attributes-target-role
+                value: Started
+          - tag: operations
+            children:
+            - tag: op
+              attrs:
+                name: start
+                id: rsc_ip_H3S_HDB00-start-0
+                interval: '0'
+                timeout: '20'
+            - tag: op
+              attrs:
+                name: stop
+                id: rsc_ip_H3S_HDB00-stop-0
+                interval: '0'
+                timeout: '20'
+            - tag: op
+              attrs:
+                name: monitor
+                id: rsc_ip_H3S_HDB00-monitor-10
+                interval: '10'
+                timeout: '20'
+        - tag: primitive
+          attrs:
+            class: ocf
+            id: rsc_ip_H3S_HDB00_readenabled
+            provider: heartbeat
+            type: IPaddr2
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: rsc_ip_H3S_HDB00_readenabled-instance_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: ip
+                id: rsc_ip_H3S_HDB00_readenabled-instance_attributes-ip
+                value: 10.110.1.16
+          - tag: meta_attributes
+            attrs:
+              id: rsc_ip_H3S_HDB00_readenabled-meta_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: target-role
+                id: rsc_ip_H3S_HDB00_readenabled-meta_attributes-target-role
+                value: Started
+          - tag: operations
+            children:
+            - tag: op
+              attrs:
+                name: start
+                id: rsc_ip_H3S_HDB00_readenabled-start-0
+                interval: '0'
+                timeout: '20'
+            - tag: op
+              attrs:
+                name: stop
+                id: rsc_ip_H3S_HDB00_readenabled-stop-0
+                interval: '0'
+                timeout: '20'
+            - tag: op
+              attrs:
+                name: monitor
+                id: rsc_ip_H3S_HDB00_readenabled-monitor-10
+                interval: '10'
+                timeout: '20'
+        - tag: master
+          attrs:
+            id: msl_SAPHana_H3S_HDB00
+          children:
+          - tag: meta_attributes
+            attrs:
+              id: msl_SAPHana_H3S_HDB00-meta_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: clone-max
+                id: msl_SAPHana_H3S_HDB00-meta_attributes-clone-max
+                value: '2'
+            - tag: nvpair
+              attrs:
+                name: clone-node-max
+                id: msl_SAPHana_H3S_HDB00-meta_attributes-clone-node-max
+                value: '1'
+            - tag: nvpair
+              attrs:
+                name: interleave
+                id: msl_SAPHana_H3S_HDB00-meta_attributes-interleave
+                value: 'true'
+            - tag: nvpair
+              attrs:
+                name: target-role
+                id: msl_SAPHana_H3S_HDB00-meta_attributes-target-role
+                value: Started
+            - tag: nvpair
+              attrs:
+                name: maintenance
+                id: msl_SAPHana_H3S_HDB00-meta_attributes-maintenance
+                value: 'false'
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_SAPHana_H3S_HDB00
+              provider: suse
+              type: SAPHana
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_SAPHana_H3S_HDB00-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: SID
+                  id: rsc_SAPHana_H3S_HDB00-instance_attributes-SID
+                  value: H3S
+              - tag: nvpair
+                attrs:
+                  name: InstanceNumber
+                  id: rsc_SAPHana_H3S_HDB00-instance_attributes-InstanceNumber
+                  value: '00'
+              - tag: nvpair
+                attrs:
+                  name: PREFER_SITE_TAKEOVER
+                  id: rsc_SAPHana_H3S_HDB00-instance_attributes-PREFER_SITE_TAKEOVER
+                  value: 'true'
+              - tag: nvpair
+                attrs:
+                  name: AUTOMATED_REGISTER
+                  id: rsc_SAPHana_H3S_HDB00-instance_attributes-AUTOMATED_REGISTER
+                  value: 'true'
+              - tag: nvpair
+                attrs:
+                  name: DUPLICATE_PRIMARY_TIMEOUT
+                  id: rsc_SAPHana_H3S_HDB00-instance_attributes-DUPLICATE_PRIMARY_TIMEOUT
+                  value: '7200'
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: start
+                  id: rsc_SAPHana_H3S_HDB00-start-0
+                  interval: '0'
+                  timeout: '3600'
+              - tag: op
+                attrs:
+                  name: stop
+                  id: rsc_SAPHana_H3S_HDB00-stop-0
+                  interval: '0'
+                  timeout: '3600'
+              - tag: op
+                attrs:
+                  name: promote
+                  id: rsc_SAPHana_H3S_HDB00-promote-0
+                  interval: '0'
+                  timeout: '3600'
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_SAPHana_H3S_HDB00-monitor-60
+                  interval: '60'
+                  role: Master
+                  timeout: '700'
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_SAPHana_H3S_HDB00-monitor-61
+                  interval: '61'
+                  role: Slave
+                  timeout: '700'
+        - tag: clone
+          attrs:
+            id: cln_SAPHanaTopology_H3S_HDB00
+          children:
+          - tag: meta_attributes
+            attrs:
+              id: cln_SAPHanaTopology_H3S_HDB00-meta_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: clone-node-max
+                id: cln_SAPHanaTopology_H3S_HDB00-meta_attributes-clone-node-max
+                value: '1'
+            - tag: nvpair
+              attrs:
+                name: interleave
+                id: cln_SAPHanaTopology_H3S_HDB00-meta_attributes-interleave
+                value: 'true'
+            - tag: nvpair
+              attrs:
+                name: target-role
+                id: cln_SAPHanaTopology_H3S_HDB00-meta_attributes-target-role
+                value: Started
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_SAPHanaTopology_H3S_HDB00
+              provider: suse
+              type: SAPHanaTopology
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_SAPHanaTopology_H3S_HDB00-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: SID
+                  id: rsc_SAPHanaTopology_H3S_HDB00-instance_attributes-SID
+                  value: H3S
+              - tag: nvpair
+                attrs:
+                  name: InstanceNumber
+                  id: rsc_SAPHanaTopology_H3S_HDB00-instance_attributes-InstanceNumber
+                  value: '00'
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_SAPHanaTopology_H3S_HDB00-monitor-10
+                  interval: '10'
+                  timeout: '600'
+              - tag: op
+                attrs:
+                  name: start
+                  id: rsc_SAPHanaTopology_H3S_HDB00-start-0
+                  interval: '0'
+                  timeout: '600'
+              - tag: op
+                attrs:
+                  name: stop
+                  id: rsc_SAPHanaTopology_H3S_HDB00-stop-0
+                  interval: '0'
+                  timeout: '300'
+      - tag: constraints
+        children:
+        - tag: rsc_location
+          attrs:
+            id: loc_rsc_ip_H3S_HDB00_readenabled_never_on_vmh3shdb03
+            node: vmh3shdb03
+            rsc: rsc_ip_H3S_HDB00_readenabled
+            score: -INFINITY
+        - tag: rsc_location
+          attrs:
+            id: loc_rsc_ip_H3S_HDB00_master_never_on_vmh3shdb03
+            node: vmh3shdb03
+            rsc: rsc_ip_H3S_HDB00_master
+            score: -INFINITY
+        - tag: rsc_location
+          attrs:
+            id: loc_msl_SAPHana_H3S_HDB00_never_on_vmh3shdb03
+            node: vmh3shdb03
+            rsc: msl_SAPHana_H3S_HDB00
+            score: -INFINITY
+        - tag: rsc_location
+          attrs:
+            id: loc_rsc_SAPHanaTopology_H3S_HDB00_never_on_vmh3shdb03
+            node: vmh3shdb03
+            rsc: cln_SAPHanaTopology_H3S_HDB00
+            score: -INFINITY
+  crm_mon:
+    tag: crm_mon
+    attrs:
+      version: 2.1.2+20211124.ada5c3b36-150400.4.9.2
+    children:
+    - tag: summary
+      children:
+      - tag: current_dc
+        attrs:
+          name: vmh3shdb03
+          id: '1'
+      - tag: nodes_configured
+        attrs:
+          number: '3'
+      - tag: last_change
+        attrs:
+          time: Thu Aug 31 03:59:40 2023
+      - tag: resources_configured
+        attrs:
+          blocked: '0'
+          disabled: '0'
+          number: '8'
+      - tag: cluster_options
+        attrs:
+          stonith-enabled: 'true'
+    - tag: nodes
+      children:
+      - tag: node
+        attrs:
+          name: vmh3shdb01
+          expected_up: 'true'
+          id: '2'
+          is_dc: 'false'
+          maintenance: 'false'
+          online: 'true'
+          pending: 'false'
+          resources_running: '4'
+          shutdown: 'false'
+          standby: 'false'
+          standby_onfail: 'false'
+          type: member
+          unclean: 'false'
+      - tag: node
+        attrs:
+          name: vmh3shdb02
+          expected_up: 'true'
+          id: '3'
+          is_dc: 'false'
+          maintenance: 'false'
+          online: 'true'
+          pending: 'false'
+          resources_running: '3'
+          shutdown: 'false'
+          standby: 'false'
+          standby_onfail: 'false'
+          type: member
+          unclean: 'false'
+      - tag: node
+        attrs:
+          name: vmh3shdb03
+          expected_up: 'true'
+          id: '1'
+          is_dc: 'true'
+          maintenance: 'false'
+          online: 'true'
+          pending: 'false'
+          resources_running: '0'
+          shutdown: 'false'
+          standby: 'false'
+          standby_onfail: 'false'
+          type: member
+          unclean: 'false'
+    - tag: resources
+      children:
+      - tag: resource
+        attrs:
+          active: 'true'
+          blocked: 'false'
+          failed: 'false'
+          failure_ignored: 'false'
+          id: admin-ip
+          managed: 'true'
+          nodes_running_on: '1'
+          orphaned: 'false'
+          resource_agent: ocf::heartbeat:IPaddr2
+          role: Started
+        children:
+        - tag: node
+          attrs:
+            name: vmh3shdb01
+            cached: 'true'
+            id: '2'
+      - tag: resource
+        attrs:
+          active: 'true'
+          blocked: 'false'
+          failed: 'false'
+          failure_ignored: 'false'
+          id: rsc_ip_H3S_HDB00_master
+          managed: 'true'
+          nodes_running_on: '1'
+          orphaned: 'false'
+          resource_agent: ocf::heartbeat:IPaddr2
+          role: Started
+        children:
+        - tag: node
+          attrs:
+            name: vmh3shdb01
+            cached: 'true'
+            id: '2'
+      - tag: resource
+        attrs:
+          active: 'true'
+          blocked: 'false'
+          failed: 'false'
+          failure_ignored: 'false'
+          id: rsc_ip_H3S_HDB00_readenabled
+          managed: 'true'
+          nodes_running_on: '1'
+          orphaned: 'false'
+          resource_agent: ocf::heartbeat:IPaddr2
+          role: Started
+        children:
+        - tag: node
+          attrs:
+            name: vmh3shdb02
+            cached: 'true'
+            id: '3'
+      - tag: clone
+        attrs:
+          failed: 'false'
+          failure_ignored: 'false'
+          id: msl_SAPHana_H3S_HDB00
+          managed: 'true'
+          multi_state: 'true'
+          unique: 'false'
+        children:
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHana_H3S_HDB00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHana
+            role: Master
+          children:
+          - tag: node
+            attrs:
+              name: vmh3shdb01
+              cached: 'true'
+              id: '2'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHana_H3S_HDB00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHana
+            role: Slave
+          children:
+          - tag: node
+            attrs:
+              name: vmh3shdb02
+              cached: 'true'
+              id: '3'
+      - tag: clone
+        attrs:
+          failed: 'false'
+          failure_ignored: 'false'
+          id: cln_SAPHanaTopology_H3S_HDB00
+          managed: 'true'
+          multi_state: 'false'
+          unique: 'false'
+        children:
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaTopology_H3S_HDB00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaTopology
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vmh3shdb01
+              cached: 'true'
+              id: '2'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaTopology_H3S_HDB00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaTopology
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vmh3shdb02
+              cached: 'true'
+              id: '3'
+        - tag: resource
+          attrs:
+            active: 'false'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaTopology_H3S_HDB00
+            managed: 'true'
+            nodes_running_on: '0'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaTopology
+            role: Stopped
+    - tag: node_attributes
+      children:
+      - tag: node
+        attrs:
+          name: vmh3shdb01
+        children:
+        - tag: attribute
+          attrs:
+            name: hana_h3s_clone_state
+            value: PROMOTED
+        - tag: attribute
+          attrs:
+            name: hana_h3s_op_mode
+            value: logreplay_readaccess
+        - tag: attribute
+          attrs:
+            name: hana_h3s_remoteHost
+            value: vmh3shdb02
+        - tag: attribute
+          attrs:
+            name: hana_h3s_roles
+            value: 4:P:master1:master:worker:master
+        - tag: attribute
+          attrs:
+            name: hana_h3s_site
+            value: Rome
+        - tag: attribute
+          attrs:
+            name: hana_h3s_srah
+            value: '-'
+        - tag: attribute
+          attrs:
+            name: hana_h3s_srmode
+            value: sync
+        - tag: attribute
+          attrs:
+            name: hana_h3s_sync_state
+            value: PRIM
+        - tag: attribute
+          attrs:
+            name: hana_h3s_version
+            value: 2.00.065.00
+        - tag: attribute
+          attrs:
+            name: hana_h3s_vhost
+            value: vmh3shdb01
+        - tag: attribute
+          attrs:
+            name: lpa_h3s_lpt
+            value: '1693447179'
+        - tag: attribute
+          attrs:
+            name: master-rsc_SAPHana_H3S_HDB00
+            value: '150'
+      - tag: node
+        attrs:
+          name: vmh3shdb02
+        children:
+        - tag: attribute
+          attrs:
+            name: hana_h3s_clone_state
+            value: DEMOTED
+        - tag: attribute
+          attrs:
+            name: hana_h3s_op_mode
+            value: logreplay_readaccess
+        - tag: attribute
+          attrs:
+            name: hana_h3s_remoteHost
+            value: vmh3shdb01
+        - tag: attribute
+          attrs:
+            name: hana_h3s_roles
+            value: 4:S:master1:master:worker:master
+        - tag: attribute
+          attrs:
+            name: hana_h3s_site
+            value: Trento
+        - tag: attribute
+          attrs:
+            name: hana_h3s_srah
+            value: '-'
+        - tag: attribute
+          attrs:
+            name: hana_h3s_srmode
+            value: sync
+        - tag: attribute
+          attrs:
+            name: hana_h3s_sync_state
+            value: SFAIL
+        - tag: attribute
+          attrs:
+            name: hana_h3s_version
+            value: 2.00.065.00
+        - tag: attribute
+          attrs:
+            name: hana_h3s_vhost
+            value: vmh3shdb02
+        - tag: attribute
+          attrs:
+            name: lpa_h3s_lpt
+            value: '10'
+        - tag: attribute
+          attrs:
+            name: master-rsc_SAPHana_H3S_HDB00
+            value: -INFINITY
+      - tag: node
+        attrs:
+          name: vmh3shdb03
+        children:
+        - tag: attribute
+          attrs:
+            name: hana_h3s_remoteHost
+            value: vmh3shdb02
+        - tag: attribute
+          attrs:
+            name: hana_h3s_srmode
+            value: sync
+    - tag: node_history
+      children:
+      - tag: node
+        attrs:
+          name: vmh3shdb01
+        children:
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: admin-ip
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_ip_H3S_HDB00_master
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHana_H3S_HDB00
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaTopology_H3S_HDB00
+            migration-threshold: '5000'
+      - tag: node
+        attrs:
+          name: vmh3shdb02
+        children:
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_ip_H3S_HDB00_readenabled
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHana_H3S_HDB00
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaTopology_H3S_HDB00
+            migration-threshold: '5000'

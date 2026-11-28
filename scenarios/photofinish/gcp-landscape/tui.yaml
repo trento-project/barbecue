@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The rows of the key state panel of `barbecue tui`: a label and a path into the model.
+- label: vmnwdev02 provider
+  path: hosts[name=vmnwdev02].cloud.provider
+- label: vmnwdev01 provider
+  path: hosts[name=vmnwdev01].cloud.provider
+- label: vmhdbdev01 provider
+  path: hosts[name=vmhdbdev01].cloud.provider
+- label: vmnwdev04 provider
+  path: hosts[name=vmnwdev04].cloud.provider
+- label: vmhdbdev02 provider
+  path: hosts[name=vmhdbdev02].cloud.provider
+- label: vmnwdev03 provider
+  path: hosts[name=vmnwdev03].cloud.provider

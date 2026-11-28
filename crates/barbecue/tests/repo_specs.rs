@@ -41,12 +41,15 @@ fn every_spec_loads_and_acts_on_actions_of_its_scenario() {
     );
     for file in files {
         let spec = Spec::load(&file).unwrap_or_else(|e| panic!("{}: {e:#}", file.display()));
-        let scenario = Scenario::load(
-            &root().join("scenarios").join(spec.scenario_name()),
-            &root().join("templates"),
-            None,
-        )
-        .unwrap_or_else(|e| panic!("{}: {e:#}", file.display()));
+        // The imported photofinish scenarios sit in scenarios/photofinish, which is the
+        // scenario folder of the stack that runs their specs.
+        let dir = ["scenarios", "scenarios/photofinish"]
+            .iter()
+            .map(|d| root().join(d).join(spec.scenario_name()))
+            .find(|d| d.join("scenario.yaml").is_file())
+            .unwrap_or_else(|| root().join("scenarios").join(spec.scenario_name()));
+        let scenario = Scenario::load(&dir, &root().join("templates"), None)
+            .unwrap_or_else(|e| panic!("{}: {e:#}", file.display()));
         for step in spec.given.iter().chain(&spec.when).chain(&spec.then) {
             if let Step::Act(name) = &step.step {
                 assert!(

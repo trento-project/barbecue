@@ -1,0 +1,6 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{# `crmadmin -qS <dc>`: the state of the controller, as the fixture of an imported cluster
+   reports it (`state`, or `per_node.<host>.state`). #}
+{% set view = cluster.per_node[host.name] if (cluster.per_node is defined and host.name in cluster.per_node) else {} %}
+{{ view.state if view.state is defined else cluster.state }}

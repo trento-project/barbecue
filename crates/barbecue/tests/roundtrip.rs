@@ -84,24 +84,14 @@ fn fixture_files_map_to_hosts_through_the_hostname_of_their_agent() {
         .map(|(host, f)| (host.clone(), f.agent_id.clone(), f.discovery_type.clone()))
         .collect();
     pairs.sort();
-    assert_eq!(
-        pairs,
-        [
-            ("vmangi01".into(), VMANGI01.into(), "host_discovery".into()),
-            ("vmangi02".into(), VMANGI02.into(), "cloud_discovery".into()),
-            (
-                "vmangi02".into(),
-                VMANGI02.into(),
-                "ha_cluster_discovery".into()
-            ),
-            ("vmangi02".into(), VMANGI02.into(), "host_discovery".into()),
-            (
-                "vmangi02".into(),
-                VMANGI02.into(),
-                "saptune_discovery".into()
-            ),
-        ]
-    );
+    let mut wanted: Vec<(String, String, String)> = Vec::new();
+    for (host, agent) in [("vmangi01", VMANGI01), ("vmangi02", VMANGI02)] {
+        for discovery_type in roundtrip::DISCOVERY_TYPES {
+            wanted.push((host.into(), agent.into(), (*discovery_type).into()));
+        }
+    }
+    wanted.sort();
+    assert_eq!(pairs, wanted);
 }
 
 #[test]
@@ -129,7 +119,7 @@ fn a_fixture_agent_without_host_discovery_is_a_setup_error() {
 fn equal_payloads_give_exit_0() {
     let report = compare(&collected_as_fixtures());
     assert_eq!(report.exit_code(), 0, "{}", report.text());
-    assert_eq!(report.payloads.len(), 5);
+    assert_eq!(report.payloads.len(), 12);
     assert!(report.payloads.iter().all(|p| p.differences.is_empty()));
 }
 
@@ -159,7 +149,7 @@ fn one_changed_value_gives_exit_1_and_names_its_path() {
         "{text}"
     );
     assert!(
-        text.ends_with("1 difference in 1 of 5 payloads\n"),
+        text.ends_with("1 difference in 1 of 12 payloads\n"),
         "{text}"
     );
 }
@@ -281,6 +271,30 @@ fn hardware_values_count() {
     }
 }
 
+/// fakehost writes `btime` into the fake /proc/stat, and the live round-trip of
+/// sap-system-java showed that gopsutil reads it there (docs/evidence/import-phase2b.md), so a
+/// boot time that differs is a difference.
+#[test]
+fn the_last_boot_timestamp_counts() {
+    let mut fixtures = fixtures();
+    let host = fixtures
+        .iter_mut()
+        .find(|f| f.agent_id == VMANGI01 && f.discovery_type == "host_discovery")
+        .unwrap();
+    host.payload["last_boot_timestamp"] = json!("2026-01-01T00:00:00Z");
+    let mut collected = collected_as_fixtures();
+    payload_mut(&mut collected, "vmangi01", "host_discovery")["last_boot_timestamp"] =
+        json!("2026-01-02T00:00:00Z");
+    let report =
+        roundtrip::compare(&Rules::shipped(), &fixtures, &stack_hosts(), &collected).unwrap();
+    assert_eq!(report.exit_code(), 1, "{}", report.text());
+    assert!(
+        report.text().contains("$.last_boot_timestamp"),
+        "{}",
+        report.text()
+    );
+}
+
 /// Loopback addresses depend on the IPv6 setup of the container, link-local addresses on the
 /// MAC, and some fixtures hold an address that is not an IP (vmangi02). Both sides lose
 /// them, with the netmask at the same index.
@@ -382,9 +396,8 @@ fn the_json_report_carries_both_values() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|p| p["host"] == "vmangi01")
+        .find(|p| p["host"] == "vmangi01" && p["discovery_type"] == "host_discovery")
         .unwrap();
-    assert_eq!(payload["discovery_type"], "host_discovery");
     assert_eq!(payload["fixture_agent_id"], VMANGI01);
     assert_eq!(payload["differences"][0]["path"], "$.os_version");
     assert_eq!(payload["differences"][0]["fixture"], "15-SP5");
@@ -493,4 +506,32 @@ fn a_missing_empty_list_item_is_a_difference() {
         .flat_map(|p| p.differences.iter().map(|d| d.path.as_str()))
         .collect();
     assert_eq!(paths, ["$.systemd_units[1]"]);
+}
+
+#[test]
+fn rules_tell_whether_they_ignore_a_report_path() {
+    let rules = Rules::shipped();
+    assert!(rules.ignores("ha_cluster_discovery", "$.Id"));
+    assert!(rules.ignores("sap_system_discovery", "$[1].Id"));
+    // Everything below an ignored value is ignored too.
+    assert!(rules.ignores("host_discovery", "$.agent_version.x"));
+    assert!(!rules.ignores("sap_system_discovery", "$[1].SID"));
+    assert!(!rules.ignores("host_discovery", "$.Id"));
+    assert!(!rules.ignores("host_discovery", "not a path"));
+}
+
+#[test]
+fn key_paths_quote_keys_that_are_not_plain_names() {
+    assert_eq!(
+        roundtrip::key_path("$.SBD.Config", "SBD_OPTS"),
+        "$.SBD.Config.SBD_OPTS"
+    );
+    assert_eq!(
+        roundtrip::key_path("$[0].SystemReplication", "site/1/SITE_NAME"),
+        r#"$[0].SystemReplication["site/1/SITE_NAME"]"#
+    );
+    assert_eq!(
+        roundtrip::key_path("$.status", "publish time"),
+        r#"$.status["publish time"]"#
+    );
 }

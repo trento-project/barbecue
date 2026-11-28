@@ -165,9 +165,10 @@ pub fn map_types_to_hosts<'a>(
     Ok(mapping)
 }
 
-/// Maps each fixture to a fake host. The host discovery of a fixture agent names its host;
-/// the other files of that agent (cluster, SAP system, cloud, subscription, saptune) follow
-/// their agent ID to the same host.
+/// Maps each fixture to a fake host. A host whose agent ID is the fixture agent ID (an
+/// imported host forces it) takes the files of that agent. Otherwise the host discovery of a
+/// fixture agent names its host. The other files of that agent (cluster, SAP system, cloud,
+/// subscription, saptune) follow their agent ID to the same host.
 pub fn map_to_hosts<'a>(
     fixtures: &'a [Fixture],
     hosts: &[HostInfo],
@@ -177,6 +178,10 @@ pub fn map_to_hosts<'a>(
         .iter()
         .filter(|f| f.discovery_type == HOST_DISCOVERY)
     {
+        if let Some(host) = hosts.iter().find(|h| h.agent_id == fixture.agent_id) {
+            host_of_agent.insert(&fixture.agent_id, host.name.clone());
+            continue;
+        }
         let name = fixture
             .payload
             .get("hostname")
@@ -315,6 +320,27 @@ impl Rules {
         serde_yaml_ng::from_str(text).context("parsing the round-trip rules")
     }
 
+    /// Whether the comparison skips `path` (written like a report path, `$.a[0].b`) of a
+    /// payload of `discovery_type`, because an `ignore` rule matches it or a path above it.
+    pub fn ignores(&self, discovery_type: &str, path: &str) -> bool {
+        let Ok(pattern) = path.parse::<Pattern>() else {
+            return false;
+        };
+        let segments: Option<Vec<Segment>> = pattern
+            .0
+            .into_iter()
+            .map(|s| match s {
+                PatternSegment::Key(k) => Some(Segment::Key(k)),
+                PatternSegment::Index(i) => Some(Segment::Index(i)),
+                PatternSegment::AnyKey | PatternSegment::AnyIndex => None,
+            })
+            .collect();
+        let Some(segments) = segments else {
+            return false;
+        };
+        (0..=segments.len()).any(|n| Rules::matches(&self.ignore, discovery_type, &segments[..n]))
+    }
+
     fn matches(rules: &[PathRule], discovery_type: &str, path: &[Segment]) -> bool {
         rules.iter().any(|r| {
             (r.discovery_type == "*" || r.discovery_type == discovery_type) && r.path.matches(path)
@@ -347,6 +373,16 @@ fn path_text(path: &[Segment]) -> String {
         }
     }
     out
+}
+
+/// The path of `key` below `base`, written like the report: `$.a.b`, or `$.a["b c"]` for a
+/// key that is not a plain name.
+pub fn key_path(base: &str, key: &str) -> String {
+    if plain_name(key) {
+        format!("{base}.{key}")
+    } else {
+        format!("{base}[{}]", serde_json::to_string(key).unwrap_or_default())
+    }
 }
 
 fn plain_name(key: &str) -> bool {

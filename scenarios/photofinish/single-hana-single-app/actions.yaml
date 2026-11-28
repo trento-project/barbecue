@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Named patches of this scenario (see scenarios/hana-scale-up/actions.yaml).
+# `barbecue import` writes none yet.

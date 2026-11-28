@@ -1,0 +1,36 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#- `GetProcessList` of an imported instance: `processes` of the instance whose folder
+   name ends with the socket number. A field that the fixture lacks (omitempty in agent
+   v3.2.0 sapcontrolapi/webservice.go) has no element. -#}
+{% set ns = namespace(found=none) %}
+{% for s in host.sap.systems %}{% for i in s.instances if i.name[-2:] == extra.instance %}{% set ns.found = i %}{% endfor %}{% endfor %}
+<GetProcessListResponse xmlns="urn:SAPControl">
+  <process>
+{% for item in ns.found.processes %}
+    <item>
+{% if item.name is defined and item.name is not none %}
+      <name>{{ item.name }}</name>
+{% endif %}
+{% if item.description is defined and item.description is not none %}
+      <description>{{ item.description }}</description>
+{% endif %}
+{% if item.dispstatus is defined and item.dispstatus is not none %}
+      <dispstatus>{{ item.dispstatus }}</dispstatus>
+{% endif %}
+{% if item.textstatus is defined and item.textstatus is not none %}
+      <textstatus>{{ item.textstatus }}</textstatus>
+{% endif %}
+{% if item.starttime is defined and item.starttime is not none %}
+      <starttime>{{ item.starttime }}</starttime>
+{% endif %}
+{% if item.elapsedtime is defined and item.elapsedtime is not none %}
+      <elapsedtime>{{ item.elapsedtime }}</elapsedtime>
+{% endif %}
+{% if item.pid is defined and item.pid is not none %}
+      <pid>{{ item.pid }}</pid>
+{% endif %}
+    </item>
+{% endfor %}
+  </process>
+</GetProcessListResponse>
