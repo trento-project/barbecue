@@ -11,7 +11,7 @@ use crate::stack::secrets::{self, Secrets};
 use crate::stack::trento::Trento;
 use crate::stack::{StackDir, StackInfo, compose as docker_compose, docker_is_arm64, read_secret};
 use anyhow::{Context, Result, bail, ensure};
-use barbecue_core::api::AgentSettings;
+use barbecue_core::api::{AgentSettings, HostInfo};
 use barbecue_core::model::Scenario;
 use clap::Args;
 use serde::Serialize;
@@ -277,7 +277,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
     docker_compose(&file, &second)?;
 
     let infos = controller.hosts().await?;
-    let wanted: BTreeSet<String> = infos.iter().map(|h| h.agent_id.clone()).collect();
+    let model = controller.state().await?.model;
+    let wanted: BTreeSet<String> = awaited(&infos, &model)
+        .iter()
+        .map(|h| h.agent_id.clone())
+        .collect();
     progress(format!("waiting for {} hosts to register", wanted.len()));
     let registered = wait_registered(&trento, &wanted, timeout, Duration::from_secs(3)).await?;
 
@@ -316,8 +320,15 @@ pub async fn run(args: UpArgs) -> Result<()> {
     println!("Controller:  {}", report.controller_url);
     for host in &report.hosts {
         println!(
-            "  {:<10} {:<15} {}  registered",
-            host.name, host.ip, host.agent_id
+            "  {:<10} {:<15} {}  {}",
+            host.name,
+            host.ip,
+            host.agent_id,
+            if host.registered {
+                "registered"
+            } else {
+                "paused"
+            }
         );
     }
     Ok(())
@@ -365,7 +376,11 @@ async fn run_collector(
     docker_compose(&file, &second)?;
 
     let infos = controller.hosts().await?;
-    let wanted: BTreeSet<String> = infos.iter().map(|h| h.name.clone()).collect();
+    let model = controller.state().await?.model;
+    let wanted: BTreeSet<String> = awaited(&infos, &model)
+        .iter()
+        .map(|h| h.name.clone())
+        .collect();
     progress(format!(
         "waiting for a host discovery of {} hosts",
         wanted.len()
@@ -403,11 +418,25 @@ async fn run_collector(
     println!("Payloads:    barbecue roundtrip, or GET /v1/collected on the controller");
     for host in &report.hosts {
         println!(
-            "  {:<10} {:<15} {}  collected",
-            host.name, host.ip, host.agent_id
+            "  {:<10} {:<15} {}  {}",
+            host.name,
+            host.ip,
+            host.agent_id,
+            if host.registered {
+                "collected"
+            } else {
+                "paused"
+            }
         );
     }
     Ok(())
+}
+
+/// The hosts that `up` waits for: those whose agent runs. A paused host (`agent.running:
+/// false`, every host of demo) has its container and sends nothing.
+fn awaited<'a>(infos: &'a [HostInfo], model: &serde_json::Value) -> Vec<&'a HostInfo> {
+    let paused = barbecue_core::agent::paused_hosts(model);
+    infos.iter().filter(|h| !paused.contains(&h.name)).collect()
 }
 
 /// Polls `GET /v1/collected` until every wanted host has sent a host discovery. A refusal
@@ -517,6 +546,33 @@ async fn wait_registered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn info(name: &str) -> HostInfo {
+        HostInfo {
+            name: name.into(),
+            ip: "172.31.0.11".into(),
+            machine_id: String::new(),
+            agent_id: format!("id-{name}"),
+            sap_instances: Vec::new(),
+            synced_generation: None,
+            agent: Default::default(),
+        }
+    }
+
+    /// A paused host (demo starts with every agent paused) never registers or sends: up
+    /// waits for the others only.
+    #[test]
+    fn up_waits_for_the_hosts_whose_agent_runs() {
+        let infos = [info("a"), info("b"), info("c")];
+        let model = serde_json::json!({
+            "hosts": [{"name": "a"}, {"name": "b", "agent": {"running": false}}, {"name": "c"}]
+        });
+        let names: Vec<&str> = awaited(&infos, &model)
+            .iter()
+            .map(|h| h.name.as_str())
+            .collect();
+        assert_eq!(names, ["a", "c"]);
+    }
 
     #[test]
     fn a_file_source_is_staged_and_other_sources_clear_it() {

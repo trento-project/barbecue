@@ -85,3 +85,16 @@ pub fn validate(model: &Value) -> Result<()> {
     }
     Ok(())
 }
+
+/// The hosts whose agent is stopped (`agent.running: false`): a paused host of demo, or a
+/// host after `barbecue agent stop`. They send nothing until their agent starts.
+pub fn paused_hosts(model: &Value) -> std::collections::BTreeSet<String> {
+    model
+        .get("hosts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|h| h.pointer("/agent/running") == Some(&Value::Bool(false)))
+        .filter_map(|h| h.get("name").and_then(Value::as_str).map(str::to_string))
+        .collect()
+}
