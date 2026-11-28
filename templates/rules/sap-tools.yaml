@@ -9,7 +9,8 @@
 # - sap_profiles: every profile in /sapmnt/<SID>/profile/ of each SAP system folder.
 # - sapcontrol: GetProcessList and GetSystemInstanceList (sap.yaml), GetVersionInfo,
 #   HACheckConfig and HAGetFailoverConfig over the SAPControl socket. A web method without a
-#   rule is a SOAP fault, which the agent logs before it leaves the instance out.
+#   rule is a SOAP fault, which the agent logs before it leaves the instance out. A HANA
+#   instance answers the HA web methods with a fault rule of its own.
 commands:
   # `host.sap.hostctrl` is {ping: SUCCESS or FAILED, elapsed_usec}.
   - id: saphostctrl-ping
@@ -64,3 +65,16 @@ soap:
     when: 'host.sap is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", extra.instance) | selectattr("ha_failover_config", "defined") | list | length > 0'
     operation: HAGetFailoverConfig
     template: soap/ha_get_failover_config.j2
+  # A HANA instance (sap.hana, or an imported HDB instance) has no HA connector, so
+  # sapstartsrv answers its HA web methods with a SOAP fault. Agent v3.2.0
+  # (gatherers/sapcontrol.go) logs any web method error and leaves the instance out of the
+  # fact. The fault text is barbecue's own: the agent does not read it, and no real
+  # sapstartsrv answer was at hand to copy.
+  - id: ha-check-config-hana
+    when: &hana_instance 'host.sap is defined and ((host.sap.hana is defined and host.sap.hana.instance == extra.instance) or (host.sap.systems is defined and host.sap.systems | sum(attribute="instances", start=[]) | selectattr("name", "equalto", "HDB" ~ extra.instance) | list | length > 0))'
+    operation: HACheckConfig
+    fault: "barbecue: the HANA instance {{ extra.instance }} has no HA interface (no service/halib)"
+  - id: ha-get-failover-config-hana
+    when: *hana_instance
+    operation: HAGetFailoverConfig
+    fault: "barbecue: the HANA instance {{ extra.instance }} has no HA interface (no service/halib)"

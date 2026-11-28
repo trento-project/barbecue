@@ -379,6 +379,33 @@ impl<'a> World<'a> {
             .map_err(|e| fail(&rule.template, e))
     }
 
+    /// The fault string of a rule that answers with a SOAP fault, rendered in the context of
+    /// the call, or `None` for a rule with a response template.
+    pub fn soap_fault(
+        &self,
+        rule: &SoapRule,
+        host: &str,
+        instance: &str,
+        operation: &str,
+    ) -> Result<Option<String>, RenderError> {
+        let Some(fault) = &rule.fault else {
+            return Ok(None);
+        };
+        let host_value = self.host_or_fail(host)?;
+        let request = no_fields();
+        let call = Call::Soap {
+            instance,
+            operation,
+            request: &request,
+        };
+        let ctx = self.context(&host_value, call.args(), call.extra());
+        let name = format!("{}:fault", rule.id);
+        self.renderer
+            .render_str(fault, &ctx)
+            .map(Some)
+            .map_err(|e| fail(&name, e))
+    }
+
     /// The model after the effects of a rule that answered `call` on `host`, or `None` when
     /// the rule has no effects. The effects apply in order, each on the result of the one
     /// before. A use of the library renders its `with` templates in the context of the call,

@@ -48,6 +48,21 @@ impl Fixture {
         }
     }
 
+    /// An imported landscape of `scenarios/photofinish/`.
+    fn imported(folder: &str) -> Fixture {
+        let dir = root().join("scenarios/photofinish").join(folder);
+        let templates = root().join("templates");
+        let scenario = Scenario::load(&dir, &templates, None).unwrap();
+        let renderer = Renderer::new(&templates, &dir).unwrap();
+        let model = scenario.model.clone();
+        Fixture {
+            scenario,
+            renderer,
+            model,
+            counters: BTreeMap::new(),
+        }
+    }
+
     fn patched(mut self, patches: &[Patch]) -> Fixture {
         for p in patches {
             apply(&mut self.model, p).unwrap();
@@ -104,10 +119,21 @@ impl Fixture {
             .unwrap_or_else(|| panic!("{host} has no {path}"))
     }
 
+    /// The rule id and the fault text of a SOAP operation whose rule answers a fault.
+    fn soap_fault(&self, host: &str, instance: &str, operation: &str) -> Option<(String, String)> {
+        let world = self.world();
+        let rule = world.find_soap(host, instance, operation).unwrap()?;
+        let text = world.soap_fault(rule, host, instance, operation).unwrap()?;
+        Some((rule.id.clone(), text))
+    }
+
     /// The response element of a SOAP operation, or `None` for the SOAP fault.
     fn soap(&self, host: &str, instance: &str, operation: &str) -> Option<String> {
         let world = self.world();
         let rule = world.find_soap(host, instance, operation).unwrap()?;
+        if rule.fault.is_some() {
+            return None;
+        }
         Some(world.soap(rule, host, instance, operation).unwrap())
     }
 }
@@ -706,8 +732,13 @@ fn sapcontrol_get_version_info_reads_the_kernel_of_the_instance() {
 #[test]
 fn sapcontrol_ha_methods_answer_only_for_an_instance_with_the_ha_interface() {
     let f = Fixture::new();
-    assert!(f.soap("node01", "00", "HACheckConfig").is_none());
-    assert!(f.soap("node01", "00", "HAGetFailoverConfig").is_none());
+    for operation in ["HACheckConfig", "HAGetFailoverConfig"] {
+        // The HANA instance answers with a SOAP fault of its own rule.
+        assert!(
+            f.soap_fault("node01", "00", operation).is_some(),
+            "{operation}"
+        );
+    }
 
     let f = Fixture::new().patched(&[
         set(
@@ -1042,4 +1073,25 @@ fn an_imported_host_gets_the_fqdn_and_the_os_version_of_its_fixture() {
         payload["os_version"].as_str(),
         "{os_release}"
     );
+}
+
+/// A HANA instance has no HA connector: sapstartsrv answers its HA web methods with a SOAP
+/// fault, and agent v3.2.0 (gatherers/sapcontrol.go) logs it and leaves the instance out. The
+/// rule makes that fault an answer of its own, so it is no unmatched call.
+#[test]
+fn a_hana_instance_answers_the_ha_web_methods_with_a_fault() {
+    let handmade = Fixture::new();
+    let imported = Fixture::imported("aws-landscape");
+    for (f, host, instance) in [(&handmade, "node01", "00"), (&imported, "vmhdbdev01", "10")] {
+        for (operation, id) in [
+            ("HACheckConfig", "ha-check-config-hana"),
+            ("HAGetFailoverConfig", "ha-get-failover-config-hana"),
+        ] {
+            let (rule, text) = f
+                .soap_fault(host, instance, operation)
+                .unwrap_or_else(|| panic!("{host} {operation}: no fault rule"));
+            assert_eq!(rule, id, "{host} {operation}");
+            assert!(text.contains("HA"), "{text}");
+        }
+    }
 }

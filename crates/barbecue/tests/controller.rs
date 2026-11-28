@@ -75,6 +75,9 @@ soap:
   - id: process-list
     operation: GetProcessList
     template: plist.j2
+  - id: no-ha
+    operation: HACheckConfig
+    fault: "no HA interface on {{ host.name }} instance {{ extra.instance }}"
 metadata:
   - id: token
     method: PUT
@@ -491,6 +494,29 @@ async fn soap_unknown_operation_is_a_fault_and_unmatched() {
     assert!(response.text().await.unwrap().contains("Fault"));
     let calls: Vec<CallRecord> = server.get("/v1/calls?unmatched=true").await;
     assert_eq!(calls.len(), 1);
+}
+
+/// A rule with a `fault` answers the SOAP fault of sapstartsrv, and the call is matched.
+#[tokio::test]
+async fn a_fault_rule_answers_a_soap_fault_and_counts_as_matched() {
+    let server = Server::start().await;
+    let response = server
+        .client
+        .post(server.url("/v1/hosts/node01/soap/00"))
+        .body("<e:Envelope xmlns:e='x'><e:Body><HACheckConfig/></e:Body></e:Envelope>")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 500);
+    let body = response.text().await.unwrap();
+    assert!(
+        body.contains("<faultstring>no HA interface on node01 instance 00</faultstring>"),
+        "{body}"
+    );
+    let unmatched: Vec<CallRecord> = server.get("/v1/calls?unmatched=true").await;
+    assert!(unmatched.is_empty(), "{unmatched:?}");
+    let calls: Vec<CallRecord> = server.get("/v1/calls?kind=soap").await;
+    assert_eq!(calls.last().unwrap().rule.as_deref(), Some("no-ha"));
 }
 
 #[tokio::test]

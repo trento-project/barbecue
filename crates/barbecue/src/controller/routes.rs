@@ -188,6 +188,12 @@ async fn soap_call(
             soap::fault(&format!("barbecue: no rule for SOAP operation {operation}")),
         )
             .into_response(),
+        SoapOutcome::Fault(text) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            xml_type,
+            soap::fault(&text),
+        )
+            .into_response(),
     })
 }
 

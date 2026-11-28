@@ -878,3 +878,26 @@ clusters:
     assert_eq!(scenario.model["hosts"][0]["user"], "prdadm");
     assert!(scenario.model["hosts"][1].get("user").is_none());
 }
+
+/// A SOAP rule answers with its template, or with a SOAP fault whose text is the `fault`
+/// template: one of the two, never both and never none.
+#[test]
+fn a_soap_rule_has_a_template_or_a_fault() {
+    for (soap, ok) in [
+        ("template: soap/x.j2", true),
+        ("fault: \"no HA interface\"", true),
+        ("template: soap/x.j2\n    fault: \"both\"", false),
+        ("when: \"true\"", false),
+    ] {
+        let (_root, scenario_dir, templates) = folders("name: soap\nhosts: []\n");
+        write(
+            &templates.join("rules/soap.yaml"),
+            &format!("soap:\n  - id: s1\n    operation: HACheckConfig\n    {soap}\n"),
+        );
+        let loaded = Scenario::load(&scenario_dir, &templates, None);
+        assert_eq!(loaded.is_ok(), ok, "{soap}: {:?}", loaded.err());
+        if let Err(error) = loaded {
+            assert!(format!("{error:#}").contains("s1"), "{error:#}");
+        }
+    }
+}

@@ -71,6 +71,7 @@ async fn call(c: &Controller, host: &str, instance: &str, xml: &str) -> String {
     match c.soap(host, instance, xml).await.unwrap() {
         SoapOutcome::Response(text) => text,
         SoapOutcome::NoRule(op) => panic!("no rule for {op}"),
+        SoapOutcome::Fault(text) => panic!("a fault: {text}"),
     }
 }
 

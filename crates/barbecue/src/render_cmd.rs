@@ -90,6 +90,7 @@ pub async fn run(args: RenderArgs) -> Result<()> {
         {
             SoapOutcome::Response(xml) => println!("{xml}"),
             SoapOutcome::NoRule(op) => bail!("no SOAP rule for {op}"),
+            SoapOutcome::Fault(text) => println!("{}", crate::controller::soap_fault(&text)),
         }
     }
     if exit_code != 0 {

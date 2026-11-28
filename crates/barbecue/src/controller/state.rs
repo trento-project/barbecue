@@ -61,6 +61,8 @@ impl From<RenderError> for ApiError {
 pub enum SoapOutcome {
     Response(String),
     NoRule(String),
+    /// A rule answered with a SOAP fault: the fault string.
+    Fault(String),
 }
 
 /// A cloud metadata request as fakehost forwards it.
@@ -957,6 +959,29 @@ impl Live {
             self.calls.push(host, CallKind::Soap, summary, None, None);
             return Ok(SoapOutcome::NoRule(operation));
         };
+        if rule.fault.is_some() {
+            let fault = self
+                .world()
+                .soap_fault(&rule, host, instance, &operation)
+                .map(Option::unwrap_or_default);
+            let text = match fault {
+                Ok(text) => text,
+                Err(e) => {
+                    self.calls
+                        .push(host, CallKind::Soap, summary, Some(rule.id), None);
+                    return Err(ApiError::from(e));
+                }
+            };
+            let call = Call::Soap {
+                instance,
+                operation: &operation,
+                request: &request,
+            };
+            self.finish(host, &rule.id, &call, &rule.effects, &[])?;
+            self.calls
+                .push(host, CallKind::Soap, summary, Some(rule.id), None);
+            return Ok(SoapOutcome::Fault(text));
+        }
         let rendered = self
             .world()
             .soap_request(&rule, host, instance, &operation, &request);

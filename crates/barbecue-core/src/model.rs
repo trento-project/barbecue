@@ -178,7 +178,13 @@ pub struct SoapRule {
     pub id: String,
     /// Name of the SOAP body element, for example `GetProcessList`.
     pub operation: String,
+    /// The template of the response element. A rule has a template or a `fault`.
+    #[serde(default)]
     pub template: String,
+    /// An inline template of the fault string: the rule answers with a SOAP fault, as
+    /// sapstartsrv does for a web method that the instance does not serve. The call counts
+    /// as matched.
+    pub fault: Option<String>,
     /// Like the `when` of a command rule. With no matching rule, the call gets the SOAP fault.
     pub when: Option<String>,
     #[serde(default)]
