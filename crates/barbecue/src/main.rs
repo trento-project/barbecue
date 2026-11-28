@@ -47,6 +47,10 @@ enum Command {
     Roundtrip(cli::roundtrip::RoundtripArgs),
     /// Turn a photofinish fixture folder into a scenario folder.
     Import(cli::import::ImportArgs),
+    /// Put the stack in the state of a photofinish entry of web 3.2.0.
+    Photofinish(cli::photofinish::PhotofinishArgs),
+    /// Stop or start the agents of fake hosts.
+    Agent(cli::agent::AgentArgs),
     /// Query the Trento web API of the stack with its admin credentials.
     Trento(cli::trento::TrentoArgs),
 }
@@ -143,6 +147,8 @@ async fn main() -> Result<()> {
         Command::Tui(args) => barbecue::tui::run(args).await,
         Command::Trento(args) => cli::trento::run(args).await,
         Command::Import(args) => cli::import::run(args),
+        Command::Photofinish(args) => cli::photofinish::run(args).await,
+        Command::Agent(args) => cli::agent::run(args).await,
         Command::Test(args) => match cli::test::run(args).await {
             Ok(code) => std::process::exit(code),
             Err(e) => {

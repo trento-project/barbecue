@@ -8,11 +8,18 @@
 # 3.2.0 reads. `barbecue roundtrip --fixture <folder>` compares the payloads of the real agent
 # with the fixtures.
 #
-# Not invertible, so the round-trip ignores them (ignore.yaml):
+# The identities are pinned: the scenario holds every value that the agent hashes into an ID
+# (agent.force_id and machine_id of each host, authkey_hex of each cluster, the landscape_id and
+# the profile of each SAP system). barbecue up, barbecue photofinish and collector specs keep
+# them, and ids.yaml maps each fixture ID to the ID that the fake hosts send and web shows, and
+# lists the differences that the round-trip expects. A spec on a Trento server gets identities
+# from its salt instead, unless it says identities: fixed.
+#
+# Not invertible, so ids.yaml maps them and the round-trip compares them through it:
 # - ha_cluster_discovery $.Id: the MD5 of /etc/corosync/authkey
-#  (internal/core/cluster/cluster.go). The nodes of one fixture cluster share one model cluster,
-#  so they share one authkey and one Id, which the loader derives from the cluster name and the
-#  salt.
+#  (internal/core/cluster/cluster.go). The nodes of one fixture cluster share one model cluster
+#  and one authkey, which holds the fixture Id as text (authkey_hex), so the fake cluster sends
+#  the MD5 of the fixture Id.
 # - sap_system_discovery $[*].Id of a database: the MD5 of the landscape id in nameserver.ini
 #  (internal/core/sapsystem/sapsystem.go getUniqueIDHana). The import writes the fixture Id as
 #  the landscape id, so the hosts of one database share one Id.
@@ -28,7 +35,7 @@
 # - vmnwqas04 sap_system_discovery $[0].Id: the MD5 of the sappfpar output, which used values
 #  that DEFAULT.PFL does not hold, so the preimage is not known
 #
-# Not reproducible, so the round-trip shows these differences:
+# Not reproducible, so ids.yaml lists them as expected differences:
 # - vmiscsi01-2 host_discovery $.hostname: another host of the folder is named vmiscsi01 too,
 #  and the stack has one container per host name
 # - vmiscsi01-3 host_discovery $.hostname: another host of the folder is named vmiscsi01 too,
@@ -42,6 +49,7 @@ name: healthy-27-node-SAP-cluster
 hosts:
 - name: vmnwqas03
   ip: 172.31.0.11
+  machine_id: 098fc1593ed658e791be38fda8a833ea
   sap_instances:
   - '01'
   agent:
@@ -285,8 +293,10 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWQ/D01/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWQ/D01/exe/sapstartsrv pf=/usr/sap/NWQ/SYS/profile/NWQ_D01_sapnwqpas -D -u nwqadm
 - name: vmhdbdev02
   ip: 172.31.0.12
+  machine_id: 0a055c904cb654ceac9cae3fedaf40d4
   sap_instances:
   - '10'
+  - '11'
   agent:
     force_id: 0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4
   hardware:
@@ -706,6 +716,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/HDD/HDB10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HDD/HDB10/exe/sapstartsrv pf=/usr/sap/HDD/SYS/profile/HDD_HDB10_vmhdbdev02 -D -u hddadm
 - name: vmnwprd04
   ip: 172.31.0.13
+  machine_id: 0fc074357ee254cab0defb27ffdc5deb
   sap_instances:
   - '02'
   agent:
@@ -1134,6 +1145,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWP/D02/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWP/D02/exe/sapstartsrv pf=/usr/sap/NWP/SYS/profile/NWP_D02_sapnwpaas1 -D -u nwpadm
 - name: vmnwprd01
   ip: 172.31.0.14
+  machine_id: 116d49bd85e15e59b82083f66db8800c
   sap_instances:
   - '00'
   agent:
@@ -1509,6 +1521,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWP/ASCS00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWP/ASCS00/exe/sapstartsrv pf=/usr/sap/NWP/SYS/profile/NWP_ASCS00_sapnwpas -D -u nwpadm
 - name: vmhdbdev01
   ip: 172.31.0.15
+  machine_id: 13e8c25c31805a9a95c851ec38e50cfc
   sap_instances:
   - '10'
   agent:
@@ -2079,8 +2092,10 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/HDD/HDB10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HDD/HDB10/exe/sapstartsrv pf=/usr/sap/HDD/SYS/profile/HDD_HDB10_vmhdbdev01 -D -u hddadm
 - name: vmnwdev04
   ip: 172.31.0.16
+  machine_id: 1b0e929797dd55d698748efde4d84c90
   sap_instances:
   - '02'
+  - '99'
   agent:
     force_id: 1b0e9297-97dd-55d6-9874-8efde4d84c90
   hardware:
@@ -2426,6 +2441,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWD/D02/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWD/D02/exe/sapstartsrv pf=/usr/sap/NWD/SYS/profile/NWD_D02_sapnwdaas1 -D -u nwdadm
 - name: vmdrbddev02
   ip: 172.31.0.17
+  machine_id: 21de186ae38f5804b6437f4ef22fecfd
   agent:
     force_id: 21de186a-e38f-5804-b643-7f4ef22fecfd
   hardware:
@@ -2596,6 +2612,7 @@ hosts:
       version: 3.0.0
 - name: vmdrbddev01
   ip: 172.31.0.18
+  machine_id: 240f96b18d2653b79e99ffb0f2e735bf
   agent:
     force_id: 240f96b1-8d26-53b7-9e99-ffb0f2e735bf
   hardware:
@@ -2768,6 +2785,7 @@ hosts:
       version: 3.0.0
 - name: vmnwqas01
   ip: 172.31.0.19
+  machine_id: 25677e37fd335005896c9275b1284534
   sap_instances:
   - '00'
   agent:
@@ -3067,6 +3085,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWQ/ASCS00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWQ/ASCS00/exe/sapstartsrv pf=/usr/sap/NWQ/SYS/profile/NWQ_ASCS00_sapnwqas -D -u nwqadm
 - name: vmnwqas02
   ip: 172.31.0.20
+  machine_id: 3711ea889ccc5b078f9d042be449d72b
   sap_instances:
   - '10'
   agent:
@@ -3344,6 +3363,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWQ/ERS10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWQ/ERS10/exe/sapstartsrv pf=/usr/sap/NWQ/SYS/profile/NWQ_ERS10_sapnwqer -D -u nwqadm
 - name: vmdrbdqas02
   ip: 172.31.0.21
+  machine_id: 422686d6b2d1509293e8a744854f5085
   agent:
     force_id: 422686d6-b2d1-5092-93e8-a744854f5085
   hardware:
@@ -3515,6 +3535,7 @@ hosts:
       version: 3.0.0
 - name: vmnwprd02
   ip: 172.31.0.22
+  machine_id: 4b30a6af4b525bdabccbf2248a12c992
   sap_instances:
   - '10'
   agent:
@@ -3868,6 +3889,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWP/ERS10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWP/ERS10/exe/sapstartsrv pf=/usr/sap/NWP/SYS/profile/NWP_ERS10_sapnwper -D -u nwpadm
 - name: vmiscsi01
   ip: 172.31.0.23
+  machine_id: 69f4dcbbefa25a168bc801df7dbb7384
   agent:
     force_id: 69f4dcbb-efa2-5a16-8bc8-01df7dbb7384
   hardware:
@@ -4037,6 +4059,7 @@ hosts:
   packages: {}
 - name: vmnwdev01
   ip: 172.31.0.24
+  machine_id: 7269ee5150075849aaa77c4a98b0c9ce
   sap_instances:
   - '00'
   agent:
@@ -4331,6 +4354,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWD/ASCS00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWD/ASCS00/exe/sapstartsrv pf=/usr/sap/NWD/SYS/profile/NWD_ASCS00_sapnwdas -D -u nwdadm
 - name: vmnwqas04
   ip: 172.31.0.25
+  machine_id: 81e9b629c1e7538fbff147d3a6580522
   sap_instances:
   - '02'
   agent:
@@ -4574,6 +4598,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWQ/D02/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWQ/D02/exe/sapstartsrv pf=/usr/sap/NWQ/SYS/profile/NWQ_D02_sapnwqaas1 -D -u nwqadm
 - name: vmdrbdprd02
   ip: 172.31.0.26
+  machine_id: 927901fa2c87524eb18c3ef5187f504f
   agent:
     force_id: 927901fa-2c87-524e-b18c-3ef5187f504f
   hardware:
@@ -4781,6 +4806,7 @@ hosts:
         virtualization: oracle
 - name: vmhdbqas01
   ip: 172.31.0.27
+  machine_id: 99cf8a3a48d657a4b3026e4482227ab6
   sap_instances:
   - '10'
   agent:
@@ -5353,6 +5379,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/HDQ/HDB10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HDQ/HDB10/exe/sapstartsrv pf=/usr/sap/HDQ/SYS/profile/HDQ_HDB10_vmhdbqas01 -D -u hdqadm
 - name: vmiscsi01-2
   ip: 172.31.0.28
+  machine_id: 9a26b6d06e72597c9fe5152a6875f214
   agent:
     force_id: 9a26b6d0-6e72-597c-9fe5-152a6875f214
   hardware:
@@ -5522,8 +5549,10 @@ hosts:
   packages: {}
 - name: vmnwdev03
   ip: 172.31.0.29
+  machine_id: 9a3ec76add4f50139cf05eb4cf89898f
   sap_instances:
   - '01'
+  - '02'
   agent:
     force_id: 9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f
   hardware:
@@ -5869,6 +5898,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWD/D01/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWD/D01/exe/sapstartsrv pf=/usr/sap/NWD/SYS/profile/NWD_D01_sapnwdpas -D -u nwdadm
 - name: vmhdbprd01
   ip: 172.31.0.30
+  machine_id: 9cd469195f1959aa993ecf3736c71053
   sap_instances:
   - '10'
   agent:
@@ -6536,6 +6566,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/HDP/HDB10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HDP/HDB10/exe/sapstartsrv pf=/usr/sap/HDP/SYS/profile/HDP_HDB10_vmhdbprd01 -D -u hdpadm
 - name: vmdrbdprd01
   ip: 172.31.0.31
+  machine_id: a09d9cf346c1505c8fb84b0a71a9114e
   agent:
     force_id: a09d9cf3-46c1-505c-8fb8-4b0a71a9114e
   hardware:
@@ -6744,6 +6775,7 @@ hosts:
         virtualization: oracle
 - name: vmnwprd03
   ip: 172.31.0.32
+  machine_id: a3297d855e8b5ac5b8a355eebc2b8d12
   sap_instances:
   - '01'
   agent:
@@ -7172,6 +7204,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWP/D01/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWP/D01/exe/sapstartsrv pf=/usr/sap/NWP/SYS/profile/NWP_D01_sapnwppas -D -u nwpadm
 - name: vmhdbprd02
   ip: 172.31.0.33
+  machine_id: b767b3e9e802587ea442541d093b86b9
   sap_instances:
   - '10'
   agent:
@@ -7689,6 +7722,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/HDP/HDB10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HDP/HDB10/exe/sapstartsrv pf=/usr/sap/HDP/SYS/profile/HDP_HDB10_vmhdbprd02 -D -u hdpadm
 - name: vmdrbdqas01
   ip: 172.31.0.34
+  machine_id: ddcb79922ffb5c108b3980685f6eaaba
   agent:
     force_id: ddcb7992-2ffb-5c10-8b39-80685f6eaaba
   hardware:
@@ -7861,6 +7895,7 @@ hosts:
       version: 3.0.0
 - name: vmhdbqas02
   ip: 172.31.0.35
+  machine_id: e0c182db32ff55c6a9eb2b82dd21bc8b
   sap_instances:
   - '10'
   agent:
@@ -8283,6 +8318,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/HDQ/HDB10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HDQ/HDB10/exe/sapstartsrv pf=/usr/sap/HDQ/SYS/profile/HDQ_HDB10_vmhdbqas02 -D -u hdqadm
 - name: vmiscsi01-3
   ip: 172.31.0.36
+  machine_id: f0c808b3d8695192a94420f66a6a8449
   agent:
     force_id: f0c808b3-d869-5192-a944-20f66a6a8449
   hardware:
@@ -8452,7 +8488,9 @@ hosts:
   packages: {}
 - name: vmnwdev02
   ip: 172.31.0.37
+  machine_id: fb2c6b8a99155969a6b78b5a42de1971
   sap_instances:
+  - '00'
   - '10'
   agent:
     force_id: fb2c6b8a-9915-5969-a6b7-8b5a42de1971
@@ -8724,6 +8762,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/NWD/ERS10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWD/ERS10/exe/sapstartsrv pf=/usr/sap/NWD/SYS/profile/NWD_ERS10_sapnwder -D -u nwdadm
 clusters:
 - name: hana_cluster_1
+  authkey_hex: '3034623866386332316639666438393931323234343738653863343336326638'
   nodes:
   - vmhdbdev02
   - vmhdbdev01
@@ -9507,6 +9546,7 @@ clusters:
             id: rsc_SAPHanaTopology_HDD_HDB10
             migration-threshold: '5000'
 - name: netweaver_cluster
+  authkey_hex: '3862636133363661366362373831363535353533383039326131646464356161'
   nodes:
   - vmnwprd01
   - vmnwprd02
@@ -10224,6 +10264,7 @@ clusters:
             id: rsc_socat_NWP_ERS10
             migration-threshold: '3'
 - name: drbd_cluster
+  authkey_hex: '3034613831663839633834376538323339306533356265636532653235633962'
   nodes:
   - vmdrbddev02
   - vmdrbddev01
@@ -10894,6 +10935,7 @@ clusters:
             id: nfsserver
             migration-threshold: '5000'
 - name: netweaver_cluster_2
+  authkey_hex: '6163663539653761353333386637366635356435303535616633323733343830'
   nodes:
   - vmnwqas01
   - vmnwqas02
@@ -11612,6 +11654,7 @@ clusters:
             id: rsc_socat_NWQ_ASCS00
             migration-threshold: '3'
 - name: drbd_cluster_2
+  authkey_hex: '6130333461313538393035343034626566653038373735363832393130656531'
   nodes:
   - vmdrbdqas02
   - vmdrbdqas01
@@ -12283,6 +12326,7 @@ clusters:
             id: nfsserver
             migration-threshold: '5000'
 - name: netweaver_cluster_3
+  authkey_hex: '3035376630383363336265353931663433393865656438313664346338636437'
   nodes:
   - vmnwdev01
   - vmnwdev02
@@ -13001,6 +13045,7 @@ clusters:
             id: rsc_socat_NWD_ERS10
             migration-threshold: '3'
 - name: drbd_cluster_3
+  authkey_hex: '3233386134646531323339616165326161383734333365656437383862336164'
   nodes:
   - vmdrbdprd02
   - vmdrbdprd01
@@ -13672,6 +13717,7 @@ clusters:
             id: nfsserver
             migration-threshold: '5000'
 - name: hana_cluster_2
+  authkey_hex: '3465393035643730366461383566356265313466383566613934376331653339'
   nodes:
   - vmhdbqas01
   - vmhdbqas02
@@ -14451,6 +14497,7 @@ clusters:
             id: rsc_SAPHanaTopology_HDQ_HDB10
             migration-threshold: '5000'
 - name: hana_cluster_3
+  authkey_hex: '3963383332393938383031653238636437306164373733383065383261356330'
   nodes:
   - vmhdbprd01
   - vmhdbprd02

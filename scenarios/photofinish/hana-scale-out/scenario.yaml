@@ -8,11 +8,18 @@
 # 3.2.0 reads. `barbecue roundtrip --fixture <folder>` compares the payloads of the real agent
 # with the fixtures.
 #
-# Not invertible, so the round-trip ignores them (ignore.yaml):
+# The identities are pinned: the scenario holds every value that the agent hashes into an ID
+# (agent.force_id and machine_id of each host, authkey_hex of each cluster, the landscape_id and
+# the profile of each SAP system). barbecue up, barbecue photofinish and collector specs keep
+# them, and ids.yaml maps each fixture ID to the ID that the fake hosts send and web shows, and
+# lists the differences that the round-trip expects. A spec on a Trento server gets identities
+# from its salt instead, unless it says identities: fixed.
+#
+# Not invertible, so ids.yaml maps them and the round-trip compares them through it:
 # - ha_cluster_discovery $.Id: the MD5 of /etc/corosync/authkey
-#  (internal/core/cluster/cluster.go). The nodes of one fixture cluster share one model cluster,
-#  so they share one authkey and one Id, which the loader derives from the cluster name and the
-#  salt.
+#  (internal/core/cluster/cluster.go). The nodes of one fixture cluster share one model cluster
+#  and one authkey, which holds the fixture Id as text (authkey_hex), so the fake cluster sends
+#  the MD5 of the fixture Id.
 # - sap_system_discovery $[*].Id of a database: the MD5 of the landscape id in nameserver.ini
 #  (internal/core/sapsystem/sapsystem.go getUniqueIDHana). The import writes the fixture Id as
 #  the landscape id, so the hosts of one database share one Id.
@@ -20,7 +27,7 @@
 #  prints the eight profile values of DEFAULT.PFL; the Ids that it does not give are listed
 #  below.
 #
-# Not reproducible, so the round-trip shows these differences:
+# Not reproducible, so ids.yaml lists them as expected differences:
 # - vms4prdmm ha_cluster_discovery $.DC: the agent sets DC from is_dc of the crm_mon node named
 #  after the host (internal/core/cluster/cluster.go), and the crm_mon of this payload gives
 #  false
@@ -29,6 +36,7 @@ name: hana-scale-out
 hosts:
 - name: vms4prdiscsi
   ip: 172.31.0.11
+  machine_id: 1109be4b54fb4796b073f4cc04d2ca55
   agent:
     force_id: 1109be4b-54fb-4796-b073-f4cc04d2ca55
   hardware:
@@ -234,6 +242,7 @@ hosts:
         virtualization: microsoft
 - name: vms4prdhdb04
   ip: 172.31.0.12
+  machine_id: 12ab9a68c0474eda81c81e24578d9973
   sap_instances:
   - '00'
   agent:
@@ -867,6 +876,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/H4P/HDB00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/H4P/HDB00/exe/sapstartsrv pf=/usr/sap/H4P/SYS/profile/H4P_HDB00_vms4prdhdb04 -D -u h4padm
 - name: vms4prdhdb03
   ip: 172.31.0.13
+  machine_id: 16bd3ed1923d46ffb6d09bfed42e387b
   sap_instances:
   - '00'
   agent:
@@ -1508,6 +1518,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/H4P/HDB00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/H4P/HDB00/exe/sapstartsrv pf=/usr/sap/H4P/SYS/profile/H4P_HDB00_vms4prdhdb03 -D -u h4padm
 - name: vms4prdmm
   ip: 172.31.0.14
+  machine_id: 28edd9562155487ea4ebf3d4cf7c9543
   agent:
     force_id: 28edd956-2155-487e-a4eb-f3d4cf7c9543
   hardware:
@@ -1699,6 +1710,7 @@ hosts:
         virtualization: microsoft
 - name: vms4prdhdb02
   ip: 172.31.0.15
+  machine_id: 33ec3a15103b453bb6b2f3f971582dc5
   sap_instances:
   - '00'
   agent:
@@ -2133,6 +2145,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/H4P/HDB00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/H4P/HDB00/exe/sapstartsrv pf=/usr/sap/H4P/SYS/profile/H4P_HDB00_vms4prdhdb02 -D -u h4padm
 - name: vms4prdhdb01
   ip: 172.31.0.16
+  machine_id: f3463fd1004a4214afd4b15160b0d521
   sap_instances:
   - '00'
   agent:
@@ -2574,6 +2587,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/H4P/HDB00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/H4P/HDB00/exe/sapstartsrv pf=/usr/sap/H4P/SYS/profile/H4P_HDB00_vms4prdhdb01 -D -u h4padm
 clusters:
 - name: hana_scale_out_cluster
+  authkey_hex: '3934333234313630626139323930616533373638633532643865613436366135'
   nodes:
   - vms4prdhdb04
   - vms4prdhdb03

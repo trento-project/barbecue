@@ -58,6 +58,18 @@ fn yes() -> bool {
     true
 }
 
+/// What a reset does with the identities that an imported scenario pins (a scenario folder
+/// with `ids.yaml`): keep them (`fixed`, the default), or replace them with identities from
+/// the salt (`salted`), as `barbecue test` does for a spec on a Trento server. A hand-made
+/// scenario keeps its identities either way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Identities {
+    #[default]
+    Fixed,
+    Salted,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostInfo {
     pub name: String,
@@ -129,6 +141,10 @@ pub struct StateView {
     /// The latest deferred effects that did not apply, oldest first. A reset clears them.
     #[serde(default)]
     pub effect_failures: Vec<EffectFailure>,
+    /// The scenario is imported (its folder has `ids.yaml`): it pins the fixture identities,
+    /// see [`Identities`].
+    #[serde(default)]
+    pub imported: bool,
 }
 
 /// A deferred effect that did not apply: it failed when it was due.

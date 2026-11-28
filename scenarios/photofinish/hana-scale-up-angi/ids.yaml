@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import`. Import again rather than edit it by hand.
+#
+# The identities of scenario hana-scale-up-angi. The scenario pins every value that agent 3.2.0 hashes
+# into an ID, so these IDs are constants of the scenario: barbecue up, barbecue photofinish
+# and collector specs keep them. A spec on a Trento server gets identities from its salt
+# instead, unless it says `identities: fixed`. Its setup then deregisters in web the hosts of
+# earlier identities with the same names, once their heartbeat failed: web finds the
+# database of an application instance by address and tenant and takes one match.
+#
+# - replace: each web-visible ID of the photofinish fixtures, and the ID that web shows for
+#   the fake hosts. A web e2e test written against photofinish moves to barbecue with this
+#   search and replace. Host IDs are equal and not listed: the fake agents force them.
+# - hosts, clusters, databases, sap_systems: each ID as the payload carries it (fixture_id,
+#   id) and as web stores it (fixture_web_id, web_id). A cluster or database payload Id is
+#   the MD5 of the authkey or the landscape id, which hold the fixture Id, so the fake one
+#   is the MD5 of the fixture Id. Web keys a SAP system by its tenant below its database.
+# - expected: the payload differences of the base folder that the round-trip expects.
+#   `absent: true` is a payload that agent 3.2.0 never sends. entries.<entry>: the same for
+#   the files of one photofinish entry. A listed difference passes, an unlisted one fails.
+#   The rules of crates/barbecue/src/roundtrip/ignore.yaml apply as well: agent_version,
+#   timestamps and the addresses of the stack.
+
+scenario: hana-scale-up-angi
+replace:
+  3daab481-1f21-5e32-84bc-0014bda8efdf: 9b36ce52-1659-5bfe-9e20-d3500d7755b4
+  69851bfe-5364-5ea8-93e1-cbe14268ccaf: 1f3619a4-25db-5450-869d-b6e2f1b2ab33
+hosts:
+- name: vmangi02
+  id: 4b67842f-ccf7-46a4-a344-9e918648b117
+- name: vmangi01
+  id: 851a4dd3-9693-44c3-a40b-b32d22872e74
+clusters:
+- name: hana_angi
+  fixture_id: 04dcf01eefda0e3b4cc897968150169e
+  id: 36fb49a80917036af10fcb8b152bbc89
+  fixture_web_id: 69851bfe-5364-5ea8-93e1-cbe14268ccaf
+  web_id: 1f3619a4-25db-5450-869d-b6e2f1b2ab33
+databases:
+- sid: HN9
+  fixture_id: b5e2378f560d932d1b8ceafa86751169
+  id: 499e219d994bac96f7770fea6f38a9b8
+  fixture_web_id: 3daab481-1f21-5e32-84bc-0014bda8efdf
+  web_id: 9b36ce52-1659-5bfe-9e20-d3500d7755b4
+entries:
+  cluster-hana-scale-up-angi-failover: []

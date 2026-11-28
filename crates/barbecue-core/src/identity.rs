@@ -48,3 +48,59 @@ pub fn cluster_id(authkey: &[u8]) -> String {
 pub fn web_cluster_id(authkey: &[u8]) -> String {
     agent_id(&cluster_id(authkey))
 }
+
+/// The ID web stores for a payload `Id` of a cluster or a HANA database: UUIDv5 of it in the
+/// agent namespace. Sources: web 3.2.0 `cluster_policy.ex` (`generate_cluster_id`) and
+/// `sap_system_policy.ex` (`database_id: UUID.uuid5(@uuid_namespace, id)`, line 113).
+pub fn web_id(payload_id: &str) -> String {
+    Uuid::new_v5(&AGENT_NAMESPACE, payload_id.as_bytes()).to_string()
+}
+
+/// The ID web stores for a SAP system: UUIDv5 of its tenant in the namespace of the web ID of
+/// its database. Source: web 3.2.0
+/// `lib/trento/infrastructure/commanded/middleware/enrich_register_application_instance.ex`
+/// (`sap_system_id: UUID.uuid5(database_id, tenant)`). `None` when the database ID is not a
+/// UUID.
+pub fn web_sap_system_id(web_database_id: &str, tenant: &str) -> Option<String> {
+    let namespace = Uuid::parse_str(web_database_id).ok()?;
+    Some(Uuid::new_v5(&namespace, tenant.as_bytes()).to_string())
+}
+
+/// Replaces the identities that an imported scenario pins with identities from `salt`, as a
+/// hand-made scenario gets them: every host loses `agent.force_id` and gets the machine ID of
+/// the salt, every cluster the authkey of the salt, and every `sap.systems[].landscape_id`
+/// the landscape id of the salt and the pinned value, so the hosts of one database keep
+/// sharing it. `barbecue test` uses it for a spec on a Trento server, so that two specs never
+/// share hosts, clusters or databases in web.
+pub fn salt_pinned_identities(model: &mut serde_json::Value, salt: &str) {
+    use serde_json::Value;
+    let hosts = model.get_mut("hosts").and_then(Value::as_array_mut);
+    for host in hosts.into_iter().flatten() {
+        let Some(name) = host.get("name").and_then(Value::as_str).map(str::to_string) else {
+            continue;
+        };
+        if let Some(agent) = host.get_mut("agent").and_then(Value::as_object_mut) {
+            agent.remove("force_id");
+        }
+        host["machine_id"] = Value::from(machine_id(salt, &name));
+        let systems = host
+            .pointer_mut("/sap/systems")
+            .and_then(Value::as_array_mut);
+        for system in systems.into_iter().flatten() {
+            if let Some(pinned) = system.get("landscape_id").and_then(Value::as_str) {
+                let salted = landscape_id(salt, pinned);
+                system["landscape_id"] = Value::from(salted);
+            }
+        }
+    }
+    let clusters = model.get_mut("clusters").and_then(Value::as_array_mut);
+    for cluster in clusters.into_iter().flatten() {
+        if let Some(name) = cluster
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        {
+            cluster["authkey_hex"] = Value::from(hex::encode(authkey(salt, &name)));
+        }
+    }
+}

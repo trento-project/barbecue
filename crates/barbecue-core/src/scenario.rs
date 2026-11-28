@@ -255,6 +255,14 @@ struct Baseline {
     cluster: Option<Value>,
 }
 
+/// `model` with its baselines merged, as `Scenario::load` merges them: what a stack holds
+/// for a scenario with this model.
+pub fn with_baselines(model: &Value, templates_dir: &Path) -> Result<Value> {
+    let mut model = model.clone();
+    apply_baselines(&mut model, templates_dir)?;
+    Ok(model)
+}
+
 /// Merges the baselines into the hosts and clusters of the model.
 ///
 /// A scenario that lists `baselines` gets those, in list order, for every cluster and every

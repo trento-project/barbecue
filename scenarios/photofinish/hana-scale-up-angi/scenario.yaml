@@ -8,11 +8,18 @@
 # 3.2.0 reads. `barbecue roundtrip --fixture <folder>` compares the payloads of the real agent
 # with the fixtures.
 #
-# Not invertible, so the round-trip ignores them (ignore.yaml):
+# The identities are pinned: the scenario holds every value that the agent hashes into an ID
+# (agent.force_id and machine_id of each host, authkey_hex of each cluster, the landscape_id and
+# the profile of each SAP system). barbecue up, barbecue photofinish and collector specs keep
+# them, and ids.yaml maps each fixture ID to the ID that the fake hosts send and web shows, and
+# lists the differences that the round-trip expects. A spec on a Trento server gets identities
+# from its salt instead, unless it says identities: fixed.
+#
+# Not invertible, so ids.yaml maps them and the round-trip compares them through it:
 # - ha_cluster_discovery $.Id: the MD5 of /etc/corosync/authkey
-#  (internal/core/cluster/cluster.go). The nodes of one fixture cluster share one model cluster,
-#  so they share one authkey and one Id, which the loader derives from the cluster name and the
-#  salt.
+#  (internal/core/cluster/cluster.go). The nodes of one fixture cluster share one model cluster
+#  and one authkey, which holds the fixture Id as text (authkey_hex), so the fake cluster sends
+#  the MD5 of the fixture Id.
 # - sap_system_discovery $[*].Id of a database: the MD5 of the landscape id in nameserver.ini
 #  (internal/core/sapsystem/sapsystem.go getUniqueIDHana). The import writes the fixture Id as
 #  the landscape id, so the hosts of one database share one Id.
@@ -24,6 +31,7 @@ name: hana-scale-up-angi
 hosts:
 - name: vmangi02
   ip: 172.31.0.11
+  machine_id: 4b67842fccf746a4a3449e918648b117
   sap_instances:
   - '09'
   agent:
@@ -455,6 +463,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/HN9/HDB09/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HN9/HDB09/exe/sapstartsrv pf=/usr/sap/HN9/SYS/profile/HN9_HDB09_vmangi02 -D -u hn9adm
 - name: vmangi01
   ip: 172.31.0.12
+  machine_id: 851a4dd3969344c3a40bb32d22872e74
   sap_instances:
   - '09'
   agent:
@@ -1041,6 +1050,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/HN9/HDB09/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HN9/HDB09/exe/sapstartsrv pf=/usr/sap/HN9/SYS/profile/HN9_HDB09_vmangi01 -D -u hn9adm
 clusters:
 - name: hana_angi
+  authkey_hex: '3034646366303165656664613065336234636338393739363831353031363965'
   nodes:
   - vmangi02
   - vmangi01

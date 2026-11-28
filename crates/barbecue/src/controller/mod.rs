@@ -16,7 +16,8 @@ use std::time::Duration;
 
 pub use soap::fault as soap_fault;
 pub use state::{
-    ApiError, CallFilter, CollectRequest, Controller, MetadataOutcome, MetadataRequest, SoapOutcome,
+    ApiError, CallFilter, CollectRequest, Controller, MetadataOutcome, MetadataRequest,
+    ResetRequest, SoapOutcome, reset_model,
 };
 
 /// How long a files request waits for a change before it answers with the current files.

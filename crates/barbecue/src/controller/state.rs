@@ -9,9 +9,10 @@ use anyhow::{Context as _, Result};
 use barbecue_core::agent;
 use barbecue_core::api::{
     AgentSettings, CallKind, CallRecord, CollectedPayload, EffectFailure, ExecRequest,
-    ExecResponse, HostFiles, HostInfo, HostNetwork, StateView,
+    ExecResponse, HostFiles, HostInfo, HostNetwork, Identities, StateView,
 };
 use barbecue_core::deferred::{self, Applied, Deferred, Failure, Pending};
+use barbecue_core::identity;
 use barbecue_core::model::{Effect, MetadataRule, Patch, Scenario};
 use barbecue_core::patch;
 use barbecue_core::render::{RenderContext, Renderer};
@@ -86,6 +87,10 @@ pub enum MetadataOutcome {
 pub struct ResetRequest {
     pub scenario: Option<PathBuf>,
     pub salt: Option<String>,
+    /// `salted` replaces the pinned identities of an imported scenario with those of the
+    /// salt. The default keeps them.
+    #[serde(default)]
+    pub identities: Option<Identities>,
 }
 
 /// The body of `POST /api/v1/collect` (agent v3.2.0 internal/discovery/collector/client.go).
@@ -211,8 +216,14 @@ fn load(
     templates: &Path,
     salt: Option<&str>,
     subnet: Option<Subnet>,
+    identities: Identities,
 ) -> Result<(Scenario, Renderer, String)> {
     let mut scenario = Scenario::load(scenario_dir, templates, salt)?;
+    // An imported scenario (with ids.yaml) pins the fixture identities.
+    if identities == Identities::Salted && scenario_dir.join("ids.yaml").is_file() {
+        let salt = salt.unwrap_or(&scenario.name).to_string();
+        identity::salt_pinned_identities(&mut scenario.model, &salt);
+    }
     for rule in &scenario.rules.metadata {
         regex::Regex::new(&rule.path).with_context(|| {
             format!("metadata rule {}: bad path regex {:?}", rule.id, rule.path)
@@ -224,6 +235,21 @@ fn load(
     let renderer = Renderer::new(templates, scenario_dir)?;
     let salt = salt.unwrap_or(&scenario.name).to_string();
     Ok((scenario, renderer, salt))
+}
+
+/// The model of `scenario_dir` as a controller in `subnet` holds it after a reset with
+/// `salt`: the base model that `barbecue photofinish` gives the regions of an entry back.
+pub fn reset_model(
+    scenario_dir: &Path,
+    templates: &Path,
+    salt: Option<&str>,
+    subnet: Option<Subnet>,
+) -> Result<Value> {
+    Ok(
+        load(scenario_dir, templates, salt, subnet, Identities::Fixed)?
+            .0
+            .model,
+    )
 }
 
 /// Moves `hosts[].ip` into the subnet of the stack, as `barbecue up` does for the containers.
@@ -278,7 +304,8 @@ impl Controller {
             }),
         }
         .context("resolving the scenarios root")?;
-        let (scenario, renderer, salt) = load(scenario_dir, templates, salt, subnet)?;
+        let (scenario, renderer, salt) =
+            load(scenario_dir, templates, salt, subnet, Identities::Fixed)?;
         let (changed, _) = watch::channel(1);
         let live = Live {
             model: scenario.model.clone(),
@@ -367,7 +394,8 @@ impl Controller {
     }
 
     /// Reloads the scenario. Without `scenario` the current folder and salt stay. With a
-    /// new `scenario` and no `salt`, the salt defaults to the scenario name.
+    /// new `scenario` and no `salt`, the salt defaults to the scenario name. `identities`
+    /// says whether an imported scenario keeps its pinned identities (see `Identities`).
     pub async fn reset(&self, request: ResetRequest) -> Result<StateView, ApiError> {
         let mut live = self.live.write().await;
         let (dir, salt) = match request.scenario {
@@ -377,8 +405,15 @@ impl Controller {
                 request.salt.or_else(|| Some(live.salt.clone())),
             ),
         };
-        let (scenario, renderer, salt) = load(&dir, &self.templates, salt.as_deref(), self.subnet)
-            .map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
+        let identities = request.identities.unwrap_or_default();
+        let (scenario, renderer, salt) = load(
+            &dir,
+            &self.templates,
+            salt.as_deref(),
+            self.subnet,
+            identities,
+        )
+        .map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
         live.model = scenario.model.clone();
         live.scenario = scenario;
         live.renderer = renderer;
@@ -627,6 +662,7 @@ impl Live {
             model: self.model.clone(),
             pending: self.pending.view(self.now()),
             effect_failures: self.effect_failures.iter().cloned().collect(),
+            imported: self.scenario.dir.join("ids.yaml").is_file(),
         }
     }
 

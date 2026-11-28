@@ -8,7 +8,14 @@
 # 3.2.0 reads. `barbecue roundtrip --fixture <folder>` compares the payloads of the real agent
 # with the fixtures.
 #
-# Not invertible, so the round-trip ignores them (ignore.yaml):
+# The identities are pinned: the scenario holds every value that the agent hashes into an ID
+# (agent.force_id and machine_id of each host, authkey_hex of each cluster, the landscape_id and
+# the profile of each SAP system). barbecue up, barbecue photofinish and collector specs keep
+# them, and ids.yaml maps each fixture ID to the ID that the fake hosts send and web shows, and
+# lists the differences that the round-trip expects. A spec on a Trento server gets identities
+# from its salt instead, unless it says identities: fixed.
+#
+# Not invertible, so ids.yaml maps them and the round-trip compares them through it:
 # - sap_system_discovery $[*].Id of a database: the MD5 of the landscape id in nameserver.ini
 #  (internal/core/sapsystem/sapsystem.go getUniqueIDHana). The import writes the fixture Id as
 #  the landscape id, so the hosts of one database share one Id.
@@ -22,6 +29,7 @@ name: sap-system-java
 hosts:
 - name: vmnwjava01
   ip: 172.31.0.11
+  machine_id: a18a203d4f2f4d21b9a5e300a9c5eeee
   sap_instances:
   - '80'
   - '81'

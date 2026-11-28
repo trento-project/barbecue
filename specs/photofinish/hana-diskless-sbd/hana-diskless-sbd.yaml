@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry hana-diskless-sbd on a stack
+# of hana-diskless-sbd: after its action, the agents send the payloads of the entry, apart from
+# the differences that ids.yaml lists for it.
+name: "photofinish hana-diskless-sbd"
+scenario: hana-diskless-sbd
+stack: collector
+when:
+  - act: hana-diskless-sbd
+then:
+  - payloads_match:
+      fixture: ../../../crates/barbecue/tests/fixtures/photofinish/hana-diskless-sbd
+      ids: ../../../scenarios/photofinish/hana-diskless-sbd/ids.yaml
+      within: 120s

@@ -53,7 +53,7 @@ pub fn cloud_discovery(payload: &Value) -> Result<Mapped> {
         ("gcp", Some(m)) => Some(gcp_document(m)),
         ("azure" | "gcp", None) => {
             notes.push(note(
-                "$.Metadata",
+                "$",
                 "agent 3.2.0 sends no cloud payload at all when the metadata request of azure \
                  or gcp fails (metadata.go NewCloudInstance), so null metadata cannot come back",
             ));

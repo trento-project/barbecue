@@ -11,20 +11,24 @@
 mod cloud;
 mod cluster;
 mod host;
+mod ids;
 mod packages;
+mod patches;
+pub mod photofinish;
 mod sap;
 
 pub use cloud::{NO_CLOUD, NO_PROVIDER, cloud_discovery};
 pub use cluster::{cib_tree, crm_mon_tree};
 pub use host::host_discovery;
 pub use packages::{saptune_discovery, subscription_discovery};
+pub use patches::model_patches;
 pub use sap::sappfpar_output;
 
 use crate::roundtrip::{self, Fixture};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
 use serde_yaml_ng::Mapping;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// A payload value that no input of the model reproduces, with the reason.
@@ -51,6 +55,7 @@ const FIRST_HOST_IP: [u8; 4] = [172, 31, 0, 11];
 const HOST_KEYS: &[&str] = &[
     "name",
     "ip",
+    "machine_id",
     "sap_instances",
     "agent",
     "hardware",
@@ -67,12 +72,14 @@ const HOST_KEYS: &[&str] = &[
 const SPDX: &str =
     "# SPDX-FileCopyrightText: SUSE LLC\n# SPDX-License-Identifier: GPL-3.0-or-later\n";
 
-/// The three files of an imported scenario folder.
+/// The files of an imported scenario folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Imported {
     pub scenario: String,
     pub actions: String,
     pub tui: String,
+    /// `ids.yaml`: the fixture IDs, the IDs of the fake hosts, and the expected differences.
+    pub ids: String,
 }
 
 /// Values that agent 3.2.0 derives with MD5 from inputs that no payload carries. The
@@ -81,8 +88,8 @@ const NOT_INVERTIBLE: &[(&str, &str)] = &[
     (
         "ha_cluster_discovery",
         "$.Id: the MD5 of /etc/corosync/authkey (internal/core/cluster/cluster.go). The nodes \
-         of one fixture cluster share one model cluster, so they share one authkey and one Id, \
-         which the loader derives from the cluster name and the salt.",
+         of one fixture cluster share one model cluster and one authkey, which holds the \
+         fixture Id as text (authkey_hex), so the fake cluster sends the MD5 of the fixture Id.",
     ),
     (
         "sap_system_discovery",
@@ -96,6 +103,14 @@ const NOT_INVERTIBLE: &[(&str, &str)] = &[
          eight profile values of DEFAULT.PFL; the Ids that it does not give are listed below.",
     ),
 ];
+
+/// The pinned machine ID of an imported host: its fixture agent ID without the dashes. The
+/// agent ID itself comes from `agent.force_id`; the machine ID is what the agent hashes for
+/// the ID of a diagnostics agent system (sapsystem.go getUniqueIDDiagnostics), so it is a
+/// constant of the scenario too.
+pub fn machine_id(agent_id: &str) -> String {
+    agent_id.chars().filter(|c| *c != '-').collect()
+}
 
 /// A fixture that this import does not map yet.
 struct Skipped {
@@ -126,6 +141,79 @@ pub fn import_dir(dir: &Path, name: Option<&str>) -> Result<Imported> {
 /// Imports the host-level payloads of `fixtures`, one host per agent with a host payload, in
 /// file order. `source` names the fixture folder in the header.
 pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result<Imported> {
+    let import = import_with(fixtures, source, name, &Options::default())?;
+    let mut tables = ids::IdTables::default();
+    let conflicts = tables.add(fixtures, &import.model)?;
+    if let Some(conflict) = conflicts.first() {
+        bail!("{conflict}");
+    }
+    let id_map = tables.into_ids(name, import.expected(), BTreeMap::new())?;
+    Ok(Imported {
+        scenario: import.scenario,
+        actions: format!(
+            "{SPDX}\n# Named patches of this scenario (see scenarios/hana-scale-up/actions.yaml).\n\
+             # `barbecue import` writes none yet.\n"
+        ),
+        tui: import.tui,
+        ids: ids::ids_yaml(&id_map)?,
+    })
+}
+
+/// What `import_with` changes in a plain import.
+#[derive(Debug, Default)]
+pub(crate) struct Options {
+    /// Fixture cluster `Id` to model name: a photofinish variant keeps the names of its base.
+    pub cluster_names: BTreeMap<String, String>,
+    /// Every agent starts paused (`agent.running: false`): the host has its container, and
+    /// web sees it only when an entry starts its agent.
+    pub paused: bool,
+    /// More SAP instance numbers per host name for `sap_instances`: fakehost opens the
+    /// SAPControl sockets when the container starts, so a host has the sockets of every
+    /// instance that an entry of its landscape can give it.
+    pub extra_instances: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// One import, before it becomes files.
+pub(crate) struct Import {
+    /// `{name, hosts, clusters}`, as `scenario.yaml` holds it.
+    pub model: Value,
+    pub scenario: String,
+    pub tui: String,
+    notes: Vec<NoteLine>,
+}
+
+impl Import {
+    /// The expected differences of all the notes.
+    pub(crate) fn expected(&self) -> Vec<crate::roundtrip::Expected> {
+        let notes: Vec<ids::HostNote> = self.notes.iter().map(NoteLine::host_note).collect();
+        ids::expected_of(&notes)
+    }
+
+    /// The expected differences of the notes of these hosts and discovery types.
+    pub(crate) fn expected_for(
+        &self,
+        pairs: &[(String, String)],
+    ) -> Vec<crate::roundtrip::Expected> {
+        let notes: Vec<ids::HostNote> = self
+            .notes
+            .iter()
+            .filter(|n| {
+                pairs
+                    .iter()
+                    .any(|(h, t)| *h == n.host && *t == n.discovery_type)
+            })
+            .map(NoteLine::host_note)
+            .collect();
+        ids::expected_of(&notes)
+    }
+}
+
+pub(crate) fn import_with(
+    fixtures: &[Fixture],
+    source: &str,
+    name: &str,
+    options: &Options,
+) -> Result<Import> {
     let mut hosts: Vec<Map<String, Value>> = Vec::new();
     let mut host_of_agent: BTreeMap<&str, (usize, String)> = BTreeMap::new();
     let mut notes: Vec<NoteLine> = Vec::new();
@@ -167,12 +255,16 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
         );
         let mut host = mapped.host;
         host.insert("ip".into(), json!(ip));
+        host.insert("machine_id".into(), json!(machine_id(&fixture.agent_id)));
         let agent = host
             .entry("agent")
             .or_insert_with(|| json!({}))
             .as_object_mut()
             .context("agent is a map")?;
         agent.insert("force_id".into(), json!(fixture.agent_id));
+        if options.paused {
+            agent.insert("running".into(), json!(false));
+        }
         notes.extend(note_lines(
             &hostname,
             &fixture.discovery_type,
@@ -268,7 +360,23 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
             payload,
         })
         .collect();
-    let clusters = cluster::import_clusters(&nodes);
+    for host in &mut hosts {
+        let name = host["name"].as_str().unwrap_or_default().to_string();
+        let Some(extra) = options.extra_instances.get(&name) else {
+            continue;
+        };
+        let mut numbers: BTreeSet<String> = host
+            .get("sap_instances")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        numbers.extend(extra.iter().cloned());
+        host.insert("sap_instances".into(), json!(numbers));
+    }
+    let clusters = cluster::import_clusters(&nodes, &options.cluster_names);
     for (host, provider) in &clusters.providers {
         if let Some(model) = hosts.iter_mut().find(|h| h["name"] == host.as_str()) {
             model.insert("cloud".into(), json!({ "provider": provider }));
@@ -314,13 +422,15 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
         header(source, &types, &skipped, &notes),
         serde_yaml_ng::to_string(&model)?
     );
-    Ok(Imported {
+    let mut json_model = json!({ "name": name, "hosts": hosts });
+    if !clusters.clusters.is_empty() {
+        json_model["clusters"] = json!(clusters.clusters);
+    }
+    Ok(Import {
+        model: json_model,
         scenario,
-        actions: format!(
-            "{SPDX}\n# Named patches of this scenario (see scenarios/hana-scale-up/actions.yaml).\n\
-             # `barbecue import` writes none yet.\n"
-        ),
         tui: tui_rows(&hosts)?,
+        notes,
     })
 }
 
@@ -366,6 +476,7 @@ fn ordered(mut host: Map<String, Value>) -> Result<Mapping> {
 /// then the large trees and lists. Other keys follow in name order.
 const KEY_ORDER: &[&str] = &[
     "name",
+    "authkey_hex",
     "sid",
     "tag",
     "attrs",
@@ -421,10 +532,12 @@ fn in_key_order(value: serde_yaml_ng::Value) -> serde_yaml_ng::Value {
     }
 }
 
-/// A note of one host and discovery type, for the header.
+/// A note of one host and discovery type, for the header and `ids.yaml`.
 struct NoteLine {
+    host: String,
     discovery_type: String,
     path: String,
+    reason: String,
     text: String,
 }
 
@@ -432,11 +545,24 @@ fn note_lines(host: &str, discovery_type: &str, notes: &[Note]) -> Vec<NoteLine>
     notes
         .iter()
         .map(|n| NoteLine {
+            host: host.to_string(),
             discovery_type: discovery_type.to_string(),
             path: n.path.clone(),
+            reason: n.reason.clone(),
             text: format!("{host} {discovery_type} {}: {}", n.path, n.reason),
         })
         .collect()
+}
+
+impl NoteLine {
+    fn host_note(&self) -> ids::HostNote {
+        ids::HostNote {
+            host: self.host.clone(),
+            discovery_type: self.discovery_type.clone(),
+            path: self.path.clone(),
+            reason: self.reason.clone(),
+        }
+    }
 }
 
 /// Comment lines of at most about 96 columns: `first` starts the first line, `rest` the
@@ -492,32 +618,58 @@ fn header(source: &str, types: &[&str], skipped: &[Skipped], notes: &[NoteLine])
         "#",
         "#",
     ));
+    out.push_str("#\n");
+    out.push_str(&comment(
+        "The identities are pinned: the scenario holds every value that the agent hashes into \
+         an ID (agent.force_id and machine_id of each host, authkey_hex of each cluster, the \
+         landscape_id and the profile of each SAP system). barbecue up, barbecue photofinish \
+         and collector specs keep them, and ids.yaml maps each fixture ID to the ID that the \
+         fake hosts send and web shows, and lists the differences that the round-trip \
+         expects. A spec on a Trento server gets identities from its salt instead, unless it \
+         says identities: fixed.",
+        "#",
+        "#",
+    ));
     if !skipped.is_empty() {
         out.push_str("#\n# TODO: payloads of a type that this import does not know:\n");
         for s in skipped {
             out.push_str(&format!("# - {} ({})\n", s.file, s.discovery_type));
         }
     }
-    // A note on a path that the round-trip ignores is not a difference.
+    // A note on a path that the round-trip ignores is not a difference, and neither is one on
+    // an ID that ids.yaml maps.
     let rules = roundtrip::Rules::shipped();
     let (ignored, differences): (Vec<&NoteLine>, Vec<&NoteLine>) = notes
         .iter()
+        .filter(|n| n.path != "$")
         .partition(|n| rules.ignores(&n.discovery_type, &n.path));
+    let (mapped, ignored): (Vec<&NoteLine>, Vec<&NoteLine>) = ignored
+        .into_iter()
+        .partition(|n| !rules.ignores_unmapped(&n.discovery_type, &n.path));
     let derived: Vec<String> = NOT_INVERTIBLE
         .iter()
         .filter(|(t, _)| types.contains(t))
         .map(|(t, text)| format!("{t} {text}"))
-        .chain(ignored.iter().map(|n| n.text.clone()))
+        .chain(mapped.iter().map(|n| n.text.clone()))
         .collect();
     if !derived.is_empty() {
-        out.push_str("#\n# Not invertible, so the round-trip ignores them (ignore.yaml):\n");
+        out.push_str(
+            "#\n# Not invertible, so ids.yaml maps them and the round-trip compares them through it:\n",
+        );
         for line in &derived {
             out.push_str(&note_comment(line));
         }
     }
-    if !differences.is_empty() {
-        out.push_str("#\n# Not reproducible, so the round-trip shows these differences:\n");
-        for note in differences {
+    if !ignored.is_empty() {
+        out.push_str("#\n# Ignored by the round-trip (ignore.yaml):\n");
+        for note in ignored {
+            out.push_str(&note_comment(&note.text));
+        }
+    }
+    let absent: Vec<&NoteLine> = notes.iter().filter(|n| n.path == "$").collect();
+    if !differences.is_empty() || !absent.is_empty() {
+        out.push_str("#\n# Not reproducible, so ids.yaml lists them as expected differences:\n");
+        for note in absent.into_iter().chain(differences) {
             out.push_str(&note_comment(&note.text));
         }
     }
@@ -550,13 +702,14 @@ fn tui_rows(hosts: &[Map<String, Value>]) -> Result<String> {
     Ok(out)
 }
 
-/// Writes the three files into `out`, which may exist.
+/// Writes the files into `out`, which may exist.
 pub fn write(out: &Path, imported: &Imported) -> Result<()> {
     std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
     for (file, text) in [
         ("scenario.yaml", &imported.scenario),
         ("actions.yaml", &imported.actions),
         ("tui.yaml", &imported.tui),
+        ("ids.yaml", &imported.ids),
     ] {
         let path = out.join(file);
         std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;

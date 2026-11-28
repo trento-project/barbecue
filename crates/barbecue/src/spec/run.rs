@@ -8,6 +8,7 @@ use super::report::{Report, SpecResult, Status, StepResult, StepStatus};
 use super::steps::{self, Env, Fail, Scope};
 use crate::stack::ControllerClient;
 use crate::trento::Trento;
+use barbecue_core::api::Identities;
 use serde_json::Value;
 use std::future::Future;
 use std::time::{Duration, Instant};
@@ -298,7 +299,8 @@ impl<'a> Runner<'a> {
 
     /// Resets the controller with the spec's salt, then waits until every host of the model
     /// is registered in Trento with a passing heartbeat, or on a collector stack until every
-    /// host has sent its host payload. Part of `given`.
+    /// host has sent its host payload. A host whose agent starts paused is not waited for.
+    /// Part of `given`.
     async fn setup(&self, env: &Env<'_>, spec: &Spec, salt: &str) -> Result<Scope, String> {
         match (spec.stack, self.stack()) {
             (StackKind::Collector, StackKind::Server) => {
@@ -315,7 +317,7 @@ impl<'a> Runner<'a> {
         }
         let state = self
             .controller
-            .reset(&spec.scenario_name(), salt)
+            .reset_with(&spec.scenario_name(), salt, spec.identities)
             .await
             .map_err(|e| {
                 let name = spec.scenario_name();
@@ -339,23 +341,38 @@ impl<'a> Runner<'a> {
         let baseline = steps::max_call_seq(self.controller)
             .await
             .map_err(|e| format!("reading the calls from the controller: {e:#}"))?;
+        let imported = state.imported;
         let scope = Scope::new(salt.to_string(), hosts, state.model, baseline);
         if spec.stack == StackKind::Collector {
             self.wait_for_host_payloads(&scope).await?;
             return Ok(scope);
         }
+        if imported && spec.identities == Identities::Salted {
+            self.deregister_earlier_identities(env, &scope).await?;
+        }
+        // A paused agent (agent.running: false) never registers: wait for the others.
+        let running: Vec<&str> = scope
+            .running_hosts()
+            .iter()
+            .map(|h| h.agent_id.as_str())
+            .collect();
         eventually(self.options.setup_timeout, self.options.setup_every, || async {
             let found = steps::registered_hosts(env, &scope).await?;
             let passing = found
                 .iter()
                 .filter(|h| h.get("heartbeat").and_then(Value::as_str) == Some("passing"))
+                .filter(|h| {
+                    h.get("id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| running.contains(&id))
+                })
                 .count();
-            if passing == scope.hosts.len() {
+            if passing == running.len() {
                 Ok(())
             } else {
                 Err(Fail::Retry(format!(
                     "{passing} of {} hosts are registered with a passing heartbeat ({} registered)",
-                    scope.hosts.len(),
+                    running.len(),
                     found.len()
                 )))
             }
@@ -365,8 +382,80 @@ impl<'a> Runner<'a> {
         Ok(scope)
     }
 
+    /// Salted identities of an imported scenario: web still lists the hosts of the earlier
+    /// identities (earlier specs), with the same fixture addresses. Web finds the database of
+    /// an application instance by address and tenant and takes exactly one match, so they
+    /// would keep the application instances of this spec out. Deregisters each host that web
+    /// lists with the name of a host of the scenario and another agent ID, once its heartbeat
+    /// failed (web refuses it before), and waits until web lists none of them. Bounded by the
+    /// setup timeout.
+    async fn deregister_earlier_identities(
+        &self,
+        env: &Env<'_>,
+        scope: &Scope,
+    ) -> Result<(), String> {
+        let trento = env
+            .trento
+            .ok_or_else(|| "a spec on a Trento server runs without a Trento client".to_string())?;
+        let ours: std::collections::BTreeMap<&str, &str> = scope
+            .hosts
+            .iter()
+            .map(|h| (h.name.as_str(), h.agent_id.as_str()))
+            .collect();
+        eventually(
+            self.options.setup_timeout,
+            self.options.setup_every,
+            || async {
+                let listed = trento
+                    .hosts()
+                    .await
+                    .map_err(|e| Fail::Infra(format!("reading the hosts from Trento: {e:#}")))?;
+                let mut waiting = Vec::new();
+                for host in &listed {
+                    let (Some(name), Some(id)) = (
+                        host.get("hostname").and_then(Value::as_str),
+                        host.get("id").and_then(Value::as_str),
+                    ) else {
+                        continue;
+                    };
+                    if ours.get(name).is_none_or(|current| *current == id) {
+                        continue;
+                    }
+                    let heartbeat = host
+                        .get("heartbeat")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown");
+                    if heartbeat == "passing" {
+                        waiting.push(format!("{name} ({id}, heartbeat passing)"));
+                        continue;
+                    }
+                    if let Err(e) = trento.deregister_host(id).await {
+                        waiting.push(format!("{name} ({id}, deregistration: {e:#})"));
+                    } else {
+                        waiting.push(format!("{name} ({id}, deregistered, still listed)"));
+                    }
+                }
+                if waiting.is_empty() {
+                    Ok(())
+                } else {
+                    Err(Fail::Retry(format!(
+                        "hosts of earlier identities still in Trento: {}",
+                        waiting.join(", ")
+                    )))
+                }
+            },
+        )
+        .await
+        .map_err(|e| {
+            format!(
+                "deregistering the hosts of earlier identities: {}",
+                e.message
+            )
+        })
+    }
+
     /// The reset empties the payloads of the controller: waits until every host of the scope
-    /// has sent its host payload again.
+    /// whose agent runs has sent its host payload again.
     async fn wait_for_host_payloads(&self, scope: &Scope) -> Result<(), String> {
         eventually(
             self.options.setup_timeout,
@@ -376,8 +465,8 @@ impl<'a> Runner<'a> {
                     Fail::Infra(format!("reading the payloads from the controller: {e:#}"))
                 })?;
                 let waiting: Vec<&str> = scope
-                    .hosts
-                    .iter()
+                    .running_hosts()
+                    .into_iter()
                     .filter(|h| {
                         !collected.iter().any(|c| {
                             c.host.as_deref() == Some(h.name.as_str())

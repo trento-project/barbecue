@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry gcp-landscape on a stack of
+# gcp-landscape: after its action, the agents send the payloads of the entry, apart from the
+# differences that ids.yaml lists for it.
+name: "photofinish gcp-landscape"
+scenario: gcp-landscape
+stack: collector
+when:
+  - act: gcp-landscape
+then:
+  - payloads_match:
+      fixture: ../../../crates/barbecue/tests/fixtures/photofinish/gcp-landscape
+      ids: ../../../scenarios/photofinish/gcp-landscape/ids.yaml
+      within: 120s

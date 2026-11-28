@@ -8,11 +8,18 @@
 # 3.2.0 reads. `barbecue roundtrip --fixture <folder>` compares the payloads of the real agent
 # with the fixtures.
 #
-# Not invertible, so the round-trip ignores them (ignore.yaml):
+# The identities are pinned: the scenario holds every value that the agent hashes into an ID
+# (agent.force_id and machine_id of each host, authkey_hex of each cluster, the landscape_id and
+# the profile of each SAP system). barbecue up, barbecue photofinish and collector specs keep
+# them, and ids.yaml maps each fixture ID to the ID that the fake hosts send and web shows, and
+# lists the differences that the round-trip expects. A spec on a Trento server gets identities
+# from its salt instead, unless it says identities: fixed.
+#
+# Not invertible, so ids.yaml maps them and the round-trip compares them through it:
 # - ha_cluster_discovery $.Id: the MD5 of /etc/corosync/authkey
-#  (internal/core/cluster/cluster.go). The nodes of one fixture cluster share one model cluster,
-#  so they share one authkey and one Id, which the loader derives from the cluster name and the
-#  salt.
+#  (internal/core/cluster/cluster.go). The nodes of one fixture cluster share one model cluster
+#  and one authkey, which holds the fixture Id as text (authkey_hex), so the fake cluster sends
+#  the MD5 of the fixture Id.
 # - sap_system_discovery $[*].Id of a database: the MD5 of the landscape id in nameserver.ini
 #  (internal/core/sapsystem/sapsystem.go getUniqueIDHana). The import writes the fixture Id as
 #  the landscape id, so the hosts of one database share one Id.
@@ -20,7 +27,7 @@
 #  prints the eight profile values of DEFAULT.PFL; the Ids that it does not give are listed
 #  below.
 #
-# Not reproducible, so the round-trip shows these differences:
+# Not reproducible, so ids.yaml lists them as expected differences:
 # - vmhdbcost02 host_discovery $.arch: the agent reads the machine of uname, and the fake hosts
 #  run linux/amd64 images, so it reports x86_64
 # - vmhdbcost01 host_discovery $.arch: the agent reads the machine of uname, and the fake hosts
@@ -32,6 +39,7 @@ name: hana-scale-up-cost-opt
 hosts:
 - name: vmhdbcost02
   ip: 172.31.0.11
+  machine_id: 2372b24f3d7a5d019b1aa2c4c95c53d4
   sap_instances:
   - '10'
   - '20'
@@ -707,6 +715,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/QAS/HDC20/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/QAS/HDC20/exe/sapstartsrv pf=/usr/sap/QAS/SYS/profile/QAS_HDC20_vmhdbcost02 -D -u qasadm
 - name: vmhdbcost01
   ip: 172.31.0.12
+  machine_id: fa7a5602232b538996a6f5f5de6ff9a2
   sap_instances:
   - '10'
   agent:
@@ -1377,6 +1386,7 @@ hosts:
     - LD_LIBRARY_PATH=/usr/sap/HDC/HDB10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HDC/HDB10/exe/sapstartsrv pf=/usr/sap/HDC/SYS/profile/HDC_HDB10_vmhdbcost01 -D -u hdcadm
 clusters:
 - name: hana_cost_opt
+  authkey_hex: '3831323337643532386661353230663939336235643665316364386537313338'
   nodes:
   - vmhdbcost02
   - vmhdbcost01

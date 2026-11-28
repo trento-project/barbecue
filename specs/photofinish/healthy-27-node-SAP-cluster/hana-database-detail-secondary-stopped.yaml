@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry
+# hana-database-detail-secondary-stopped on a stack of healthy-27-node-SAP-cluster: after its
+# action, the agents send the payloads of the entry, apart from the differences that ids.yaml
+# lists for it.
+name: "photofinish hana-database-detail-secondary-stopped"
+scenario: healthy-27-node-SAP-cluster
+stack: collector
+when:
+  - act: hana-database-detail-secondary-stopped
+then:
+  - payloads_match:
+      files:
+        - ../../../crates/barbecue/tests/fixtures/photofinish/hana-database-details/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery_secondary_stopped.json
+        - ../../../crates/barbecue/tests/fixtures/photofinish/hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_secondary_stopped.json
+      ids: ../../../scenarios/photofinish/healthy-27-node-SAP-cluster/ids.yaml
+      entry: hana-database-detail-secondary-stopped
+      within: 120s

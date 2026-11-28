@@ -13,7 +13,9 @@
 # A photofinish landscape needs a scenario.yaml and a fixture folder for the round-trip.
 # A stack has the hosts of one scenario, so the spec files of one scenario share one stack.
 # Spec files are collected below specs/ at any depth. A folder named `pending` and the
-# `specs/import` tree are left out: the import specs need a collector stack.
+# `specs/import` tree are left out, and so is every spec with `stack: collector` (the
+# photofinish specs of specs/photofinish): they need a collector stack, and the jobs of the
+# specs matrix start a stack with a Trento server.
 set -eu
 
 fixtures=crates/barbecue/tests/fixtures/photofinish
@@ -84,6 +86,10 @@ case "${1:-}" in
     find specs \( -name pending -o -path specs/import \) -prune -o -type f -name '*.yaml' -print \
       | sort > "$list.files"
     while read -r file; do
+      # A collector spec does not run on a stack with a Trento server.
+      if grep -q '^stack:[[:space:]]*collector' "$file"; then
+        continue
+      fi
       # The path goes into JSON and an environment variable: check each part of it.
       oldifs=$IFS
       IFS=/

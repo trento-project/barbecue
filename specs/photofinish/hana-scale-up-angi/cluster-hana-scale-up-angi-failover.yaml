@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry
+# cluster-hana-scale-up-angi-failover on a stack of hana-scale-up-angi: after its action, the
+# agents send the payloads of the entry, apart from the differences that ids.yaml lists for it.
+name: "photofinish cluster-hana-scale-up-angi-failover"
+scenario: hana-scale-up-angi
+stack: collector
+when:
+  - act: cluster-hana-scale-up-angi-failover
+then:
+  - payloads_match:
+      files:
+        - ../../../crates/barbecue/tests/fixtures/photofinish/hana-cluster-details/4b67842f-ccf7-46a4-a344-9e918648b117_ha_cluster_discovery_angi_failover.json
+      ids: ../../../scenarios/photofinish/hana-scale-up-angi/ids.yaml
+      entry: cluster-hana-scale-up-angi-failover
+      within: 120s

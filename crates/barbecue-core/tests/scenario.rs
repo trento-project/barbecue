@@ -1109,3 +1109,22 @@ fn a_soap_rule_has_a_template_or_a_fault() {
         }
     }
 }
+
+/// `with_baselines` gives the model that `Scenario::load` holds for the same scenario: the
+/// photofinish import computes its actions on it, so they apply to a loaded model exactly.
+#[test]
+fn with_baselines_gives_the_model_of_a_load() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let templates = root.join("templates");
+    let dir = root.join("scenarios/photofinish/hana-scale-up-angi");
+    let loaded = barbecue_core::model::Scenario::load(&dir, &templates, None).unwrap();
+    let text = std::fs::read_to_string(dir.join("scenario.yaml")).unwrap();
+    let raw: serde_json::Value = serde_yaml_ng::from_str(&text).unwrap();
+    assert_ne!(
+        raw["hosts"], loaded.model["hosts"],
+        "the landscape gets no baseline"
+    );
+    let baselined = barbecue_core::scenario::with_baselines(&raw, &templates).unwrap();
+    assert_eq!(baselined["hosts"], loaded.model["hosts"]);
+    assert_eq!(baselined["clusters"], loaded.model["clusters"]);
+}

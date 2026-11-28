@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import`. Import again rather than edit it by hand.
+#
+# The identities of scenario hana-scale-out. The scenario pins every value that agent 3.2.0 hashes
+# into an ID, so these IDs are constants of the scenario: barbecue up, barbecue photofinish
+# and collector specs keep them. A spec on a Trento server gets identities from its salt
+# instead, unless it says `identities: fixed`. Its setup then deregisters in web the hosts of
+# earlier identities with the same names, once their heartbeat failed: web finds the
+# database of an application instance by address and tenant and takes one match.
+#
+# - replace: each web-visible ID of the photofinish fixtures, and the ID that web shows for
+#   the fake hosts. A web e2e test written against photofinish moves to barbecue with this
+#   search and replace. Host IDs are equal and not listed: the fake agents force them.
+# - hosts, clusters, databases, sap_systems: each ID as the payload carries it (fixture_id,
+#   id) and as web stores it (fixture_web_id, web_id). A cluster or database payload Id is
+#   the MD5 of the authkey or the landscape id, which hold the fixture Id, so the fake one
+#   is the MD5 of the fixture Id. Web keys a SAP system by its tenant below its database.
+# - expected: the payload differences of the base folder that the round-trip expects.
+#   `absent: true` is a payload that agent 3.2.0 never sends. entries.<entry>: the same for
+#   the files of one photofinish entry. A listed difference passes, an unlisted one fails.
+#   The rules of crates/barbecue/src/roundtrip/ignore.yaml apply as well: agent_version,
+#   timestamps and the addresses of the stack.
+
+scenario: hana-scale-out
+replace:
+  788e82b2-04d8-59ad-9da3-c46f2efe0646: 168fcbbe-84d2-5988-b957-bcd68e34e283
+  8d8084e9-5a3e-5402-a94f-f1fdde5f15a0: 62128587-d957-58d6-9f37-ed145b3a07c3
+hosts:
+- name: vms4prdiscsi
+  id: 1109be4b-54fb-4796-b073-f4cc04d2ca55
+- name: vms4prdhdb04
+  id: 12ab9a68-c047-4eda-81c8-1e24578d9973
+- name: vms4prdhdb03
+  id: 16bd3ed1-923d-46ff-b6d0-9bfed42e387b
+- name: vms4prdmm
+  id: 28edd956-2155-487e-a4eb-f3d4cf7c9543
+- name: vms4prdhdb02
+  id: 33ec3a15-103b-453b-b6b2-f3f971582dc5
+- name: vms4prdhdb01
+  id: f3463fd1-004a-4214-afd4-b15160b0d521
+clusters:
+- name: hana_scale_out_cluster
+  fixture_id: 94324160ba9290ae3768c52d8ea466a5
+  id: 50f63f1c49180e8a42ad079d8dae1d14
+  fixture_web_id: 8d8084e9-5a3e-5402-a94f-f1fdde5f15a0
+  web_id: 62128587-d957-58d6-9f37-ed145b3a07c3
+databases:
+- sid: H4P
+  fixture_id: ab98082cad9643b7d6fd6e995e11d369
+  id: a01e8474f83f2460458ef4010e79f9f3
+  fixture_web_id: 788e82b2-04d8-59ad-9da3-c46f2efe0646
+  web_id: 168fcbbe-84d2-5988-b957-bcd68e34e283
+expected:
+- host: vms4prdmm
+  discovery_type: ha_cluster_discovery
+  path: $.DC
+  reason: the agent sets DC from is_dc of the crm_mon node named after the host (internal/core/cluster/cluster.go), and the crm_mon of this payload gives false

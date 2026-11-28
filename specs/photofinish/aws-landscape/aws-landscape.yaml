@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry aws-landscape on a stack of
+# aws-landscape: after its action, the agents send the payloads of the entry, apart from the
+# differences that ids.yaml lists for it.
+name: "photofinish aws-landscape"
+scenario: aws-landscape
+stack: collector
+when:
+  - act: aws-landscape
+then:
+  - payloads_match:
+      fixture: ../../../crates/barbecue/tests/fixtures/photofinish/aws-landscape
+      ids: ../../../scenarios/photofinish/aws-landscape/ids.yaml
+      within: 120s

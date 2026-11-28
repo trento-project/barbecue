@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry multi-tenant on a stack of
+# multi-tenant: after its action, the agents send the payloads of the entry, apart from the
+# differences that ids.yaml lists for it.
+name: "photofinish multi-tenant"
+scenario: multi-tenant
+stack: collector
+when:
+  - act: multi-tenant
+then:
+  - payloads_match:
+      fixture: ../../../crates/barbecue/tests/fixtures/photofinish/multi-tenant
+      ids: ../../../scenarios/photofinish/multi-tenant/ids.yaml
+      within: 120s

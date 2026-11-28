@@ -15,6 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+mod ids;
+pub use ids::{ClusterIds, DatabaseIds, Expectations, Expected, HostIds, Ids, SapSystemIds};
+
 /// The rules that ship with barbecue.
 const SHIPPED_RULES: &str = include_str!("ignore.yaml");
 
@@ -85,6 +88,19 @@ fn parse_fixture(file: &Path, text: &str) -> Result<(String, String, Value)> {
         .unwrap_or_else(|| name_agent.to_string());
     inner.remove("discovery_type");
     Ok((agent_id, discovery_type, payload))
+}
+
+/// Reads one fixture file (see `parse_fixture`).
+pub fn load_fixture(file: &Path) -> Result<Fixture> {
+    let text =
+        std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+    let (agent_id, discovery_type, payload) = parse_fixture(file, &text)?;
+    Ok(Fixture {
+        file: file.to_path_buf(),
+        agent_id,
+        discovery_type,
+        payload,
+    })
 }
 
 /// Reads every `*.json` file of a fixture folder, sorted by name (see `parse_fixture`). Two
@@ -166,9 +182,10 @@ pub fn map_types_to_hosts<'a>(
 }
 
 /// Maps each fixture to a fake host. A host whose agent ID is the fixture agent ID (an
-/// imported host forces it) takes the files of that agent. Otherwise the host discovery of a
-/// fixture agent names its host. The other files of that agent (cluster, SAP system, cloud,
-/// subscription, saptune) follow their agent ID to the same host.
+/// imported host forces it) takes the files of that agent, with or without a host discovery
+/// file. Otherwise the host discovery of a fixture agent names its host. The other files of
+/// that agent (cluster, SAP system, cloud, subscription, saptune) follow their agent ID to
+/// the same host.
 pub fn map_to_hosts<'a>(
     fixtures: &'a [Fixture],
     hosts: &[HostInfo],
@@ -195,6 +212,15 @@ pub fn map_to_hosts<'a>(
         );
         host_of_agent.insert(&fixture.agent_id, name.to_string());
     }
+    // A file of an agent without host discovery beside it (a photofinish entry of single
+    // files) goes to the host that forces its agent ID.
+    for fixture in fixtures {
+        if let Some(host) = hosts.iter().find(|h| h.agent_id == fixture.agent_id) {
+            host_of_agent
+                .entry(&fixture.agent_id)
+                .or_insert_with(|| host.name.clone());
+        }
+    }
     fixtures
         .iter()
         .map(|fixture| {
@@ -214,8 +240,18 @@ pub fn map_to_hosts<'a>(
 
 /// The host and discovery type pairs that the controller must hold before a comparison.
 pub fn wanted(mapping: &[(String, &Fixture)]) -> BTreeSet<(String, String)> {
+    wanted_expecting(mapping, &Expectations::default())
+}
+
+/// `wanted`, without the pairs that the expectations list as absent: the agent never sends
+/// them.
+pub fn wanted_expecting(
+    mapping: &[(String, &Fixture)],
+    expectations: &Expectations,
+) -> BTreeSet<(String, String)> {
     mapping
         .iter()
+        .filter(|(host, f)| !expectations.absent(host, &f.discovery_type))
         .map(|(host, f)| (host.clone(), f.discovery_type.clone()))
         .collect()
 }
@@ -255,6 +291,10 @@ pub struct PathRule {
     pub discovery_type: String,
     pub path: Pattern,
     pub reason: String,
+    /// An ID that `ids.yaml` maps: with an ID map, the rule gives way and the fixture value
+    /// is replaced by the ID that the fake hosts send, so the IDs compare.
+    #[serde(default)]
+    pub mapped: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -339,6 +379,16 @@ impl Rules {
             return false;
         };
         (0..=segments.len()).any(|n| Rules::matches(&self.ignore, discovery_type, &segments[..n]))
+    }
+
+    /// `ignores`, with the rules marked `mapped` left out: whether a path stays ignored when
+    /// the comparison has an ID map.
+    pub fn ignores_unmapped(&self, discovery_type: &str, path: &str) -> bool {
+        Rules {
+            ignore: self.ignore.iter().filter(|r| !r.mapped).cloned().collect(),
+            ..Rules::default()
+        }
+        .ignores(discovery_type, path)
     }
 
     fn matches(rules: &[PathRule], discovery_type: &str, path: &[Segment]) -> bool {
@@ -494,7 +544,14 @@ pub struct PayloadReport {
     pub discovery_type: String,
     pub fixture_agent_id: String,
     pub fixture_file: PathBuf,
+    /// The differences that no expectation lists.
     pub differences: Vec<Difference>,
+    /// The differences that `ids.yaml` lists.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub expected: Vec<Difference>,
+    /// The agent never sends this payload, as `ids.yaml` says: it is not compared.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub absent: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -519,15 +576,27 @@ impl Report {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            if payload.absent {
+                out.push_str(&format!(
+                    "{} {}: absent, as expected ({file})\n",
+                    payload.host, payload.discovery_type
+                ));
+                continue;
+            }
+            let expected = if payload.expected.is_empty() {
+                String::new()
+            } else {
+                format!(", {}", count(payload.expected.len(), "expected difference"))
+            };
             if payload.differences.is_empty() {
                 out.push_str(&format!(
-                    "{} {}: equal ({file})\n",
+                    "{} {}: equal{expected} ({file})\n",
                     payload.host, payload.discovery_type
                 ));
                 continue;
             }
             out.push_str(&format!(
-                "{} {}: {} ({file})\n",
+                "{} {}: {}{expected} ({file})\n",
                 payload.host,
                 payload.discovery_type,
                 count(payload.differences.len(), "difference")
@@ -611,9 +680,77 @@ pub fn compare_types(
     hosts: &[HostInfo],
     collected: &[CollectedPayload],
 ) -> Result<Report> {
-    let mapping = map_types_to_hosts(fixtures, hosts, types)?;
-    let mut payloads = Vec::new();
+    compare_expecting(
+        rules,
+        fixtures,
+        types,
+        hosts,
+        collected,
+        &Expectations::default(),
+    )
+}
+
+/// `compare_types` with the expectations of an `ids.yaml`: the fixture IDs map to the IDs of
+/// the fake hosts and compare, a listed difference does not count, and an absent payload is
+/// not compared.
+pub fn compare_expecting(
+    rules: &Rules,
+    fixtures: &[Fixture],
+    types: &[String],
+    hosts: &[HostInfo],
+    collected: &[CollectedPayload],
+    expectations: &Expectations,
+) -> Result<Report> {
+    // The payloads of an agent that no fake host runs are absent by agent ID.
+    let present = expectations.present(fixtures);
+    let mapping = if present.is_empty() {
+        Vec::new()
+    } else {
+        map_types_to_hosts(&present, hosts, types)?
+    };
+    // The ID rules give way to the map: the fixture IDs at their paths become the IDs of the
+    // fake hosts.
+    let mapped: Vec<PathRule> = if expectations.payload_ids.is_empty() {
+        Vec::new()
+    } else {
+        rules.ignore.iter().filter(|r| r.mapped).cloned().collect()
+    };
+    let mapped_rules;
+    let rules = if expectations.payload_ids.is_empty() {
+        rules
+    } else {
+        mapped_rules = Rules {
+            ignore: rules.ignore.iter().filter(|r| !r.mapped).cloned().collect(),
+            ..rules.clone()
+        };
+        &mapped_rules
+    };
+    let mut payloads: Vec<PayloadReport> = fixtures
+        .iter()
+        .filter(|f| expectations.absent(&f.agent_id, &f.discovery_type))
+        .map(|f| PayloadReport {
+            host: f.agent_id.clone(),
+            discovery_type: f.discovery_type.clone(),
+            fixture_agent_id: f.agent_id.clone(),
+            fixture_file: f.file.clone(),
+            differences: Vec::new(),
+            expected: Vec::new(),
+            absent: true,
+        })
+        .collect();
     for (host, fixture) in mapping {
+        if expectations.absent(&host, &fixture.discovery_type) {
+            payloads.push(PayloadReport {
+                host,
+                discovery_type: fixture.discovery_type.clone(),
+                fixture_agent_id: fixture.agent_id.clone(),
+                fixture_file: fixture.file.clone(),
+                differences: Vec::new(),
+                expected: Vec::new(),
+                absent: true,
+            });
+            continue;
+        }
         let found = collected
             .iter()
             .find(|c| {
@@ -636,6 +773,25 @@ pub fn compare_types(
         drop_addresses(rules, &fixture.discovery_type, &mut payload);
         let mut wanted = fixture.payload.clone();
         drop_addresses(rules, &fixture.discovery_type, &mut wanted);
+        map_ids(
+            &mapped,
+            &fixture.discovery_type,
+            &mut wanted,
+            &expectations.payload_ids,
+        );
+        // An expected value is what the agent sends there: it replaces the fixture value.
+        for (path, value) in expectations.values(&host, &fixture.discovery_type) {
+            let pattern: Pattern = path
+                .parse()
+                .with_context(|| format!("the expected value of {host} at {path}"))?;
+            match at_mut(&mut wanted, &pattern) {
+                Some(slot) => *slot = value.clone(),
+                None => bail!(
+                    "{host} {}: ids.yaml expects a value at {path}, and the fixture has no {path}",
+                    fixture.discovery_type
+                ),
+            }
+        }
         let mut differences = Vec::new();
         Comparison {
             rules,
@@ -643,12 +799,17 @@ pub fn compare_types(
             out: &mut differences,
         }
         .diff(&mut Vec::new(), Some(&wanted), Some(&payload));
+        let (expected, differences): (Vec<Difference>, Vec<Difference>) = differences
+            .into_iter()
+            .partition(|d| expectations.covers(&host, &fixture.discovery_type, &d.path));
         payloads.push(PayloadReport {
             host,
             discovery_type: fixture.discovery_type.clone(),
             fixture_agent_id: fixture.agent_id.clone(),
             fixture_file: fixture.file.clone(),
             differences,
+            expected,
+            absent: false,
         });
     }
     payloads.sort_by(|a, b| (&a.host, &a.discovery_type).cmp(&(&b.host, &b.discovery_type)));
@@ -657,6 +818,57 @@ pub fn compare_types(
         differences,
         payloads,
     })
+}
+
+/// Replaces each fixture ID at the paths of the `mapped` rules with the ID that the fake
+/// hosts send. An ID that the map does not hold stays, and so differs.
+fn map_ids(
+    mapped: &[PathRule],
+    discovery_type: &str,
+    payload: &mut Value,
+    ids: &BTreeMap<String, String>,
+) {
+    for rule in mapped
+        .iter()
+        .filter(|r| r.discovery_type == "*" || r.discovery_type == discovery_type)
+    {
+        for_each_at(payload, &rule.path.0, &mut |value| {
+            if let Some(id) = value.as_str().and_then(|v| ids.get(v)) {
+                *value = Value::String(id.clone());
+            }
+        });
+    }
+}
+
+/// Calls `f` on every value at a pattern, wildcards included.
+fn for_each_at(value: &mut Value, pattern: &[PatternSegment], f: &mut dyn FnMut(&mut Value)) {
+    let Some((first, rest)) = pattern.split_first() else {
+        f(value);
+        return;
+    };
+    match (first, value) {
+        (PatternSegment::Key(key), Value::Object(map)) => {
+            if let Some(next) = map.get_mut(key) {
+                for_each_at(next, rest, f);
+            }
+        }
+        (PatternSegment::AnyKey, Value::Object(map)) => {
+            for next in map.values_mut() {
+                for_each_at(next, rest, f);
+            }
+        }
+        (PatternSegment::Index(i), Value::Array(items)) => {
+            if let Some(next) = items.get_mut(*i) {
+                for_each_at(next, rest, f);
+            }
+        }
+        (PatternSegment::AnyIndex, Value::Array(items)) => {
+            for next in items {
+                for_each_at(next, rest, f);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The value at a pattern without wildcards.

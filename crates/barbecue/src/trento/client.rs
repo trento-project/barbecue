@@ -210,6 +210,16 @@ impl Trento {
         list(self.get("/api/v1/hosts").await?)
     }
 
+    /// `DELETE /api/v1/hosts/<id>`: deregisters a host (web 3.2.0 answers 204).
+    pub async fn deregister_host(&self, host_id: &str) -> Result<()> {
+        let path = format!("/api/v1/hosts/{host_id}");
+        let response = self
+            .call(reqwest::Method::DELETE, Api::Web, &path, None)
+            .await?;
+        checked(response, &format!("DELETE {path}")).await?;
+        Ok(())
+    }
+
     /// `GET /api/v2/clusters`
     pub async fn clusters(&self) -> Result<Vec<Value>> {
         list(self.get("/api/v2/clusters").await?)

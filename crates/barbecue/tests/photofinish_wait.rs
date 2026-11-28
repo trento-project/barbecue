@@ -1,0 +1,348 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! `barbecue photofinish --wait`: after the action, the command waits until the hosts of the
+//! entry show fresh data. On a stack with a Trento server, web lists every host of the entry
+//! with a passing heartbeat after the agents' next discovery. On a collector stack, the
+//! controller holds a new payload of each host and discovery type of the entry.
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use barbecue::controller::{self, Config};
+use barbecue::stack::compose::{DEFAULT_SUBNET, Ports};
+use barbecue::stack::{StackDir, StackInfo, secrets, write_private};
+use barbecue_core::api::HostInfo;
+use serde_json::{Value, json};
+use std::fs;
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const TOKEN: &str = "controller-token";
+const API_KEY: &str = "agent-key";
+const PASSWORD: &str = "Pa55wOrdXk9q";
+const ACCESS_TOKEN: &str = "eyJhbGciOiJIUzI1NiJ9.access-token-of-the-test";
+
+const SCENARIO: &str = r#"
+name: land
+hosts:
+  - name: a
+    ip: 172.31.0.11
+    saptune: { status: { tuning: compliant } }
+  - name: b
+    ip: 172.31.0.12
+    saptune: { status: { tuning: compliant } }
+"#;
+
+const ACTIONS: &str = r#"
+a-not-tuned:
+  - unset: { path: "hosts[name=a].agent.running" }
+  - set: { path: "hosts[name=a].saptune.status.tuning", value: not-tuned }
+"#;
+
+const CATALOG: &str = r#"
+entries:
+  a-not-tuned:
+    bases: [land]
+    action: a-not-tuned
+    regions: ["a:saptune_discovery"]
+"#;
+
+/// The hosts that the fake web lists: `(agent ID, heartbeat)`.
+type WebHosts = Arc<Mutex<Vec<(String, String)>>>;
+
+async fn fake_web(hosts: WebHosts) -> String {
+    let app = Router::new()
+        .route(
+            "/api/session",
+            post(|Json(body): Json<Value>| async move {
+                if body["password"] == PASSWORD {
+                    Ok(Json(
+                        json!({ "access_token": ACCESS_TOKEN, "refresh_token": "r" }),
+                    ))
+                } else {
+                    Err(StatusCode::UNAUTHORIZED)
+                }
+            }),
+        )
+        .route(
+            "/api/v1/hosts",
+            get(|State(hosts): State<WebHosts>| async move {
+                let list: Vec<Value> = hosts
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|(id, heartbeat)| json!({ "id": id, "heartbeat": heartbeat }))
+                    .collect();
+                Json(list)
+            }),
+        )
+        .with_state(hosts);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    base
+}
+
+struct Stack {
+    base: String,
+    http: reqwest::Client,
+    workdir: tempfile::TempDir,
+    web: WebHosts,
+}
+
+impl Stack {
+    /// `server`: a stack with the fake web, else a collector stack.
+    async fn start(server: bool) -> Stack {
+        let workdir = tempfile::tempdir().unwrap();
+        let root = workdir.path().join("scenarios/photofinish");
+        let scenario = root.join("land");
+        fs::create_dir_all(&scenario).unwrap();
+        fs::write(scenario.join("scenario.yaml"), SCENARIO).unwrap();
+        fs::write(scenario.join("actions.yaml"), ACTIONS).unwrap();
+        fs::write(root.join("photofinish.yaml"), CATALOG).unwrap();
+        let templates = workdir.path().join("templates");
+        fs::create_dir_all(&templates).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let config = Config {
+            scenario: scenario.clone(),
+            templates,
+            salt: None,
+            listen: addr,
+            long_poll: Duration::from_millis(100),
+            scenarios_root: Some(root),
+            token: Some(TOKEN.into()),
+            subnet: Some(DEFAULT_SUBNET.parse().unwrap()),
+        };
+        tokio::spawn(async move { controller::serve(config, listener).await.unwrap() });
+        let base = format!("http://{addr}");
+        let http = reqwest::Client::new();
+        let response = http
+            .put(format!("{base}/v1/agent-settings"))
+            .bearer_auth(TOKEN)
+            .json(&json!({
+                "server_url": "http://controller:24900",
+                "api_key": API_KEY,
+                "facts_service_url": "amqp://x",
+                "log_level": "info",
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 204);
+
+        let web: WebHosts = Arc::default();
+        let stack = StackDir::new(&workdir.path().join(".barbecue"), "default").unwrap();
+        write_private(&stack.path(secrets::CONTROLLER_TOKEN), TOKEN.as_bytes()).unwrap();
+        let password = stack.path("admin-password");
+        write_private(&password, PASSWORD.as_bytes()).unwrap();
+        let plain = StackInfo {
+            controller_url: base.clone(),
+            ..StackInfo::new(
+                &stack,
+                scenario,
+                Ports::default(),
+                DEFAULT_SUBNET.parse().unwrap(),
+            )
+        };
+        let info = if server {
+            StackInfo {
+                server_url: Some(fake_web(web.clone()).await),
+                admin_password_file: Some(password),
+                with_server: true,
+                ..plain
+            }
+        } else {
+            StackInfo {
+                collector: true,
+                ..plain
+            }
+        };
+        stack.write_info(&info).unwrap();
+        let stack = Stack {
+            base,
+            http,
+            workdir,
+            web,
+        };
+        stack.sync_forever();
+        stack
+    }
+
+    /// Long-polls the files of every host, as fakehost does, so the controller knows the
+    /// generation that each host applied.
+    fn sync_forever(&self) {
+        for host in ["a", "b"] {
+            let (base, http) = (self.base.clone(), self.http.clone());
+            tokio::spawn(async move {
+                let mut after = 0u64;
+                loop {
+                    let answer = http
+                        .get(format!("{base}/v1/hosts/{host}/files?after={after}"))
+                        .bearer_auth(TOKEN)
+                        .send()
+                        .await;
+                    if let Ok(answer) = answer
+                        && let Ok(files) = answer.json::<Value>().await
+                    {
+                        after = files["generation"].as_u64().unwrap_or(after);
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            });
+        }
+    }
+
+    async fn agent_id(&self, host: &str) -> String {
+        let info: HostInfo = self
+            .http
+            .get(format!("{}/v1/hosts/{host}", self.base))
+            .bearer_auth(TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        info.agent_id
+    }
+
+    /// Posts a saptune payload of `host`, as its agent does at each discovery.
+    async fn post_saptune(&self, host: &str) {
+        let response = self
+            .http
+            .post(format!("{}/api/v1/collect", self.base))
+            .header("X-Trento-Apikey", API_KEY)
+            .json(&json!({
+                "agent_id": self.agent_id(host).await,
+                "discovery_type": "saptune_discovery",
+                "payload": { "tuning": "not-tuned" },
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 202);
+    }
+
+    async fn photofinish(&self, args: &[&str]) -> (Output, Duration) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_barbecue"));
+        command
+            .current_dir(self.workdir.path())
+            .env_remove("BARBECUE_PROJECT")
+            .arg("photofinish")
+            .args(["--discovery-period", "0s"])
+            .args(args);
+        let start = Instant::now();
+        let output = tokio::task::spawn_blocking(move || command.output().unwrap())
+            .await
+            .unwrap();
+        (output, start.elapsed())
+    }
+}
+
+fn text(output: &Output) -> String {
+    format!(
+        "status {:?}\nstdout: {}\nstderr: {}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+/// Web lists host a with a passing heartbeat after 1.5 s: the command returns then.
+#[tokio::test(flavor = "multi_thread")]
+async fn wait_returns_when_web_shows_the_hosts_of_the_entry() {
+    let stack = Stack::start(true).await;
+    let id = stack.agent_id("a").await;
+    let web = stack.web.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        web.lock().unwrap().push((id, "passing".into()));
+    });
+    let (output, took) = stack.photofinish(&["--wait=20s", "a-not-tuned"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(took >= Duration::from_millis(1500), "{took:?}");
+}
+
+/// A host that web never shows with a passing heartbeat: exit 1 at the bound, and the
+/// message names the host.
+#[tokio::test(flavor = "multi_thread")]
+async fn wait_fails_at_its_bound_and_names_the_host() {
+    let stack = Stack::start(true).await;
+    let id = stack.agent_id("a").await;
+    stack.web.lock().unwrap().push((id, "critical".into()));
+    let (output, took) = stack.photofinish(&["--wait=2s", "a-not-tuned"]).await;
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    let message = text(&output);
+    assert!(
+        message.contains("a ") && message.contains("critical") && message.contains("2s"),
+        "{message}"
+    );
+    assert!(took < Duration::from_secs(15), "{took:?}");
+}
+
+/// The command line of photofinish waits too: with no host in web it fails at the bound.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_photofinish_command_line_waits() {
+    let stack = Stack::start(true).await;
+    let (output, _) = stack
+        .photofinish(&[
+            "--wait=2s",
+            "run",
+            "--url",
+            "http://x/api/v1/collect",
+            "a-not-tuned",
+        ])
+        .await;
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    let (output, _) = stack
+        .photofinish(&[
+            "--no-wait",
+            "run",
+            "--url",
+            "http://x/api/v1/collect",
+            "a-not-tuned",
+        ])
+        .await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+}
+
+/// On a collector stack: a new saptune payload of host a after the action ends the wait.
+#[tokio::test(flavor = "multi_thread")]
+async fn wait_on_a_collector_stack_needs_a_new_payload() {
+    let stack = Stack::start(false).await;
+    stack.post_saptune("a").await;
+    let (output, _) = stack.photofinish(&["--wait=2s", "a-not-tuned"]).await;
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("saptune_discovery"),
+        "{}",
+        text(&output)
+    );
+
+    let poster = {
+        let (base, http) = (stack.base.clone(), stack.http.clone());
+        let id = stack.agent_id("a").await;
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let _ = http
+                    .post(format!("{base}/api/v1/collect"))
+                    .header("X-Trento-Apikey", API_KEY)
+                    .json(&json!({
+                        "agent_id": id,
+                        "discovery_type": "saptune_discovery",
+                        "payload": { "tuning": "not-tuned" },
+                    }))
+                    .send()
+                    .await;
+            }
+        })
+    };
+    let (output, _) = stack.photofinish(&["--wait=20s", "a-not-tuned"]).await;
+    poster.abort();
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+}

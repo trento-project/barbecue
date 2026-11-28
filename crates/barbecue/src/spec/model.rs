@@ -11,9 +11,16 @@
 //! `payloads_match`, which compares the collected payloads with a photofinish fixture folder
 //! (the comparison of `barbecue roundtrip`). Steps that ask Trento are not allowed there.
 //! The default, `stack: server`, needs a stack with a Trento server.
+//!
+//! `identities`: an imported scenario pins the fixture identities (agent IDs, machine IDs,
+//! cluster authkeys, HANA landscape ids). On a Trento server the setup replaces them with
+//! identities from the spec salt (`salted`, the default), so specs never share hosts,
+//! clusters or databases in web. `identities: fixed` keeps the fixture identities. A
+//! collector spec always keeps them: `payloads_match` compares the fixture IDs.
 
 use crate::roundtrip;
 use anyhow::{Context, Result, bail};
+use barbecue_core::api::Identities;
 use barbecue_core::model::Patch;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -43,6 +50,9 @@ pub struct Spec {
     pub scenario: String,
     pub stack: StackKind,
     salt: Option<String>,
+    /// What the reset of the setup does with the pinned identities of an imported scenario:
+    /// `salted` (the default on a Trento server) or `fixed` (always on a collector stack).
+    pub identities: Identities,
     pub given: Vec<PlannedStep>,
     pub when: Vec<PlannedStep>,
     pub then: Vec<PlannedStep>,
@@ -56,6 +66,7 @@ struct RawSpec {
     #[serde(default)]
     stack: StackKind,
     salt: Option<String>,
+    identities: Option<Identities>,
     #[serde(default)]
     given: Vec<Value>,
     #[serde(default)]
@@ -193,11 +204,23 @@ pub enum Step {
         call: CallPattern,
     },
     NoUnmatchedCalls(bool),
-    /// The payloads the controller collected equal the fixtures of `types` in the folder,
-    /// apart from the round-trip rules. Collector stacks only.
+    /// Deregisters a host of the spec in web: `DELETE /api/v1/hosts/<id>`. Web 3.2.0 takes
+    /// it when the heartbeat of the host failed, so stop its agent first.
+    DeregisterHost(String),
+    /// Web lists the host no more: it is deregistered.
+    HostDeregistered {
+        name: String,
+    },
+    /// The payloads the controller collected equal the fixtures of `types` (all types when
+    /// empty) in the folders and files, apart from the round-trip rules and the expected
+    /// differences of `ids` (of its `entry`, or else of the base folder). Collector stacks
+    /// only.
     PayloadsMatch {
-        fixture: PathBuf,
+        fixtures: Vec<PathBuf>,
+        files: Vec<PathBuf>,
         types: Vec<String>,
+        ids: Option<PathBuf>,
+        entry: Option<String>,
     },
 }
 
@@ -217,6 +240,8 @@ impl Step {
                 | Step::Execution { .. }
                 | Step::RequestOperation { .. }
                 | Step::Operation { .. }
+                | Step::DeregisterHost(_)
+                | Step::HostDeregistered { .. }
         )
     }
 
@@ -256,6 +281,16 @@ impl Spec {
             bail!("the spec name is empty");
         }
         let stack = raw.stack;
+        // Specs on one Trento server must not share hosts, clusters or databases: an imported
+        // scenario gets identities from the spec salt there. A collector spec compares the
+        // fixture IDs, so it keeps them.
+        let identities = match (stack, raw.identities) {
+            (StackKind::Collector, Some(Identities::Salted)) => bail!(
+                "`identities: salted` does not fit `stack: collector`: payloads_match compares the fixture IDs"
+            ),
+            (StackKind::Collector, _) => Identities::Fixed,
+            (StackKind::Server, chosen) => chosen.unwrap_or(Identities::Salted),
+        };
         let steps = |phase: Phase, values: &[Value]| -> Result<Vec<PlannedStep>> {
             values
                 .iter()
@@ -277,6 +312,7 @@ impl Spec {
             scenario: raw.scenario,
             stack,
             salt: raw.salt,
+            identities,
         })
     }
 
@@ -339,12 +375,31 @@ fn fit_stack(mut planned: PlannedStep, stack: StackKind, base: &Path) -> Result<
         (Step::PayloadsMatch { .. }, StackKind::Server) => bail!(
             "`payloads_match` needs the payloads that a collector stack keeps: add `stack: collector` to the spec"
         ),
-        (Step::PayloadsMatch { fixture, .. }, StackKind::Collector) => {
-            if fixture.is_relative() && !base.as_os_str().is_empty() {
-                *fixture = base.join(&*fixture);
-            }
-            if !base.as_os_str().is_empty() && !fixture.is_dir() {
-                bail!("the fixture folder {} does not exist", fixture.display());
+        (
+            Step::PayloadsMatch {
+                fixtures,
+                files,
+                ids,
+                ..
+            },
+            StackKind::Collector,
+        ) => {
+            let known = !base.as_os_str().is_empty();
+            let mut resolve = |path: &mut PathBuf| {
+                if path.is_relative() && known {
+                    *path = base.join(&*path);
+                }
+            };
+            fixtures.iter_mut().for_each(&mut resolve);
+            files.iter_mut().for_each(&mut resolve);
+            ids.iter_mut().for_each(&mut resolve);
+            if known {
+                if let Some(folder) = fixtures.iter().find(|f| !f.is_dir()) {
+                    bail!("the fixture folder {} does not exist", folder.display());
+                }
+                if let Some(file) = files.iter().chain(ids.iter()).find(|f| !f.is_file()) {
+                    bail!("the file {} does not exist", file.display());
+                }
             }
         }
         (step, StackKind::Collector) if step.needs_trento() => {
@@ -381,6 +436,7 @@ fn parse_step(phase: Phase, value: &Value) -> Result<PlannedStep> {
             | "operation"
             | "agent_called"
             | "payloads_match"
+            | "host_deregistered"
     );
     if phase == Phase::When
         && let Value::Object(fields) = &body
@@ -527,9 +583,27 @@ struct OperationBody {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct HostDeregisteredBody {
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PayloadsMatchBody {
-    fixture: PathBuf,
+    /// One fixture folder.
+    fixture: Option<PathBuf>,
+    /// Several fixture folders (demo loads eight).
+    #[serde(default)]
+    fixtures: Vec<PathBuf>,
+    /// Single fixture files, as a photofinish entry loads them.
+    #[serde(default)]
+    files: Vec<PathBuf>,
+    #[serde(default)]
     types: Vec<String>,
+    /// The ids.yaml of the scenario: the ID map and the expected differences.
+    ids: Option<PathBuf>,
+    /// The photofinish entry whose expected differences apply (`entries` of ids.yaml).
+    entry: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -635,21 +709,34 @@ fn parse_body(key: &str, value: Value) -> Result<Step> {
             Step::AgentCalled { host: b.host, call }
         }
         "no_unmatched_calls" => Step::NoUnmatchedCalls(body(value)?),
+        "deregister_host" => Step::DeregisterHost(body(value)?),
+        "host_deregistered" => {
+            let b: HostDeregisteredBody = body(value)?;
+            Step::HostDeregistered { name: b.name }
+        }
         "payloads_match" => {
             let b: PayloadsMatchBody = body(value)?;
-            if b.types.is_empty() {
-                bail!("`types` lists the discovery types to compare, for example [host_discovery]");
-            }
             roundtrip::check_types(&b.types)?;
+            let mut fixtures = b.fixtures;
+            fixtures.extend(b.fixture);
+            if fixtures.is_empty() && b.files.is_empty() {
+                bail!("give the payloads to compare: `fixture`, `fixtures` (folders) or `files`");
+            }
+            if b.entry.is_some() && b.ids.is_none() {
+                bail!("`entry` names the expected differences of an entry in `ids`: add `ids`");
+            }
             Step::PayloadsMatch {
-                fixture: b.fixture,
+                fixtures,
+                files: b.files,
                 types: b.types,
+                ids: b.ids,
+                entry: b.entry,
             }
         }
         other => bail!(
             "unknown step `{other}`; known steps: hosts_registered, host, cluster, database, sap_system, \
              act, patch, select_checks, start_checks, check_result, execution, request_operation, operation, \
-             agent_called, no_unmatched_calls, payloads_match"
+             agent_called, no_unmatched_calls, deregister_host, host_deregistered, payloads_match"
         ),
     })
 }

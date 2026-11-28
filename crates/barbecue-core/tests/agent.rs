@@ -111,3 +111,21 @@ fn scenario_load_rejects_agent_settings_of_the_wrong_type() {
         );
     }
 }
+
+/// A host with `agent.running: false` has its container and no running agent: `barbecue up`
+/// and the spec setup do not wait for it.
+#[test]
+fn paused_hosts_are_those_with_a_stopped_agent() {
+    let model = serde_json::json!({
+        "hosts": [
+            {"name": "a", "agent": {"running": false}},
+            {"name": "b", "agent": {"running": true}},
+            {"name": "c"},
+            {"name": "d", "agent": {"force_id": "x", "running": false}}
+        ]
+    });
+    let paused: Vec<String> = barbecue_core::agent::paused_hosts(&model)
+        .into_iter()
+        .collect();
+    assert_eq!(paused, ["a", "d"]);
+}

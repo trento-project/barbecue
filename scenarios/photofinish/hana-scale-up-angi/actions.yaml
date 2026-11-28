@@ -1,5 +1,986 @@
 # SPDX-FileCopyrightText: SUSE LLC
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Named patches of this scenario (see scenarios/hana-scale-up/actions.yaml).
-# `barbecue import` writes none yet.
+# Written by `barbecue import --photofinish`. Import again rather than edit it by hand.
+#
+# Each photofinish entry of web 3.2.0 that runs on this landscape is a named action: the
+# model difference between the landscape and the landscape with the payloads of the entry,
+# and it starts the agents of its hosts. revert-<entry> is the difference back.
+# `barbecue photofinish <entry>` gives the payloads of the entry their base values, then
+# applies the action (scenarios/photofinish/photofinish.yaml). agent-stop-<host> stops the
+# agent of a host, so web sees its heartbeat fail and can deregister it, and marks it
+# stopped (agent.stopped): barbecue photofinish keeps it stopped, a restore entry starts it.
+
+# The agent of vmangi02 stops and stays stopped: its heartbeat fails.
+agent-stop-vmangi02:
+- set:
+    path: hosts[name=vmangi02].agent.running
+    value: false
+- set:
+    path: hosts[name=vmangi02].agent.stopped
+    value: true
+
+# The agent of vmangi02 runs again.
+agent-start-vmangi02:
+- unset:
+    path: hosts[name=vmangi02].agent.running
+- unset:
+    path: hosts[name=vmangi02].agent.stopped
+
+# The agent of vmangi01 stops and stays stopped: its heartbeat fails.
+agent-stop-vmangi01:
+- set:
+    path: hosts[name=vmangi01].agent.running
+    value: false
+- set:
+    path: hosts[name=vmangi01].agent.stopped
+    value: true
+
+# The agent of vmangi01 runs again.
+agent-start-vmangi01:
+- unset:
+    path: hosts[name=vmangi01].agent.running
+- unset:
+    path: hosts[name=vmangi01].agent.stopped
+
+# Entry cluster-hana-scale-up-angi-failover:
+# hana-cluster-details/4b67842f-ccf7-46a4-a344-9e918648b117_ha_cluster_discovery_angi_failover.json
+cluster-hana-scale-up-angi-failover:
+- unset:
+    path: hosts[name=vmangi02].agent.running
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_site_lss_WDF].@value
+    value: '1'
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_site_srr_ROT].@value
+    value: P
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_site_lpt_ROT].@value
+    value: '1718024814'
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_glob_sec].@value
+    value: '-'
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_site_lpt_WDF].@value
+    value: '10'
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_glob_prim].@value
+    value: ROT
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_site_srPoll_WDF].@value
+    value: SFAIL
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_site_srHook_ROT].@value
+    value: PRIM
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_site_srPoll_ROT].@value
+    value: PRIM
+- set:
+    path: clusters[name=hana_angi].crm_mon.summary.last_change.@time
+    value: Mon Jun 10 13:06:54 2024
+- set:
+    path: clusters[name=hana_angi].crm_mon.nodes.node[name=vmangi01].@resources_running
+    value: '2'
+- set:
+    path: clusters[name=hana_angi].crm_mon.nodes.node[name=vmangi02].@resources_running
+    value: '3'
+- set:
+    path: clusters[name=hana_angi].crm_mon.resources.resource[id=rsc_ip_HN9_HDB09].node.@id
+    value: '2'
+- set:
+    path: clusters[name=hana_angi].crm_mon.resources.resource[id=rsc_ip_HN9_HDB09].node.@name
+    value: vmangi02
+- set:
+    path: clusters[name=hana_angi].crm_mon.resources.clone[id=mst_SAPHanacon_HN9_HDB09].resource[0].@active
+    value: 'false'
+- set:
+    path: clusters[name=hana_angi].crm_mon.resources.clone[id=mst_SAPHanacon_HN9_HDB09].resource[0].@nodes_running_on
+    value: '0'
+- set:
+    path: clusters[name=hana_angi].crm_mon.resources.clone[id=mst_SAPHanacon_HN9_HDB09].resource[0].@role
+    value: Stopped
+- unset:
+    path: clusters[name=hana_angi].crm_mon.resources.clone[id=mst_SAPHanacon_HN9_HDB09].resource[0].children
+- set:
+    path: clusters[name=hana_angi].crm_mon.resources.clone[id=mst_SAPHanacon_HN9_HDB09].resource[1].@role
+    value: Master
+- set:
+    path: clusters[name=hana_angi].crm_mon.node_attributes.node[name=vmangi01].attribute[name=hana_hn9_clone_state].@value
+    value: UNDEFINED
+- set:
+    path: clusters[name=hana_angi].crm_mon.node_attributes.node[name=vmangi01].attribute[name=hana_hn9_roles].@value
+    value: 'master1::worker:'
+- set:
+    path: clusters[name=hana_angi].crm_mon.node_attributes.node[name=vmangi01].attribute[name=master-rsc_SAPHanaCon_HN9_HDB09].@value
+    value: '-9000'
+- set:
+    path: clusters[name=hana_angi].crm_mon.node_attributes.node[name=vmangi02].children
+    value:
+    - tag: attribute
+      attrs:
+        name: hana_hn9_clone_state
+        value: PROMOTED
+    - tag: attribute
+      attrs:
+        name: hana_hn9_roles
+        value: master1:master:worker:master
+    - tag: attribute
+      attrs:
+        name: hana_hn9_site
+        value: ROT
+    - tag: attribute
+      attrs:
+        name: hana_hn9_sra
+        value: '-'
+    - tag: attribute
+      attrs:
+        name: hana_hn9_srah
+        value: '-'
+    - tag: attribute
+      attrs:
+        name: hana_hn9_version
+        value: 2.00.073.00
+    - tag: attribute
+      attrs:
+        name: hana_hn9_vhost
+        value: vmangi02
+    - tag: attribute
+      attrs:
+        name: master-rsc_SAPHanaCon_HN9_HDB09
+        value: '150'
+- set:
+    path: clusters[name=hana_angi].crm_mon.node_history.node[name=vmangi01].resource_history[id=rsc_SAPHanaCon_HN9_HDB09].@fail-count
+    value: '1000000'
+- set:
+    path: clusters[name=hana_angi].per_node
+    value:
+      vmangi01:
+        cib:
+          tag: cib
+          children:
+          - tag: configuration
+            children:
+            - tag: crm_config
+              children:
+              - tag: cluster_property_set
+                attrs:
+                  id: cib-bootstrap-options
+                children:
+                - tag: nvpair
+                  attrs:
+                    name: have-watchdog
+                    id: cib-bootstrap-options-have-watchdog
+                    value: 'true'
+                - tag: nvpair
+                  attrs:
+                    name: dc-version
+                    id: cib-bootstrap-options-dc-version
+                    value: 2.1.5+20221208.a3f44794f-150500.6.14.4-2.1.5+20221208.a3f44794f
+                - tag: nvpair
+                  attrs:
+                    name: cluster-infrastructure
+                    id: cib-bootstrap-options-cluster-infrastructure
+                    value: corosync
+                - tag: nvpair
+                  attrs:
+                    name: cluster-name
+                    id: cib-bootstrap-options-cluster-name
+                    value: hana_angi
+                - tag: nvpair
+                  attrs:
+                    name: stonith-timeout
+                    id: cib-bootstrap-options-stonith-timeout
+                    value: '150'
+                - tag: nvpair
+                  attrs:
+                    name: stonith-enabled
+                    id: cib-bootstrap-options-stonith-enabled
+                    value: 'true'
+                - tag: nvpair
+                  attrs:
+                    name: stonith-action
+                    id: cib-bootstrap-options-stonith-action
+                    value: reboot
+                - tag: nvpair
+                  attrs:
+                    name: priority-fencing-delay
+                    id: cib-bootstrap-options-priority-fencing-delay
+                    value: '30'
+                - tag: nvpair
+                  attrs:
+                    name: last-lrm-refresh
+                    id: cib-bootstrap-options-last-lrm-refresh
+                    value: '1718007815'
+              - tag: cluster_property_set
+                attrs:
+                  id: SAPHanaSR
+                children:
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_lss_WDF
+                    id: SAPHanaSR-hana_hn9_site_lss_WDF
+                    value: '4'
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_srr_WDF
+                    id: SAPHanaSR-hana_hn9_site_srr_WDF
+                    value: P
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_lss_ROT
+                    id: SAPHanaSR-hana_hn9_site_lss_ROT
+                    value: '4'
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_srr_ROT
+                    id: SAPHanaSR-hana_hn9_site_srr_ROT
+                    value: S
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_srMode_ROT
+                    id: SAPHanaSR-hana_hn9_site_srMode_ROT
+                    value: sync
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_srMode_
+                    id: SAPHanaSR-hana_hn9_site_srMode_
+                    value: sync
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_srMode_WDF
+                    id: SAPHanaSR-hana_hn9_site_srMode_WDF
+                    value: sync
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_glob_topology
+                    id: SAPHanaSR-hana_hn9_glob_topology
+                    value: ScaleUp
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_mns_WDF
+                    id: SAPHanaSR-hana_hn9_site_mns_WDF
+                    value: vmangi01
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_mns_ROT
+                    id: SAPHanaSR-hana_hn9_site_mns_ROT
+                    value: vmangi02
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_lpt_ROT
+                    id: SAPHanaSR-hana_hn9_site_lpt_ROT
+                    value: '30'
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_glob_sec
+                    id: SAPHanaSR-hana_hn9_glob_sec
+                    value: ROT
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_srHook_WDF
+                    id: SAPHanaSR-hana_hn9_site_srHook_WDF
+                    value: PRIM
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_lpt_WDF
+                    id: SAPHanaSR-hana_hn9_site_lpt_WDF
+                    value: '1718024637'
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_opMode_ROT
+                    id: SAPHanaSR-hana_hn9_site_opMode_ROT
+                    value: logreplay
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_opMode_WDF
+                    id: SAPHanaSR-hana_hn9_site_opMode_WDF
+                    value: logreplay
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_glob_prim
+                    id: SAPHanaSR-hana_hn9_glob_prim
+                    value: WDF
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_srPoll_WDF
+                    id: SAPHanaSR-hana_hn9_site_srPoll_WDF
+                    value: PRIM
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_srHook_ROT
+                    id: SAPHanaSR-hana_hn9_site_srHook_ROT
+                    value: SOK
+                - tag: nvpair
+                  attrs:
+                    name: hana_hn9_site_srPoll_ROT
+                    id: SAPHanaSR-hana_hn9_site_srPoll_ROT
+                    value: SOK
+            - tag: nodes
+              children:
+              - tag: node
+                attrs:
+                  id: '1'
+                  uname: vmangi01
+                children:
+                - tag: instance_attributes
+                  attrs:
+                    id: nodes-1
+                  children:
+                  - tag: nvpair
+                    attrs:
+                      name: hana_hn9_vhost
+                      id: nodes-1-hana_hn9_vhost
+                      value: vmangi01
+                  - tag: nvpair
+                    attrs:
+                      name: hana_hn9_site
+                      id: nodes-1-hana_hn9_site
+                      value: WDF
+              - tag: node
+                attrs:
+                  id: '2'
+                  uname: vmangi02
+                children:
+                - tag: instance_attributes
+                  attrs:
+                    id: nodes-2
+                  children:
+                  - tag: nvpair
+                    attrs:
+                      name: hana_hn9_vhost
+                      id: nodes-2-hana_hn9_vhost
+                      value: vmangi02
+                  - tag: nvpair
+                    attrs:
+                      name: hana_hn9_site
+                      id: nodes-2-hana_hn9_site
+                      value: ROT
+            - tag: resources
+              children:
+              - tag: primitive
+                attrs:
+                  class: stonith
+                  id: stonith-sbd
+                  type: external/sbd
+                children:
+                - tag: instance_attributes
+                  attrs:
+                    id: stonith-sbd-instance_attributes
+                  children:
+                  - tag: nvpair
+                    attrs:
+                      name: pcmk_delay_max
+                      id: stonith-sbd-instance_attributes-pcmk_delay_max
+                      value: '15'
+              - tag: primitive
+                attrs:
+                  class: ocf
+                  id: rsc_ip_HN9_HDB09
+                  provider: heartbeat
+                  type: IPaddr2
+                children:
+                - tag: instance_attributes
+                  attrs:
+                    id: rsc_ip_HN9_HDB09-instance_attributes
+                  children:
+                  - tag: nvpair
+                    attrs:
+                      name: ip
+                      id: rsc_ip_HN9_HDB09-instance_attributes-ip
+                      value: 10.70.1.13
+                - tag: operations
+                  children:
+                  - tag: op
+                    attrs:
+                      name: monitor
+                      id: rsc_ip_HN9_HDB09-monitor-10
+                      interval: '10'
+                      timeout: '20'
+              - tag: clone
+                attrs:
+                  id: cln_SAPHanaTop_HN9_HDB09
+                children:
+                - tag: meta_attributes
+                  attrs:
+                    id: cln_SAPHanaTop_HN9_HDB09-meta_attributes
+                  children:
+                  - tag: nvpair
+                    attrs:
+                      name: clone-node-max
+                      id: cln_SAPHanaTop_HN9_HDB09-meta_attributes-clone-node-max
+                      value: '1'
+                  - tag: nvpair
+                    attrs:
+                      name: interleave
+                      id: cln_SAPHanaTop_HN9_HDB09-meta_attributes-interleave
+                      value: 'true'
+                - tag: primitive
+                  attrs:
+                    class: ocf
+                    id: rsc_SAPHanaTop_HN9_HDB09
+                    provider: suse
+                    type: SAPHanaTopology
+                  children:
+                  - tag: instance_attributes
+                    attrs:
+                      id: rsc_SAPHanaTop_HN9_HDB09-instance_attributes
+                    children:
+                    - tag: nvpair
+                      attrs:
+                        name: SID
+                        id: rsc_SAPHanaTop_HN9_HDB09-instance_attributes-SID
+                        value: HN9
+                    - tag: nvpair
+                      attrs:
+                        name: InstanceNumber
+                        id: rsc_SAPHanaTop_HN9_HDB09-instance_attributes-InstanceNumber
+                        value: '09'
+                  - tag: operations
+                    children:
+                    - tag: op
+                      attrs:
+                        name: start
+                        id: rsc_SAPHanaTop_HN9_HDB09-start-0
+                        interval: '0'
+                        timeout: '600'
+                    - tag: op
+                      attrs:
+                        name: stop
+                        id: rsc_SAPHanaTop_HN9_HDB09-stop-0
+                        interval: '0'
+                        timeout: '300'
+                    - tag: op
+                      attrs:
+                        name: monitor
+                        id: rsc_SAPHanaTop_HN9_HDB09-monitor-50
+                        interval: '50'
+                        timeout: '600'
+              - tag: clone
+                attrs:
+                  id: mst_SAPHanacon_HN9_HDB09
+                children:
+                - tag: meta_attributes
+                  attrs:
+                    id: mst_SAPHanacon_HN9_HDB09-meta_attributes
+                  children:
+                  - tag: nvpair
+                    attrs:
+                      name: clone-node-max
+                      id: mst_SAPHanacon_HN9_HDB09-meta_attributes-clone-node-max
+                      value: '1'
+                  - tag: nvpair
+                    attrs:
+                      name: promotable
+                      id: mst_SAPHanacon_HN9_HDB09-meta_attributes-promotable
+                      value: 'true'
+                  - tag: nvpair
+                    attrs:
+                      name: interleave
+                      id: mst_SAPHanacon_HN9_HDB09-meta_attributes-interleave
+                      value: 'true'
+                  - tag: nvpair
+                    attrs:
+                      name: maintenance
+                      id: mst_SAPHanacon_HN9_HDB09-meta_attributes-maintenance
+                      value: 'false'
+                - tag: primitive
+                  attrs:
+                    class: ocf
+                    id: rsc_SAPHanaCon_HN9_HDB09
+                    provider: suse
+                    type: SAPHanaController
+                  children:
+                  - tag: instance_attributes
+                    attrs:
+                      id: rsc_SAPHanaCon_HN9_HDB09-instance_attributes
+                    children:
+                    - tag: nvpair
+                      attrs:
+                        name: SID
+                        id: rsc_SAPHanaCon_HN9_HDB09-instance_attributes-SID
+                        value: HN9
+                    - tag: nvpair
+                      attrs:
+                        name: InstanceNumber
+                        id: rsc_SAPHanaCon_HN9_HDB09-instance_attributes-InstanceNumber
+                        value: '09'
+                    - tag: nvpair
+                      attrs:
+                        name: PREFER_SITE_TAKEOVER
+                        id: rsc_SAPHanaCon_HN9_HDB09-instance_attributes-PREFER_SITE_TAKEOVER
+                        value: 'true'
+                    - tag: nvpair
+                      attrs:
+                        name: DUPLICATE_PRIMARY_TIMEOUT
+                        id: rsc_SAPHanaCon_HN9_HDB09-instance_attributes-DUPLICATE_PRIMARY_TIMEOUT
+                        value: '7200'
+                    - tag: nvpair
+                      attrs:
+                        name: AUTOMATED_REGISTER
+                        id: rsc_SAPHanaCon_HN9_HDB09-instance_attributes-AUTOMATED_REGISTER
+                        value: 'false'
+                  - tag: meta_attributes
+                    attrs:
+                      id: rsc_SAPHanaCon_HN9_HDB09-meta_attributes
+                    children:
+                    - tag: nvpair
+                      attrs:
+                        name: priority
+                        id: rsc_SAPHanaCon_HN9_HDB09-meta_attributes-priority
+                        value: '100'
+                  - tag: operations
+                    children:
+                    - tag: op
+                      attrs:
+                        name: start
+                        id: rsc_SAPHanaCon_HN9_HDB09-start-0
+                        interval: '0'
+                        timeout: '3600'
+                    - tag: op
+                      attrs:
+                        name: stop
+                        id: rsc_SAPHanaCon_HN9_HDB09-stop-0
+                        interval: '0'
+                        timeout: '3600'
+                    - tag: op
+                      attrs:
+                        name: promote
+                        id: rsc_SAPHanaCon_HN9_HDB09-promote-0
+                        interval: '0'
+                        timeout: '900'
+                    - tag: op
+                      attrs:
+                        name: demote
+                        id: rsc_SAPHanaCon_HN9_HDB09-demote-0
+                        interval: '0'
+                        timeout: '320'
+                    - tag: op
+                      attrs:
+                        name: monitor
+                        id: rsc_SAPHanaCon_HN9_HDB09-monitor-60
+                        interval: '60'
+                        role: Promoted
+                        timeout: '700'
+                    - tag: op
+                      attrs:
+                        name: monitor
+                        id: rsc_SAPHanaCon_HN9_HDB09-monitor-61
+                        interval: '61'
+                        role: Unpromoted
+                        timeout: '700'
+            - tag: constraints
+        crm_mon:
+          tag: crm_mon
+          attrs:
+            version: 2.1.5+20221208.a3f44794f-150500.6.14.4
+          children:
+          - tag: summary
+            children:
+            - tag: current_dc
+              attrs:
+                name: vmangi02
+                id: '2'
+            - tag: nodes_configured
+              attrs:
+                number: '2'
+            - tag: last_change
+              attrs:
+                time: Mon Jun 10 13:03:57 2024
+            - tag: resources_configured
+              attrs:
+                blocked: '0'
+                disabled: '0'
+                number: '6'
+            - tag: cluster_options
+              attrs:
+                stonith-enabled: 'true'
+          - tag: nodes
+            children:
+            - tag: node
+              attrs:
+                name: vmangi01
+                expected_up: 'true'
+                id: '1'
+                is_dc: 'false'
+                maintenance: 'false'
+                online: 'true'
+                pending: 'false'
+                resources_running: '4'
+                shutdown: 'false'
+                standby: 'false'
+                standby_onfail: 'false'
+                type: member
+                unclean: 'false'
+            - tag: node
+              attrs:
+                name: vmangi02
+                expected_up: 'true'
+                id: '2'
+                is_dc: 'true'
+                maintenance: 'false'
+                online: 'true'
+                pending: 'false'
+                resources_running: '2'
+                shutdown: 'false'
+                standby: 'false'
+                standby_onfail: 'false'
+                type: member
+                unclean: 'false'
+          - tag: resources
+            children:
+            - tag: resource
+              attrs:
+                active: 'true'
+                blocked: 'false'
+                failed: 'false'
+                failure_ignored: 'false'
+                id: stonith-sbd
+                managed: 'true'
+                nodes_running_on: '1'
+                orphaned: 'false'
+                resource_agent: stonith:external/sbd
+                role: Started
+              children:
+              - tag: node
+                attrs:
+                  name: vmangi01
+                  cached: 'true'
+                  id: '1'
+            - tag: resource
+              attrs:
+                active: 'true'
+                blocked: 'false'
+                failed: 'false'
+                failure_ignored: 'false'
+                id: rsc_ip_HN9_HDB09
+                managed: 'true'
+                nodes_running_on: '1'
+                orphaned: 'false'
+                resource_agent: ocf::heartbeat:IPaddr2
+                role: Started
+              children:
+              - tag: node
+                attrs:
+                  name: vmangi01
+                  cached: 'true'
+                  id: '1'
+            - tag: clone
+              attrs:
+                failed: 'false'
+                failure_ignored: 'false'
+                id: cln_SAPHanaTop_HN9_HDB09
+                managed: 'true'
+                multi_state: 'false'
+                unique: 'false'
+              children:
+              - tag: resource
+                attrs:
+                  active: 'true'
+                  blocked: 'false'
+                  failed: 'false'
+                  failure_ignored: 'false'
+                  id: rsc_SAPHanaTop_HN9_HDB09
+                  managed: 'true'
+                  nodes_running_on: '1'
+                  orphaned: 'false'
+                  resource_agent: ocf::suse:SAPHanaTopology
+                  role: Started
+                children:
+                - tag: node
+                  attrs:
+                    name: vmangi01
+                    cached: 'true'
+                    id: '1'
+              - tag: resource
+                attrs:
+                  active: 'true'
+                  blocked: 'false'
+                  failed: 'false'
+                  failure_ignored: 'false'
+                  id: rsc_SAPHanaTop_HN9_HDB09
+                  managed: 'true'
+                  nodes_running_on: '1'
+                  orphaned: 'false'
+                  resource_agent: ocf::suse:SAPHanaTopology
+                  role: Started
+                children:
+                - tag: node
+                  attrs:
+                    name: vmangi02
+                    cached: 'true'
+                    id: '2'
+            - tag: clone
+              attrs:
+                failed: 'false'
+                failure_ignored: 'false'
+                id: mst_SAPHanacon_HN9_HDB09
+                managed: 'true'
+                multi_state: 'true'
+                unique: 'false'
+              children:
+              - tag: resource
+                attrs:
+                  active: 'true'
+                  blocked: 'false'
+                  failed: 'false'
+                  failure_ignored: 'false'
+                  id: rsc_SAPHanaCon_HN9_HDB09
+                  managed: 'true'
+                  nodes_running_on: '1'
+                  orphaned: 'false'
+                  resource_agent: ocf::suse:SAPHanaController
+                  role: Master
+                children:
+                - tag: node
+                  attrs:
+                    name: vmangi01
+                    cached: 'true'
+                    id: '1'
+              - tag: resource
+                attrs:
+                  active: 'true'
+                  blocked: 'false'
+                  failed: 'false'
+                  failure_ignored: 'false'
+                  id: rsc_SAPHanaCon_HN9_HDB09
+                  managed: 'true'
+                  nodes_running_on: '1'
+                  orphaned: 'false'
+                  resource_agent: ocf::suse:SAPHanaController
+                  role: Slave
+                children:
+                - tag: node
+                  attrs:
+                    name: vmangi02
+                    cached: 'true'
+                    id: '2'
+          - tag: node_attributes
+            children:
+            - tag: node
+              attrs:
+                name: vmangi01
+              children:
+              - tag: attribute
+                attrs:
+                  name: hana_hn9_clone_state
+                  value: PROMOTED
+              - tag: attribute
+                attrs:
+                  name: hana_hn9_roles
+                  value: master1:master:worker:master
+              - tag: attribute
+                attrs:
+                  name: hana_hn9_site
+                  value: WDF
+              - tag: attribute
+                attrs:
+                  name: hana_hn9_srah
+                  value: '-'
+              - tag: attribute
+                attrs:
+                  name: hana_hn9_version
+                  value: 2.00.073.00
+              - tag: attribute
+                attrs:
+                  name: hana_hn9_vhost
+                  value: vmangi01
+              - tag: attribute
+                attrs:
+                  name: master-rsc_SAPHanaCon_HN9_HDB09
+                  value: '150'
+            - tag: node
+              attrs:
+                name: vmangi02
+              children:
+              - tag: attribute
+                attrs:
+                  name: hana_hn9_clone_state
+                  value: DEMOTED
+              - tag: attribute
+                attrs:
+                  name: hana_hn9_roles
+                  value: master1:master:worker:master
+              - tag: attribute
+                attrs:
+                  name: hana_hn9_site
+                  value: ROT
+              - tag: attribute
+                attrs:
+                  name: hana_hn9_srah
+                  value: '-'
+              - tag: attribute
+                attrs:
+                  name: hana_hn9_version
+                  value: 2.00.073.00
+              - tag: attribute
+                attrs:
+                  name: hana_hn9_vhost
+                  value: vmangi02
+              - tag: attribute
+                attrs:
+                  name: master-rsc_SAPHanaCon_HN9_HDB09
+                  value: '100'
+          - tag: node_history
+            children:
+            - tag: node
+              attrs:
+                name: vmangi01
+              children:
+              - tag: resource_history
+                attrs:
+                  fail-count: '0'
+                  id: stonith-sbd
+                  migration-threshold: '5000'
+              - tag: resource_history
+                attrs:
+                  fail-count: '0'
+                  id: rsc_SAPHanaTop_HN9_HDB09
+                  migration-threshold: '5000'
+              - tag: resource_history
+                attrs:
+                  fail-count: '0'
+                  id: rsc_ip_HN9_HDB09
+                  migration-threshold: '5000'
+              - tag: resource_history
+                attrs:
+                  fail-count: '0'
+                  id: rsc_SAPHanaCon_HN9_HDB09
+                  migration-threshold: '5000'
+            - tag: node
+              attrs:
+                name: vmangi02
+              children:
+              - tag: resource_history
+                attrs:
+                  fail-count: '0'
+                  id: rsc_SAPHanaTop_HN9_HDB09
+                  migration-threshold: '5000'
+              - tag: resource_history
+                attrs:
+                  fail-count: '0'
+                  id: rsc_ip_HN9_HDB09
+                  migration-threshold: '5000'
+              - tag: resource_history
+                attrs:
+                  fail-count: '0'
+                  id: rsc_SAPHanaCon_HN9_HDB09
+                  migration-threshold: '5000'
+
+# Undoes cluster-hana-scale-up-angi-failover: the payloads of the landscape again. The agents
+# keep running.
+revert-cluster-hana-scale-up-angi-failover:
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_site_lss_WDF].@value
+    value: '4'
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_site_srr_ROT].@value
+    value: S
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_site_lpt_ROT].@value
+    value: '30'
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_glob_sec].@value
+    value: ROT
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_site_lpt_WDF].@value
+    value: '1718024637'
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_glob_prim].@value
+    value: WDF
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_site_srPoll_WDF].@value
+    value: PRIM
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_site_srHook_ROT].@value
+    value: SOK
+- set:
+    path: clusters[name=hana_angi].cib.configuration.crm_config.cluster_property_set[id=SAPHanaSR].nvpair[name=hana_hn9_site_srPoll_ROT].@value
+    value: SOK
+- set:
+    path: clusters[name=hana_angi].crm_mon.summary.last_change.@time
+    value: Mon Jun 10 13:03:57 2024
+- set:
+    path: clusters[name=hana_angi].crm_mon.nodes.node[name=vmangi01].@resources_running
+    value: '4'
+- set:
+    path: clusters[name=hana_angi].crm_mon.nodes.node[name=vmangi02].@resources_running
+    value: '2'
+- set:
+    path: clusters[name=hana_angi].crm_mon.resources.resource[id=rsc_ip_HN9_HDB09].node.@id
+    value: '1'
+- set:
+    path: clusters[name=hana_angi].crm_mon.resources.resource[id=rsc_ip_HN9_HDB09].node.@name
+    value: vmangi01
+- set:
+    path: clusters[name=hana_angi].crm_mon.resources.clone[id=mst_SAPHanacon_HN9_HDB09].resource[0].@active
+    value: 'true'
+- set:
+    path: clusters[name=hana_angi].crm_mon.resources.clone[id=mst_SAPHanacon_HN9_HDB09].resource[0].@nodes_running_on
+    value: '1'
+- set:
+    path: clusters[name=hana_angi].crm_mon.resources.clone[id=mst_SAPHanacon_HN9_HDB09].resource[0].@role
+    value: Master
+- set:
+    path: clusters[name=hana_angi].crm_mon.resources.clone[id=mst_SAPHanacon_HN9_HDB09].resource[0].children
+    value:
+    - tag: node
+      attrs:
+        name: vmangi01
+        cached: 'true'
+        id: '1'
+- set:
+    path: clusters[name=hana_angi].crm_mon.resources.clone[id=mst_SAPHanacon_HN9_HDB09].resource[1].@role
+    value: Slave
+- set:
+    path: clusters[name=hana_angi].crm_mon.node_attributes.node[name=vmangi01].attribute[name=hana_hn9_clone_state].@value
+    value: PROMOTED
+- set:
+    path: clusters[name=hana_angi].crm_mon.node_attributes.node[name=vmangi01].attribute[name=hana_hn9_roles].@value
+    value: master1:master:worker:master
+- set:
+    path: clusters[name=hana_angi].crm_mon.node_attributes.node[name=vmangi01].attribute[name=master-rsc_SAPHanaCon_HN9_HDB09].@value
+    value: '150'
+- set:
+    path: clusters[name=hana_angi].crm_mon.node_attributes.node[name=vmangi02].children
+    value:
+    - tag: attribute
+      attrs:
+        name: hana_hn9_clone_state
+        value: DEMOTED
+    - tag: attribute
+      attrs:
+        name: hana_hn9_roles
+        value: master1:master:worker:master
+    - tag: attribute
+      attrs:
+        name: hana_hn9_site
+        value: ROT
+    - tag: attribute
+      attrs:
+        name: hana_hn9_srah
+        value: '-'
+    - tag: attribute
+      attrs:
+        name: hana_hn9_version
+        value: 2.00.073.00
+    - tag: attribute
+      attrs:
+        name: hana_hn9_vhost
+        value: vmangi02
+    - tag: attribute
+      attrs:
+        name: master-rsc_SAPHanaCon_HN9_HDB09
+        value: '100'
+- set:
+    path: clusters[name=hana_angi].crm_mon.node_history.node[name=vmangi01].resource_history[id=rsc_SAPHanaCon_HN9_HDB09].@fail-count
+    value: '0'
+- unset:
+    path: clusters[name=hana_angi].per_node
+
+# Entry hana-scale-up-angi: the landscape of hana-scale-up-angi as imported. Every agent of it
+# runs.
+hana-scale-up-angi:
+- unset:
+    path: hosts[name=vmangi02].agent.running
+- unset:
+    path: hosts[name=vmangi01].agent.running

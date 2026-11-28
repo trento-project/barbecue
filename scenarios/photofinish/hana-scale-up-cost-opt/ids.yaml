@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import`. Import again rather than edit it by hand.
+#
+# The identities of scenario hana-scale-up-cost-opt. The scenario pins every value that agent 3.2.0 hashes
+# into an ID, so these IDs are constants of the scenario: barbecue up, barbecue photofinish
+# and collector specs keep them. A spec on a Trento server gets identities from its salt
+# instead, unless it says `identities: fixed`. Its setup then deregisters in web the hosts of
+# earlier identities with the same names, once their heartbeat failed: web finds the
+# database of an application instance by address and tenant and takes one match.
+#
+# - replace: each web-visible ID of the photofinish fixtures, and the ID that web shows for
+#   the fake hosts. A web e2e test written against photofinish moves to barbecue with this
+#   search and replace. Host IDs are equal and not listed: the fake agents force them.
+# - hosts, clusters, databases, sap_systems: each ID as the payload carries it (fixture_id,
+#   id) and as web stores it (fixture_web_id, web_id). A cluster or database payload Id is
+#   the MD5 of the authkey or the landscape id, which hold the fixture Id, so the fake one
+#   is the MD5 of the fixture Id. Web keys a SAP system by its tenant below its database.
+# - expected: the payload differences of the base folder that the round-trip expects.
+#   `absent: true` is a payload that agent 3.2.0 never sends. entries.<entry>: the same for
+#   the files of one photofinish entry. A listed difference passes, an unlisted one fails.
+#   The rules of crates/barbecue/src/roundtrip/ignore.yaml apply as well: agent_version,
+#   timestamps and the addresses of the stack.
+
+scenario: hana-scale-up-cost-opt
+replace:
+  35fce256-f5c8-5f96-bb58-022d6d2729e7: 80c578ae-b8db-5752-86a9-beb1041366a1
+  57399859-155b-56f1-ae38-492283a8d758: 6c72cede-4721-511d-8b28-cf5526dad6e6
+  ee7ea205-d5cc-5bbd-a345-10cad2aae2d7: 49aa601b-f4b8-5d1f-a10b-1c9ec375d36d
+hosts:
+- name: vmhdbcost02
+  id: 2372b24f-3d7a-5d01-9b1a-a2c4c95c53d4
+- name: vmhdbcost01
+  id: fa7a5602-232b-5389-96a6-f5f5de6ff9a2
+clusters:
+- name: hana_cost_opt
+  fixture_id: 81237d528fa520f993b5d6e1cd8e7138
+  id: d5dbf708af05edcf33c66c40d608301a
+  fixture_web_id: ee7ea205-d5cc-5bbd-a345-10cad2aae2d7
+  web_id: 49aa601b-f4b8-5d1f-a10b-1c9ec375d36d
+databases:
+- sid: HDC
+  fixture_id: 0661e352d27724f9ae4c87f5f5136698
+  id: c4c5a5c193fb71ab12e046c04f19fc86
+  fixture_web_id: 35fce256-f5c8-5f96-bb58-022d6d2729e7
+  web_id: 80c578ae-b8db-5752-86a9-beb1041366a1
+- sid: QAS
+  fixture_id: 359b9a561ea0fdac5f52a5014523b7bf
+  id: babea46a813722e8b08efdc6857957aa
+  fixture_web_id: 57399859-155b-56f1-ae38-492283a8d758
+  web_id: 6c72cede-4721-511d-8b28-cf5526dad6e6
+expected:
+- host: vmhdbcost01
+  discovery_type: ha_cluster_discovery
+  path: $.Name
+  reason: the nodes of one cluster Id share one corosync.conf, whose cluster_name is "hana_cost_opt"
+- host: vmhdbcost01
+  discovery_type: host_discovery
+  path: $.arch
+  reason: the agent reads the machine of uname, and the fake hosts run linux/amd64 images, so it reports x86_64
+- host: vmhdbcost02
+  discovery_type: host_discovery
+  path: $.arch
+  reason: the agent reads the machine of uname, and the fake hosts run linux/amd64 images, so it reports x86_64
