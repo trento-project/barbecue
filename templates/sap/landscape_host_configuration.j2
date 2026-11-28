@@ -1,5 +1,7 @@
-{#- SPDX-FileCopyrightText: SUSE LLC -#}
-{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
 {% set hana = host.sap.hana %}
 {% set sr = hana.sr %}
 {% set instance = host.sap.instances | default([]) | selectattr("number", "equalto", hana.instance) | first %}

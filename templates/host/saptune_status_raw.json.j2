@@ -1,5 +1,7 @@
-{#- SPDX-FileCopyrightText: SUSE LLC -#}
-{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
 {% if host.saptune.status is not none %}
 {{ host.saptune.status | tojson(true) }}
 {% endif %}

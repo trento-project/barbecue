@@ -1,5 +1,7 @@
-{#- SPDX-FileCopyrightText: SUSE LLC -#}
-{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
 {% set instance = host.sap.instances | selectattr("number", "equalto", extra.instance) | first %}
 {# The processes of the instance as the model lists them. A stopped HANA lists only its
    daemon, GRAY (web fixture test/fixtures/discovery/sap_system_discovery_database_stopped_instance.json). #}

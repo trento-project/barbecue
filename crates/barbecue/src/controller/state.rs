@@ -485,6 +485,11 @@ impl Controller {
         outcome
     }
 
+    /// The generation of the model now.
+    pub async fn generation(&self) -> u64 {
+        self.live.read().await.generation
+    }
+
     pub async fn agent_config(&self, host: &str) -> Result<String, ApiError> {
         let live = self.live.read().await;
         live.host_object(host)?;

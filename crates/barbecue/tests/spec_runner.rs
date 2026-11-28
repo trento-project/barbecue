@@ -452,6 +452,144 @@ async fn cluster_host_operations_post_to_the_host_of_the_cluster() {
     assert!(format!("{err:#}").contains("target needs"), "{err:#}");
 }
 
+/// SAP system, SAP instance and database operations post to the web IDs of the system or the
+/// database with that SID that has an instance on this spec's hosts (web 3.2.0 router,
+/// `SapSystemOperations`, `SapInstanceOperations`, `DatabaseOperations`).
+#[tokio::test]
+async fn sap_system_instance_and_database_operations_post_to_the_ids_web_lists() {
+    let mock = Mock::start().await;
+    let salt = "sap-targets-spec";
+    let agent = agent_id(&machine_id(salt, "node02"));
+    let text = spec(
+        "SAP targets spec",
+        TWO_HOSTS_UP,
+        concat!(
+            "  - request_operation: { operation: sap_system_stop, target: { sap_system: HA1 }, params: { instance_type: abap } }\n",
+            "  - request_operation: { operation: sap_instance_start, target: { sap_system: HA1, host: node02, instance_number: \"00\" } }\n",
+            "  - request_operation: { operation: database_stop, target: { database: PRD } }\n",
+        ),
+        concat!(
+            "  - operation: { target: { sap_system: HA1 }, result: updated, within: 1s, every: 20ms }\n",
+            "  - operation: { target: { sap_system: HA1, host: node02, instance_number: \"00\" }, result: updated, within: 1s, every: 20ms }\n",
+            "  - operation: { target: { database: PRD }, result: updated, within: 1s, every: 20ms }\n",
+        ),
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    assert_eq!(
+        mock.web_posts(),
+        [
+            (
+                format!("/api/v1/sap_systems/sys-{salt}/operations/sap_system_stop"),
+                json!({ "instance_type": "abap" })
+            ),
+            (
+                format!(
+                    "/api/v1/sap_systems/sys-{salt}/hosts/{agent}/instances/00/operations/sap_instance_start"
+                ),
+                json!({})
+            ),
+            (
+                format!("/api/v1/databases/db-{salt}/operations/database_stop"),
+                json!({})
+            ),
+        ]
+    );
+    for bad in [
+        "{ sap_system: HA1, host: node02 }",
+        "{ sap_system: HA1, cluster: c }",
+        "{ database: PRD, host: node02 }",
+        "{ instance_number: \"00\" }",
+    ] {
+        let err = Spec::parse(&format!(
+            "name: x\nscenario: s\nwhen:\n  - request_operation: {{ operation: o, target: {bad} }}\n"
+        ))
+        .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("target needs"),
+            "{bad}: {err:#}"
+        );
+    }
+}
+
+/// A SAP system with no instance on this spec's hosts is not this spec's system.
+#[tokio::test]
+async fn a_sap_system_operation_without_such_a_system_fails() {
+    let mock = Mock::start().await;
+    let text = spec(
+        "No such system",
+        TWO_HOSTS_UP,
+        "  - request_operation: { operation: sap_system_start, target: { sap_system: NW9 } }\n",
+        "",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 2, "{report:#?}");
+    assert!(mock.web_posts().is_empty());
+}
+
+#[tokio::test]
+async fn the_sap_system_step_checks_the_system_that_web_lists() {
+    let mock = Mock::start().await;
+    let text = spec(
+        "SAP system fields",
+        TWO_HOSTS_UP,
+        "",
+        "  - sap_system: { sid: HA1, health: passing, application_instances: { contains: { instance_number: \"00\", status: green } }, within: 1s, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    let text = spec(
+        "SAP system wrong field",
+        TWO_HOSTS_UP,
+        "",
+        "  - sap_system: { sid: HA1, application_instances: { contains: { status: gray } }, within: 200ms, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 1, "{report:#?}");
+}
+
+/// A SOAP call of the agent is summarized `<instance> <operation>`: `agent_called` with
+/// `soap` matches the operation, and `instance` the SAP instance number.
+#[tokio::test]
+async fn agent_called_matches_a_soap_operation() {
+    let mock = Mock::start().await;
+    mock.add_soap_call("node01", "01 Stop", Some("sap-stop-imported"));
+    let text = spec(
+        "SOAP calls",
+        TWO_HOSTS_UP,
+        "",
+        concat!(
+            "  - agent_called: { host: node01, soap: Stop, instance: \"01\", within: 1s }\n",
+            "  - agent_called: { host: node01, soap: Stop, within: 1s }\n",
+        ),
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    for wrong in [
+        "{ host: node01, soap: Start }",
+        "{ host: node01, soap: Stop, instance: \"00\" }",
+        "{ host: node01, command: \"01\" }",
+    ] {
+        mock.add_soap_call("node01", "01 Stop", Some("sap-stop-imported"));
+        let text = spec(
+            "SOAP call mismatch",
+            TWO_HOSTS_UP,
+            "",
+            &format!(
+                "  - agent_called: {{ {}, within: 200ms }}\n",
+                &wrong[2..wrong.len() - 2]
+            ),
+        );
+        let report = run_specs(&mock, &[&text]).await;
+        assert_eq!(report.exit_code(), 1, "{wrong}: {report:#?}");
+    }
+    let err = Spec::parse(
+        "name: x\nscenario: s\nthen:\n  - agent_called: { host: a, soap: Stop, command: crm }\n",
+    )
+    .unwrap_err();
+    assert!(format!("{err:#}").contains("either"), "{err:#}");
+}
+
 #[tokio::test]
 async fn agent_calls_and_unmatched_calls_come_from_the_controller() {
     let mock = Mock::start().await;
@@ -900,4 +1038,23 @@ async fn a_node_that_never_joins_the_cluster_breaks_the_spec() {
         "{message}"
     );
     assert_eq!(mock.starts(), 0, "no execution on a part of the cluster");
+}
+
+#[tokio::test]
+async fn a_scenario_the_stack_does_not_serve_tells_how_to_start_one() {
+    let mock = Mock::start().await;
+    mock.reject_resets_as_unknown_scenario();
+    let text = spec("Other scenario", TWO_HOSTS_UP, "", "").replace(
+        "hana-scale-up",
+        "scenarios/photofinish/single-hana-single-app",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 2);
+    let setup = &report.specs[0].steps[0];
+    assert_eq!(setup.status_name(), "broken");
+    let message = setup.message.as_deref().unwrap();
+    assert!(
+        message.contains("single-hana-single-app") && message.contains("barbecue up --scenario"),
+        "{message}"
+    );
 }

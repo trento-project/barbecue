@@ -1,5 +1,7 @@
-{#- SPDX-FileCopyrightText: SUSE LLC -#}
-{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
 {# `disp+work` without arguments prints the kernel information. The agent reads the
    kernel release, the compilation mode and the patch number. #}
 {% set d = host.sap.disp_work[extra.user[:-3] | upper] %}

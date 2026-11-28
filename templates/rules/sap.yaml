@@ -56,7 +56,8 @@ files:
   # without one, a file that matches no item keeps the sapcontrol folder, which the agent
   # needs. The instance rules repeat over the instances of every system; the path finds the
   # SID of an instance by its folder name, which is unique on a host (one SAPControl socket
-  # per instance number).
+  # per instance number). The status code in the name follows the start and stop operations
+  # (templates/lib/sapcontrol.j2), as GetSystemInstanceList does.
   - id: sap-imported-profile
     when: &imported_systems host.sap is defined and host.sap.systems is defined
     each: host.sap.systems
@@ -90,7 +91,7 @@ files:
     when: *imported_systems
     each: *imported_instances
     path: >-
-      {% set ns = namespace(sid="", c=none) %}{% for s in host.sap.systems %}{% for i in s.instances if i.name == extra.item.name %}{% set ns.sid = s.sid %}{% endfor %}{% endfor %}{% for x in extra.item.system_instances if x.currentInstance is defined and x.currentInstance and ns.c is none %}{% set ns.c = x %}{% endfor %}/usr/sap/{{ ns.sid }}/SYS/global/sapcontrol/{% if ns.c is not none %}{% set c = ns.c %}{{ c.startPriority | default("") }}_{{ c.httpPort | default(0) }}_{{ c.httpsPort | default(0) }}_{{ c.features | default("") }}_{{ {"SAPControl-GRAY": 1, "SAPControl-GREEN": 2, "SAPControl-YELLOW": 3, "SAPControl-RED": 4}[c.dispstatus | default("")] | default(0) }}_{{ ("0" ~ c.instanceNr | default(0))[-2:] }}_{{ c.hostname | default("") }}{% else %}.barbecue-{{ extra.item.name }}{% endif %}
+      {% import "lib/sapcontrol.j2" as sc %}{% set ns = namespace(sid="", c=none) %}{% for s in host.sap.systems %}{% for i in s.instances if i.name == extra.item.name %}{% set ns.sid = s.sid %}{% endfor %}{% endfor %}{% for x in extra.item.system_instances if x.currentInstance is defined and x.currentInstance and ns.c is none %}{% set ns.c = x %}{% endfor %}/usr/sap/{{ ns.sid }}/SYS/global/sapcontrol/{% if ns.c is not none %}{% set c = ns.c %}{{ c.startPriority | default("") }}_{{ c.httpPort | default(0) }}_{{ c.httpsPort | default(0) }}_{{ c.features | default("") }}_{{ {"SAPControl-GRAY": 1, "SAPControl-GREEN": 2, "SAPControl-YELLOW": 3, "SAPControl-RED": 4}[(sc.status(model, ns.sid, c) | trim | split(" ") | list)[0]] | default(0) }}_{{ ("0" ~ c.instanceNr | default(0))[-2:] }}_{{ c.hostname | default("") }}{% else %}.barbecue-{{ extra.item.name }}{% endif %}
     template: files/sapcontrol_instance.j2
   - id: sap-default-profile
     path: "/usr/sap/{{ host.sap.hana.sid }}/SYS/profile/DEFAULT.PFL"

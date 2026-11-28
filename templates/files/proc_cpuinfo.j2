@@ -1,5 +1,7 @@
-{#- SPDX-FileCopyrightText: SUSE LLC -#}
-{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
 {# The fake /proc/cpuinfo of `host.hardware`. gopsutil v3.21.11 (agent v3.2.0) counts the
    `processor` lines (cpu.Counts), and the agent takes the `physical id` of the last block plus
    one as the socket count (getCPUSocketCount over cpu.Info). The last block carries

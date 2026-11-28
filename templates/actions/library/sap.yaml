@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# A SAPControl start or stop on imported instances (the SOAP rules of rules/operations.yaml).
+# It adds command `id` to `sap_control.commands`: the instances of system `sid` whose keys
+# `<hostname>/<nr>` are in `select` (separated by spaces) move toward `target`. The templates
+# read the commands (lib/sapcontrol.j2). The change shows step by step, driven by the next
+# GetProcessList calls on the host of the call, as a real instance takes a while: nothing at
+# first, YELLOW after the first call, the target after the second one. The agent polls
+# GetProcessList while it waits for an instance, and its discovery calls it every 10 s for
+# each instance of the host. `seq` is the id of the last command.
+sap-control-command:
+  - increment: { path: sap_control.seq, by: 1 }
+  - append:
+      path: sap_control.commands
+      value:
+        id: "{{ params.id }}"
+        sid: "{{ params.sid }}"
+        select: "{{ params.select | split(' ') | reject('equalto', '') | list }}"
+        target: "{{ params.target }}"
+        step: requested
+  - set: { path: "sap_control.commands[id={{ params.id }}].step", value: changing }
+    after: { calls: 1, rule: get-process-list-imported }
+  - set: { path: "sap_control.commands[id={{ params.id }}].step", value: done }
+    after: { calls: 2, rule: get-process-list-imported }

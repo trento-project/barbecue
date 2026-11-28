@@ -1,5 +1,7 @@
-{#- SPDX-FileCopyrightText: SUSE LLC -#}
-{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
 {# The instance's own `ha_failover_config` (sap.instances), else the one of the host
    (`sap.ha_failover_config`, an imported ASCS or ERS instance). #}
 {% set i = host.sap.instances | default([]) | selectattr("number", "equalto", extra.instance) | first %}
