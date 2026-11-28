@@ -7,6 +7,7 @@ pub mod actions;
 pub mod agent;
 pub mod api;
 pub mod crypt;
+pub mod deferred;
 pub mod identity;
 pub mod model;
 pub mod patch;

@@ -168,7 +168,19 @@ async fn soap_call(
 ) -> ApiResult<Response> {
     let xml = String::from_utf8_lossy(&body);
     let xml_type = [(header::CONTENT_TYPE, "text/xml; charset=utf-8")];
-    Ok(match c.soap(&host, &instance, &xml).await? {
+    let outcome = match c.soap(&host, &instance, &xml).await {
+        // A body that is not a SOAP request gets the fault, as from SAPControl.
+        Err(ApiError::BadRequest(error)) => {
+            return Ok((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                xml_type,
+                soap::fault(&format!("barbecue: cannot read the SOAP request: {error}")),
+            )
+                .into_response());
+        }
+        outcome => outcome?,
+    };
+    Ok(match outcome {
         SoapOutcome::Response(envelope) => (xml_type, envelope).into_response(),
         SoapOutcome::NoRule(operation) => (
             StatusCode::INTERNAL_SERVER_ERROR,

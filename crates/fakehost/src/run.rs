@@ -8,6 +8,7 @@ use crate::supervise::Supervisor;
 use crate::{dbus, launch, metadata, net, shim, soap, sync};
 use anyhow::Result;
 use barbecue_core::api::HostInfo;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::signal::unix::{SignalKind, signal};
@@ -44,7 +45,8 @@ async fn main_loop() -> Result<()> {
 
     // `u64::MAX` is never a generation, so the controller answers at once.
     let first = retry("files", || sync::fetch(&ctl, u64::MAX)).await;
-    let _ = sync::write_all(&root, &first.files);
+    let mut created = BTreeSet::new();
+    let _ = sync::write_all(&root, &first.files, &mut created);
     let mut generation = first.generation;
     let mut identity = first.identity_generation;
     println!(
@@ -75,8 +77,12 @@ async fn main_loop() -> Result<()> {
         bus_up_again = Some(ups);
     }
 
-    // The fake /proc files come with the first sync, so the launch follows it.
-    let agent = Supervisor::spawn_with(agent_bin, agent_launch(&info, &root));
+    // The fake /proc files come with the first sync, so the launch follows it. A host can
+    // start with its agent stopped, for example in the middle of a reboot.
+    if !first.agent_running {
+        println!("[fakehost] agent.running is false, the agent stays stopped");
+    }
+    let agent = Supervisor::spawn_with(agent_bin, agent_launch(&info, &root), first.agent_running);
     let mut term = signal(SignalKind::terminate())?;
     let mut failures = 0u32;
     loop {
@@ -92,9 +98,10 @@ async fn main_loop() -> Result<()> {
                 Ok(files) => {
                     failures = 0;
                     // Any returned generation is current, also a lower one after a controller restart.
-                    let _ = sync::write_all(&root, &files.files);
+                    let _ = sync::write_all(&root, &files.files, &mut created);
                     generation = files.generation;
                     net::sync(&ctl, &mut addresses, &mut network_error).await;
+                    agent.set_running(files.agent_running);
                     if files.identity_generation != identity {
                         identity = files.identity_generation;
                         // A reset can bring other launch settings, such as another agent ID.

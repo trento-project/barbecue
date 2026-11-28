@@ -119,17 +119,23 @@ impl Scope {
         }
     }
 
-    fn target_id(&self, target: &Target) -> Result<(OperationTarget, String, String), Fail> {
+    /// The web target of an operation, and the key that remembers its operation ID.
+    fn target_id(&self, target: &Target) -> Result<(OperationTarget, String), Fail> {
         match target {
             Target::Cluster(name) => Ok((
-                OperationTarget::Cluster,
-                self.cluster_id(name),
+                OperationTarget::Cluster(self.cluster_id(name)),
                 format!("cluster:{name}"),
             )),
             Target::Host(name) => Ok((
-                OperationTarget::Host,
-                self.host_id(name)?.to_string(),
+                OperationTarget::Host(self.host_id(name)?.to_string()),
                 format!("host:{name}"),
+            )),
+            Target::ClusterHost { cluster, host } => Ok((
+                OperationTarget::ClusterHost {
+                    cluster: self.cluster_id(cluster),
+                    host: self.host_id(host)?.to_string(),
+                },
+                format!("cluster:{cluster}/host:{host}"),
             )),
         }
     }
@@ -371,16 +377,16 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
             target,
             params,
         } => {
-            let (kind, id, key) = scope.target_id(target)?;
+            let (web_target, key) = scope.target_id(target)?;
             let operation_id = io(env
                 .trento()?
-                .request_operation(kind, &id, operation, params)
+                .request_operation(&web_target, operation, params)
                 .await)?;
             scope.operations().insert(key, operation_id);
             Ok(())
         }
         Step::Operation { target, result } => {
-            let (_, _, key) = scope.target_id(target)?;
+            let (_, key) = scope.target_id(target)?;
             let id = scope
                 .operations()
                 .get(&key)

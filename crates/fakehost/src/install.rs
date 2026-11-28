@@ -25,6 +25,10 @@ use std::path::Path;
 ///   `/usr/lib/barbecue/rpm.real` after its last package install.
 /// - `/usr/sap/hostctrl/exe/sapcontrol`: the agent only talks to the SAPControl socket, but SAP
 ///   tools and people call this path.
+/// - `shutdown`: internal/operations/operator/hostreboot_v1.go:127 and :133, by name. A real
+///   `shutdown` would reboot nothing in a container, and the rules keep the schedule in the
+///   model. `pgrep` and `test` in the same operator stay real: no shutdown process runs, and
+///   `test -f /run/systemd/shutdown/scheduled` reads the file that the rules write.
 /// - `/usr/bin/sudo`: gatherers/sudoers.go:171 (`sudo -l -U <user>`).
 /// - `/sbin/sysctl`: gatherers/sysctl.go:59 (`sysctl -a`). On a merged /usr this is
 ///   `/usr/sbin/sysctl`.
@@ -47,6 +51,8 @@ pub const SHIM_PATHS: &[&str] = &[
     "/usr/bin/rpm",
     "/usr/sap/hostctrl/exe/saphostctrl",
     "/usr/sap/hostctrl/exe/sapcontrol",
+    "/usr/sbin/shutdown",
+    "/usr/bin/shutdown",
     "/usr/bin/sudo",
     "/sbin/sysctl",
     "/usr/bin/df",

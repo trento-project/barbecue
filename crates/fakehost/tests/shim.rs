@@ -298,3 +298,22 @@ fn shim_rejects_https_controller() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("https is not supported"));
 }
+
+/// Agent v3.2.0 `hostreboot_v1.go` runs `shutdown` by name.
+#[test]
+fn install_shims_puts_shutdown_on_both_paths() {
+    let root = tempfile::tempdir().unwrap();
+    let st = Command::new(env!("CARGO_BIN_EXE_fakehost"))
+        .args(["install-shims", "--dir"])
+        .arg(root.path())
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let me = std::path::Path::new(env!("CARGO_BIN_EXE_fakehost"))
+        .canonicalize()
+        .unwrap();
+    for path in ["usr/sbin/shutdown", "usr/bin/shutdown"] {
+        let target = std::fs::read_link(root.path().join(path)).unwrap();
+        assert_eq!(target.canonicalize().unwrap(), me, "{path}");
+    }
+}

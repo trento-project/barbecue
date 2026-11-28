@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use state::{
-    ApiError, CollectRequest, Controller, MetadataOutcome, MetadataRequest, SoapOutcome,
+    ApiError, CallFilter, CollectRequest, Controller, MetadataOutcome, MetadataRequest, SoapOutcome,
 };
 
 /// How long a files request waits for a change before it answers with the current files.
@@ -66,7 +66,9 @@ fn app(config: &Config) -> Result<axum::Router> {
     if config.token.is_none() {
         tracing::warn!("the API is unauthenticated: set --token or BARBECUE_TOKEN");
     }
-    Ok(routes::router(Arc::new(controller), config.token.clone()))
+    let controller = Arc::new(controller);
+    tokio::spawn(controller.clone().run_timers());
+    Ok(routes::router(controller, config.token.clone()))
 }
 
 /// Resolves on Ctrl-C or SIGTERM.

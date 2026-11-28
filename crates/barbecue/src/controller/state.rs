@@ -8,9 +8,10 @@ use crate::stack::compose::Subnet;
 use anyhow::{Context as _, Result};
 use barbecue_core::agent;
 use barbecue_core::api::{
-    AgentSettings, CallKind, CallRecord, CollectedPayload, ExecRequest, ExecResponse, HostFiles,
-    HostInfo, HostNetwork, StateView,
+    AgentSettings, CallKind, CallRecord, CollectedPayload, EffectFailure, ExecRequest,
+    ExecResponse, HostFiles, HostInfo, HostNetwork, StateView,
 };
+use barbecue_core::deferred::{self, Applied, Deferred, Failure, Pending};
 use barbecue_core::model::{Effect, MetadataRule, Patch, Scenario};
 use barbecue_core::patch;
 use barbecue_core::render::{RenderContext, Renderer};
@@ -19,11 +20,11 @@ use barbecue_core::surface::{Call, RenderError, World};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use tokio::sync::{RwLock, watch};
+use tokio::sync::{Notify, RwLock, watch};
 use tokio::time::Instant;
 
 pub const CALL_LOG_CAPACITY: usize = 10_000;
@@ -153,6 +154,7 @@ impl CallLog {
                     let name = match r.kind {
                         CallKind::Exec => "exec",
                         CallKind::Soap => "soap",
+                        CallKind::Effect => "effect",
                     };
                     k.eq_ignore_ascii_case(name)
                 })
@@ -176,7 +178,16 @@ struct Live {
     /// The last payload per host (or unknown agent ID) and discovery type.
     collected: BTreeMap<(String, String), CollectedPayload>,
     changed: watch::Sender<u64>,
+    /// The deferred effects that wait. Their time counts from `started`.
+    pending: Pending,
+    started: Instant,
+    /// The latest deferred effects that did not apply, at most `EFFECT_FAILURES_KEPT`.
+    effect_failures: VecDeque<EffectFailure>,
 }
+
+/// How many failed deferred effects `GET /v1/state` keeps. The call log has them all, until
+/// its own capacity.
+const EFFECT_FAILURES_KEPT: usize = 50;
 
 /// The shared controller. One lock guards the live state, so the effects of one request
 /// apply as a unit before its response is built.
@@ -189,6 +200,8 @@ pub struct Controller {
     subnet: Option<Subnet>,
     /// The last `after` each host sent on the files long poll, by host name.
     synced: Mutex<BTreeMap<String, u64>>,
+    /// Wakes `run_timers` when a deferred effect may have changed the next due time.
+    timers: Notify,
 }
 
 fn load(
@@ -277,6 +290,9 @@ impl Controller {
             calls: CallLog::new(CALL_LOG_CAPACITY),
             collected: BTreeMap::new(),
             changed: changed.clone(),
+            pending: Pending::default(),
+            started: Instant::now(),
+            effect_failures: VecDeque::new(),
         };
         Ok(Controller {
             live: RwLock::new(live),
@@ -286,7 +302,29 @@ impl Controller {
             long_poll,
             subnet,
             synced: Mutex::new(BTreeMap::new()),
+            timers: Notify::new(),
         })
+    }
+
+    /// Applies the deferred effects that wait for time, when their time comes. Runs until the
+    /// controller is dropped; `serve` and `run` start it.
+    pub async fn run_timers(self: Arc<Self>) {
+        loop {
+            let next = {
+                let live = self.live.read().await;
+                live.pending
+                    .next_due()
+                    .and_then(|due| live.started.checked_add(due))
+            };
+            match next {
+                Some(at) => tokio::select! {
+                    () = tokio::time::sleep_until(at) => {}
+                    () = self.timers.notified() => {}
+                },
+                None => self.timers.notified().await,
+            }
+            self.live.write().await.tick();
+        }
     }
 
     pub async fn state(&self) -> StateView {
@@ -295,13 +333,27 @@ impl Controller {
 
     pub async fn action(&self, name: &str) -> Result<StateView, ApiError> {
         let mut live = self.live.write().await;
-        let patches = live
+        let staged = live
             .scenario
-            .action_patches(name, &live.model)
+            .action_staged(name, &live.model)
             .map_err(|e| ApiError::BadRequest(format!("action {name}: {e:#}")))?
             .ok_or_else(|| ApiError::NotFound(format!("no action named {name:?}")))?;
-        live.apply_patches(&patches)
+        live.apply_patches(&staged.now)
             .map_err(|e| ApiError::BadRequest(format!("action {name}: {e:#}")))?;
+        let now = live.now();
+        for (after, work) in staged.later {
+            let source = format!("action {name}");
+            let deferred = Deferred {
+                source,
+                host: None,
+                after,
+                work,
+            };
+            if let Err(refused) = live.pending.schedule(deferred, now) {
+                live.record_failure(refused);
+            }
+        }
+        self.timers.notify_one();
         Ok(live.view())
     }
 
@@ -330,6 +382,8 @@ impl Controller {
         live.renderer = renderer;
         live.salt = salt;
         live.counters.clear();
+        live.pending.clear();
+        live.effect_failures.clear();
         // The hosts take new agent IDs, so the payloads of the old ones say nothing.
         live.collected.clear();
         live.identity_generation += 1;
@@ -413,7 +467,9 @@ impl Controller {
     }
 
     pub async fn exec(&self, host: &str, request: ExecRequest) -> Result<ExecResponse, ApiError> {
-        self.live.write().await.exec(host, request)
+        let response = self.live.write().await.exec(host, request);
+        self.timers.notify_one();
+        response
     }
 
     pub async fn soap(
@@ -422,7 +478,9 @@ impl Controller {
         instance: &str,
         xml: &str,
     ) -> Result<SoapOutcome, ApiError> {
-        self.live.write().await.soap(host, instance, xml)
+        let outcome = self.live.write().await.soap(host, instance, xml);
+        self.timers.notify_one();
+        outcome
     }
 
     pub async fn agent_config(&self, host: &str) -> Result<String, ApiError> {
@@ -560,7 +618,58 @@ impl Live {
             salt: self.salt.clone(),
             generation: self.generation,
             model: self.model.clone(),
+            pending: self.pending.view(self.now()),
+            effect_failures: self.effect_failures.iter().cloned().collect(),
         }
+    }
+
+    /// The time of the deferred effects.
+    fn now(&self) -> Duration {
+        Instant::now().saturating_duration_since(self.started)
+    }
+
+    /// Applies the deferred effects whose time has come.
+    fn tick(&mut self) {
+        let now = self.now();
+        let world = World {
+            rules: &self.scenario.rules,
+            renderer: &self.renderer,
+            library: &self.scenario.library,
+            model: &self.model,
+            counters: &self.counters,
+        };
+        let applied = deferred::tick(&mut self.pending, &world, now);
+        self.take(applied);
+    }
+
+    /// Keeps the model of applied effects and records the deferred effects that did not
+    /// apply: in the log, in the call log (as unmatched) and in `GET /v1/state`.
+    fn take(&mut self, applied: Applied) {
+        for failure in applied.errors {
+            self.record_failure(failure);
+        }
+        if let Some(model) = applied.model {
+            self.model = model;
+            self.bump();
+        }
+    }
+
+    fn record_failure(&mut self, failure: Failure) {
+        tracing::warn!("{failure}");
+        let host = failure.host.clone().unwrap_or_default();
+        self.calls
+            .push(&host, CallKind::Effect, failure.to_string(), None, None);
+        if self.effect_failures.len() == EFFECT_FAILURES_KEPT {
+            self.effect_failures.pop_front();
+        }
+        self.effect_failures.push_back(EffectFailure {
+            at: OffsetDateTime::now_utc()
+                .format(&Rfc3339)
+                .unwrap_or_default(),
+            source: failure.source,
+            host: failure.host,
+            error: failure.error,
+        });
     }
 
     /// Applies all patches or none.
@@ -651,12 +760,17 @@ impl Live {
     }
 
     fn files(&self, host: &str) -> Result<HostFiles, ApiError> {
-        self.host_object(host)?;
+        let agent_running = self
+            .host_object(host)?
+            .pointer("/agent/running")
+            .and_then(Value::as_bool)
+            != Some(false);
         let files = self.world().files(host).map_err(ApiError::from)?;
         Ok(HostFiles {
             generation: self.generation,
             identity_generation: self.identity_generation,
             files,
+            agent_running,
         })
     }
 
@@ -726,7 +840,7 @@ impl Live {
                     user: request.user.as_deref(),
                     stdin: request.stdin.as_deref(),
                 };
-                self.finish(host, &call, &rule.effects, &rule.counters)
+                self.finish(host, &rule.id, &call, &rule.effects, &rule.counters)
                     .inspect_err(|_| {
                         self.calls.push(
                             host,
@@ -792,37 +906,45 @@ impl Live {
             .map_err(ApiError::from)
     }
 
-    /// Applies the effects of a rule as a unit, then increments its counters.
+    /// Applies the effects of the rule that answered as a unit and defers the ones with
+    /// `after`, counts the call for the deferred effects that wait for it, then increments
+    /// the counters of the rule.
     fn finish(
         &mut self,
         host: &str,
+        rule: &str,
         call: &Call,
         effects: &[Effect],
         counters: &[String],
     ) -> Result<(), ApiError> {
-        let changed = self
-            .world()
-            .apply_effects(host, call, effects)
-            .map_err(|e| ApiError::Internal(format!("applying an effect: {e:#}")))?;
+        let now = self.now();
+        let world = World {
+            rules: &self.scenario.rules,
+            renderer: &self.renderer,
+            library: &self.scenario.library,
+            model: &self.model,
+            counters: &self.counters,
+        };
+        let applied =
+            deferred::after_call(&mut self.pending, &world, host, rule, call, effects, now)
+                .map_err(|e| ApiError::Internal(format!("applying an effect: {e:#}")))?;
         for name in counters {
             *self.counters.entry(name.clone()).or_insert(0) += 1;
         }
         // Counters alone do not change the generation, so polling commands do not wake
         // the file long-polls.
-        if let Some(model) = changed {
-            self.model = model;
-            self.bump();
-        }
+        self.take(applied);
         Ok(())
     }
 
     fn soap(&mut self, host: &str, instance: &str, xml: &str) -> Result<SoapOutcome, ApiError> {
         self.host_object(host)?;
-        let operation = soap::operation(xml).map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
+        let (operation, request) =
+            soap::request(xml).map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
         let summary = format!("{instance} {operation}");
         let found = self
             .world()
-            .find_soap(host, instance, &operation)
+            .find_soap_request(host, instance, &operation, &request)
             .map(|rule| rule.cloned());
         let rule = match found {
             Ok(rule) => rule,
@@ -835,7 +957,9 @@ impl Live {
             self.calls.push(host, CallKind::Soap, summary, None, None);
             return Ok(SoapOutcome::NoRule(operation));
         };
-        let rendered = self.world().soap(&rule, host, instance, &operation);
+        let rendered = self
+            .world()
+            .soap_request(&rule, host, instance, &operation, &request);
         let element = match rendered {
             Ok(element) => element,
             Err(e) => {
@@ -847,8 +971,9 @@ impl Live {
         let call = Call::Soap {
             instance,
             operation: &operation,
+            request: &request,
         };
-        self.finish(host, &call, &rule.effects, &[])?;
+        self.finish(host, &rule.id, &call, &rule.effects, &[])?;
         self.calls
             .push(host, CallKind::Soap, summary, Some(rule.id), None);
         Ok(SoapOutcome::Response(soap::envelope(&element)))

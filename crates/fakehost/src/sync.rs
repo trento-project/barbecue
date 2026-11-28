@@ -7,6 +7,7 @@ use crate::ctl::{Ctl, under};
 use anyhow::{Context, Result};
 use barbecue_core::api::{HostFiles, RenderedFile};
 use base64::Engine;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -30,11 +31,38 @@ pub async fn fetch(ctl: &Ctl, after: u64) -> Result<HostFiles> {
 /// resolve through the `/etc/passwd` and `/etc/group` under `root` after the whole batch is
 /// written, so a batch can bring its own accounts. A failing file is reported and the rest
 /// still get written. The messages are also the return value.
-pub fn write_all(root: &Path, files: &[RenderedFile]) -> Vec<String> {
+///
+/// `created` holds the paths that fakehost created: they did not exist before their first
+/// write. Such a file goes away when `files` no longer lists it, as a scheduled shutdown does
+/// after the reboot. A file that was there before, such as the image's `/etc/passwd`, stays.
+/// A file that cannot be removed, for example a bind mount, is reported and stays.
+pub fn write_all(
+    root: &Path,
+    files: &[RenderedFile],
+    created: &mut BTreeSet<String>,
+) -> Vec<String> {
     let mut errors = Vec::new();
+    let listed: BTreeSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    created.retain(|path| {
+        if listed.contains(path.as_str()) {
+            return true;
+        }
+        match fs::remove_file(under(root, path)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => errors.push(format!("cannot remove {path}: {e}")),
+        }
+        false
+    });
     for file in files {
-        if let Err(e) = write_rendered(root, file) {
-            errors.push(format!("cannot write {}: {e:#}", file.path));
+        let new =
+            !created.contains(&file.path) && fs::symlink_metadata(under(root, &file.path)).is_err();
+        match write_rendered(root, file) {
+            Ok(()) if new => {
+                created.insert(file.path.clone());
+            }
+            Ok(()) => {}
+            Err(e) => errors.push(format!("cannot write {}: {e:#}", file.path)),
         }
     }
     for file in files {
@@ -258,6 +286,7 @@ mod tests {
                 rendered("/etc/shadow", "hacluster:!:20000:0:99999:7:::\n"),
                 rendered("/etc/hosts", "127.0.0.1\tlocalhost\n"),
             ],
+            &mut BTreeSet::new(),
         );
         assert!(errors.is_empty(), "{errors:?}");
         let read = |path: &str| fs::read_to_string(root.path().join(path)).unwrap();
@@ -303,7 +332,7 @@ mod tests {
                 group: None,
             },
         ];
-        let errors = write_all(root.path(), &batch);
+        let errors = write_all(root.path(), &batch, &mut BTreeSet::new());
         let owned = fs::metadata(root.path().join("owned")).unwrap();
         assert_eq!((owned.uid(), owned.gid()), (me.uid(), me.gid()));
         assert_eq!(owned.mode() & 0o7777, 0o640);
@@ -316,5 +345,39 @@ mod tests {
             root.path().join("ghost").exists(),
             "the content is written all the same"
         );
+    }
+
+    /// A file that the controller stops listing goes away when fakehost created it, such as a
+    /// scheduled shutdown. A file that was there before its first write, such as the image's
+    /// /etc/passwd, stays: removing it would break the host.
+    #[test]
+    fn write_all_removes_only_the_unlisted_files_that_it_created() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("etc")).unwrap();
+        fs::write(
+            root.path().join("etc/passwd"),
+            "root:x:0:0::/root:/bin/sh\n",
+        )
+        .unwrap();
+        let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+        let rendered = |path: &str| RenderedFile {
+            path: path.into(),
+            content_b64: b64("x:x:1:1::/:/bin/sh\n"),
+            mode: 0o644,
+            owner: None,
+            group: None,
+        };
+        let mut created = BTreeSet::new();
+        let batch = [
+            rendered("/run/systemd/shutdown/scheduled"),
+            rendered("/etc/passwd"),
+        ];
+        assert!(write_all(root.path(), &batch, &mut created).is_empty());
+        let scheduled = root.path().join("run/systemd/shutdown/scheduled");
+        assert!(scheduled.exists());
+        assert!(write_all(root.path(), &batch, &mut created).is_empty());
+        assert!(write_all(root.path(), &[], &mut created).is_empty());
+        assert!(!scheduled.exists());
+        assert!(root.path().join("etc/passwd").exists());
     }
 }

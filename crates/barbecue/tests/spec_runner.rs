@@ -421,6 +421,37 @@ async fn operations_are_requested_on_the_target_and_read_from_wanda() {
     assert_eq!(report.exit_code(), 1);
 }
 
+/// Pacemaker enable and disable and the cluster start and stop of a host run on one host of a
+/// cluster: `POST /api/v1/clusters/:id/hosts/:host_id/operations/<operation>` (web 3.2.0
+/// router, `ClusterHostOperations`).
+#[tokio::test]
+async fn cluster_host_operations_post_to_the_host_of_the_cluster() {
+    let mock = Mock::start().await;
+    mock.set_operation_result("updated");
+    let agent = agent_id(&machine_id("cluster-host-spec", "node02"));
+    let cluster = web_cluster_id(&authkey("cluster-host-spec", "hana_cluster"));
+    let text = spec(
+        "Cluster host spec",
+        TWO_HOSTS_UP,
+        "  - request_operation: { operation: cluster_host_stop, target: { cluster: hana_cluster, host: node02 } }\n",
+        "  - operation: { target: { cluster: hana_cluster, host: node02 }, result: updated, within: 1s, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    assert_eq!(
+        mock.web_posts()[0],
+        (
+            format!("/api/v1/clusters/{cluster}/hosts/{agent}/operations/cluster_host_stop"),
+            json!({})
+        )
+    );
+    let err = Spec::parse(
+        "name: x\nscenario: s\nwhen:\n  - request_operation: { operation: reboot, target: {} }\n",
+    )
+    .unwrap_err();
+    assert!(format!("{err:#}").contains("target needs"), "{err:#}");
+}
+
 #[tokio::test]
 async fn agent_calls_and_unmatched_calls_come_from_the_controller() {
     let mock = Mock::start().await;

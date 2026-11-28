@@ -9,11 +9,15 @@ commands:
     command: crm_mon
     args: { exact: ["-X", "--inactive"] }
     template: cluster/crm_mon.xml.j2
+  # IsHostOnline of the agent (internal/core/cluster/cmdclient.go) and its cluster discovery
+  # only need the exit code. A node whose crm_mon `online` is "false" has its cluster stack
+  # stopped: crm_mon cannot connect and exits 102. Only an explicit "false" counts.
   - id: crm-mon-once
     when: cluster is not none
     command: crm_mon
     args: { prefix: ["-1"] }
     template: cluster/crm_mon_text.j2
+    exit_code_expr: "102 if at(cluster.crm_mon, 'nodes.node[name=' ~ host.name ~ '].@online') == 'false' else 0"
   - id: cibadmin-query
     when: cluster is not none
     command: cibadmin

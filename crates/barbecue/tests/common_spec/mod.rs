@@ -118,6 +118,10 @@ impl Mock {
             .route("/api/v1/clusters/{id}/operations/{op}", post(web_operation))
             .route("/api/v1/hosts/{id}/operations/{op}", post(web_operation))
             .route(
+                "/api/v1/clusters/{id}/hosts/{host}/operations/{op}",
+                post(web_operation),
+            )
+            .route(
                 "/api/v2/checks/groups/{id}/executions/last",
                 get(last_execution),
             )
@@ -511,6 +515,8 @@ async fn reset(State(i): Shared, Json(body): Json<Value>) -> Json<StateView> {
                 "authkey_hex": hex(&authkey(&salt, "hana_cluster")),
             },
         }),
+        pending: Vec::new(),
+        effect_failures: Vec::new(),
     })
 }
 
@@ -540,6 +546,8 @@ async fn act(State(i): Shared, Path(name): Path<String>) -> Json<StateView> {
         salt: String::new(),
         generation: 9,
         model: json!({}),
+        pending: Vec::new(),
+        effect_failures: Vec::new(),
     })
 }
 
@@ -550,6 +558,8 @@ async fn patches(State(i): Shared, Json(_): Json<Value>) -> Json<StateView> {
         salt: String::new(),
         generation: 9,
         model: json!({}),
+        pending: Vec::new(),
+        effect_failures: Vec::new(),
     })
 }
 

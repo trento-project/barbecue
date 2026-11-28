@@ -3,6 +3,8 @@
 
 //! Wire types shared by the controller, the CLI and `fakehost`.
 
+use crate::deferred::Work;
+use crate::model::After;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -40,6 +42,14 @@ pub struct HostFiles {
     pub generation: u64,
     pub identity_generation: u64,
     pub files: Vec<RenderedFile>,
+    /// False when the model has `agent.running: false` for the host. fakehost then stops
+    /// the agent and keeps it stopped until the value is true again.
+    #[serde(default = "yes")]
+    pub agent_running: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -85,6 +95,9 @@ pub struct AgentLaunch {
 pub enum CallKind {
     Exec,
     Soap,
+    /// Not a call: a deferred effect that did not apply (see [`EffectFailure`]). It has no
+    /// rule, so it counts as unmatched.
+    Effect,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -104,6 +117,45 @@ pub struct StateView {
     pub salt: String,
     pub generation: u64,
     pub model: Value,
+    /// The deferred effects that wait, in the order they were deferred.
+    #[serde(default)]
+    pub pending: Vec<PendingEffect>,
+    /// The latest deferred effects that did not apply, oldest first. A reset clears them.
+    #[serde(default)]
+    pub effect_failures: Vec<EffectFailure>,
+}
+
+/// A deferred effect that did not apply: it failed when it was due.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EffectFailure {
+    /// When, RFC 3339 in UTC.
+    pub at: String,
+    /// What deferred it, as in [`PendingEffect::source`].
+    pub source: String,
+    /// The host of the call that deferred it. `None` for a named action.
+    pub host: Option<String>,
+    pub error: String,
+}
+
+/// A deferred effect that waits (see `barbecue_core::deferred`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PendingEffect {
+    /// What deferred it: `rule <id>` or `action <name>`, plus the library action.
+    pub source: String,
+    /// The host whose calls count. `None` counts calls on any host.
+    pub host: Option<String>,
+    /// The condition as written: `{"calls": 2, "rule": "<id>"}` or `{"seconds": 20}`.
+    pub after: After,
+    /// Calls still to come, for a condition on calls.
+    pub calls_left: Option<u64>,
+    /// Milliseconds still to wait, for a condition on time.
+    pub due_in_ms: Option<u64>,
+    /// Milliseconds until it expires, for a condition on calls (see
+    /// `barbecue_core::deferred::CALLS_EXPIRE_AFTER`).
+    #[serde(default)]
+    pub expires_in_ms: Option<u64>,
+    /// What applies: patches, a use of a library action, or one patch of a library action.
+    pub effect: Work,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
