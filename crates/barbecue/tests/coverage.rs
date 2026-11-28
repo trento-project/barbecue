@@ -979,11 +979,25 @@ fn a_report_names_its_catalog() {
 /// cluster. HANA instances do not count: no env reads them.
 #[test]
 fn the_application_instances_of_the_cluster_nodes_come_from_the_model() {
+    // An imported instance has the features of its row in GetSystemInstanceList whose host is
+    // its SAPLOCALHOST, as agent 3.2.0 detects the type (sapinstance.go detectType). A HANA
+    // instance may be named <SID><nr>, like HDC10 of hana-scale-up-cost-opt.
+    let imported = |name: &str, host: &str, features: &str| {
+        json!({"name": name,
+        "properties": [{"property": "SAPLOCALHOST", "propertytype": "Attribute", "value": host}],
+        "system_instances": [
+            {"hostname": "other", "instanceNr": 99, "features": "ABAP|GATEWAY"},
+            {"hostname": host, "instanceNr": 0, "features": features}
+        ]})
+    };
     let model = json!({
         "hosts": [
-            {"name": "nw1", "sap": {"systems": [{"sid": "NWD", "instances": [{"name": "ASCS00"}]}]}},
-            {"name": "nw2", "sap": {"systems": [{"sid": "NWD", "instances": [{"name": "ERS10"}, {"name": "HDB20"}]}]}},
-            {"name": "app", "sap": {"systems": [{"sid": "NWD", "instances": [{"name": "D01"}]}]}},
+            {"name": "nw1", "sap": {"systems": [{"sid": "NWD", "instances": [imported("ASCS00", "sapnwdas", "MESSAGESERVER|ENQUE")]}]}},
+            {"name": "nw2", "sap": {"systems": [
+                {"sid": "NWD", "instances": [imported("ERS10", "sapnwder", "ENQREP"), imported("HDB20", "nw2", "HDB|HDB_WORKER")]},
+                {"sid": "QAS", "instances": [imported("QAS30", "nw2", "HDB|HDB_WORKER")]}
+            ]}},
+            {"name": "app", "sap": {"systems": [{"sid": "NWD", "instances": [imported("D01", "sapnwdpas", "ABAP|GATEWAY|ICMAN|IGS")]}]}},
             {"name": "hana", "sap": {"instances": [{"sid": "PRD", "number": "00", "features": "HDB|HDB_WORKER"}]}},
             {"name": "ha2", "sap": {"instances": [{"sid": "HA1", "number": "01", "features": "MESSAGESERVER|ENQUE"}]}}
         ],
@@ -1092,4 +1106,9 @@ fn the_landscapes_wait_for_their_ascs_and_ers_instances() {
         ])
     );
     assert!(expected_app_instances(&load("scenarios/hana-scale-up")).is_empty());
+    // CI run 46187459187: the HANA instances HDC10 and HDC20 of the cost-optimized landscape
+    // are not named HDB, and web never lists them as application instances.
+    assert!(
+        expected_app_instances(&load("scenarios/photofinish/hana-scale-up-cost-opt")).is_empty()
+    );
 }

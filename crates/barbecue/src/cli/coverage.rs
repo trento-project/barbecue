@@ -149,11 +149,17 @@ pub struct Report {
     pub envs: BTreeMap<String, Vec<Env>>,
 }
 
-/// The application instances (not HANA) that the model puts on the nodes of its clusters, as
-/// `(sid, instance number)` by host: the instances of an imported host (`sap.systems`, an
-/// instance name not starting with HDB) and of a hand-made one (`sap.instances`, features
-/// without HDB). Web gives an ASCS/ERS cluster its ENSA version from the SAP systems with an
-/// application instance on its nodes, and those register from other payloads than the cluster.
+/// The application instances that the model puts on the nodes of its clusters, as `(sid,
+/// instance number)` by host. Web gives an ASCS/ERS cluster its ENSA version from the SAP
+/// systems with an application instance on its nodes, and those register from other payloads
+/// than the cluster.
+///
+/// An instance is an application instance when its features match those of agent 3.2.0
+/// (`sapinstance.go` detectType: MESSAGESERVER, ENQREP, ABAP, J2EE). A HANA instance has HDB in
+/// its features, whatever its name (HDC10 of hana-scale-up-cost-opt), and web lists it as a
+/// database instance. The features of an imported instance are those of its row in
+/// GetSystemInstanceList whose host is its SAPLOCALHOST property, else of the row with its
+/// number. A hand-made instance (`sap.instances`) has its `features`.
 pub fn expected_app_instances(model: &Value) -> BTreeMap<String, Vec<(String, String)>> {
     let nodes = clustered_hosts(model);
     let mut out = BTreeMap::new();
@@ -166,39 +172,38 @@ pub fn expected_app_instances(model: &Value) -> BTreeMap<String, Vec<(String, St
         let Some(name) = text(host, "name").filter(|n| nodes.contains(*n)) else {
             continue;
         };
-        let list = |key: &str| -> Vec<&Value> {
-            host.pointer(&format!("/sap/{key}"))
+        let list = |value: &'_ Value, key: &str| -> Vec<Value> {
+            value
+                .get(key)
                 .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .collect()
+                .cloned()
+                .unwrap_or_default()
         };
+        let sap = host.get("sap").cloned().unwrap_or(Value::Null);
         let mut found: Vec<(String, String)> = Vec::new();
-        for system in list("systems") {
-            let Some(sid) = text(system, "sid") else {
+        for system in list(&sap, "systems") {
+            let Some(sid) = text(&system, "sid") else {
                 continue;
             };
-            for instance in system
-                .get("instances")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let Some(instance_name) = text(instance, "name") else {
+            for instance in list(&system, "instances") {
+                let Some(instance_name) = text(&instance, "name") else {
                     continue;
                 };
-                if instance_name.starts_with("HDB") || instance_name.len() < 2 {
+                if instance_name.len() < 2 {
                     continue;
                 }
                 let number = &instance_name[instance_name.len() - 2..];
-                found.push((sid.to_string(), number.to_string()));
+                if is_application(imported_features(&instance, number).as_deref()) {
+                    found.push((sid.to_string(), number.to_string()));
+                }
             }
         }
-        for instance in list("instances") {
-            let hana = text(instance, "features").is_some_and(|f| f.contains("HDB"));
-            if let (false, Some(sid), Some(number)) =
-                (hana, text(instance, "sid"), text(instance, "number"))
-            {
+        for instance in list(&sap, "instances") {
+            if let (true, Some(sid), Some(number)) = (
+                is_application(text(&instance, "features")),
+                text(&instance, "sid"),
+                text(&instance, "number"),
+            ) {
                 found.push((sid.to_string(), number.to_string()));
             }
         }
@@ -207,6 +212,51 @@ pub fn expected_app_instances(model: &Value) -> BTreeMap<String, Vec<(String, St
         }
     }
     out
+}
+
+/// The features of an imported instance: the GetSystemInstanceList row on its SAPLOCALHOST,
+/// else the row with its number.
+fn imported_features(instance: &Value, number: &str) -> Option<String> {
+    let rows: Vec<&Value> = instance
+        .get("system_instances")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .collect();
+    let localhost = instance
+        .get("properties")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|p| text(p, "property") == Some("SAPLOCALHOST"))
+        .and_then(|p| text(p, "value"));
+    let by_host = localhost.and_then(|h| rows.iter().find(|r| text(r, "hostname") == Some(h)));
+    let by_number = || {
+        rows.iter().find(|r| {
+            r.get("instanceNr")
+                .map(|n| match n {
+                    Value::Number(n) => format!("{n:0>2}"),
+                    other => other.as_str().unwrap_or_default().to_string(),
+                })
+                .is_some_and(|n| n == number)
+        })
+    };
+    by_host
+        .or_else(by_number)
+        .and_then(|r| text(r, "features"))
+        .map(str::to_string)
+}
+
+/// Agent 3.2.0 `applicationFeatures`, checked after `databaseFeatures` (HDB), as detectType
+/// does: a HANA instance is never an application instance.
+fn is_application(features: Option<&str>) -> bool {
+    let Some(features) = features else {
+        return false;
+    };
+    !features.contains("HDB")
+        && ["MESSAGESERVER", "ENQREP", "ABAP", "J2EE"]
+            .iter()
+            .any(|f| features.contains(f))
 }
 
 /// The instances of `expected` that web does not list yet as application instances on that
