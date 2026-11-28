@@ -11,9 +11,15 @@
 //! no fact, the agent exits 0 and logs "No value gathered". That is not a covered fact: it
 //! has its own column and counts against the check like an error.
 //!
-//! Exit codes: 0 when every check has a host with zero gathering errors and zero facts
-//! without value, 1 when some check has none, 2 for a setup error (catalog, stack,
-//! controller or docker).
+//! On a stack with a Trento server, each row also says whether the check applies to the
+//! host: the env that web 3.2.0 gives wanda for the host's cluster and for the host itself,
+//! matched like wanda 2.2.0 does. A check counts only where it applies, and a check that
+//! applies to no host is listed apart. `--merge` prints the union of saved `--json` reports
+//! of several landscapes.
+//!
+//! Exit codes: 0 when every check that applies has a host where it applies with zero
+//! gathering errors and zero facts without value, 1 when some check has none, 2 for a setup
+//! error (catalog, stack, controller, web, docker or a report file).
 
 use super::{ProjectArg, print_json, progress};
 use crate::stack::StackDir;
@@ -38,13 +44,17 @@ pub struct CoverageArgs {
     /// A folder of check files, for example `checks/` of trento-project/checks.
     #[arg(
         long,
-        required_unless_present = "checks_image",
-        conflicts_with = "checks_image"
+        required_unless_present_any = ["checks_image", "merge"],
+        conflicts_with_all = ["checks_image", "merge"]
     )]
     pub checks: Option<PathBuf>,
     /// A trento-checks image. The catalog comes from its /virtualroot/usr/share/trento/checks.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "merge")]
     pub checks_image: Option<String>,
+    /// Saved `--json` reports of several landscapes: print their union, without a stack. A
+    /// check is covered when one landscape has a clean host where the check applies.
+    #[arg(long, num_args = 1..)]
+    pub merge: Vec<PathBuf>,
     /// Print the matrix as JSON.
     #[arg(long)]
     pub json: bool,
@@ -83,10 +93,14 @@ pub trait Gatherer: Sync {
     fn gather(&self, host: &str, gatherer: &str, argument: Option<&str>) -> Result<Outcome>;
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Row {
     pub check: String,
     pub host: String,
+    /// Whether the check applies to the host, see [`applies`]. `None` when the environments
+    /// are unknown (a stack without a Trento server).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applies: Option<bool>,
     /// The gatherers of the check, each once, in fact order.
     pub gatherers: Vec<String>,
     pub facts_ok: usize,
@@ -96,25 +110,47 @@ pub struct Row {
     pub first_error: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Report {
+    /// The name of the scenario of the stack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landscape: Option<String>,
     pub rows: Vec<Row>,
     pub checks: usize,
     /// Checks with zero gathering errors and zero facts without value on at least one host.
     pub covered: usize,
     /// The other checks.
     pub uncovered: Vec<String>,
+    /// The checks that apply to no host of the stack.
+    #[serde(default)]
+    pub not_applicable: Vec<String>,
 }
 
 impl Report {
     pub fn exit_code(&self) -> i32 {
-        if self.covered == self.checks { 0 } else { 1 }
+        if self.covered + self.not_applicable.len() == self.checks {
+            0
+        } else {
+            1
+        }
     }
 
     pub fn summary(&self) -> String {
+        if self.rows.iter().all(|r| r.applies.is_none()) {
+            return format!(
+                "{} of {} checks have a host with zero gathering errors and zero facts without value",
+                self.covered, self.checks
+            );
+        }
+        let applicable = self.checks - self.not_applicable.len();
+        let none = match self.not_applicable.len() {
+            1 => "1 check applies to no host".to_string(),
+            n => format!("{n} checks apply to no host"),
+        };
         format!(
-            "{} of {} checks have a host with zero gathering errors and zero facts without value",
-            self.covered, self.checks
+            "{} of {applicable} checks that apply here have a host where they apply with zero \
+             gathering errors and zero facts without value. {none}",
+            self.covered
         )
     }
 
@@ -123,21 +159,28 @@ impl Report {
         let header = [
             "CHECK",
             "HOST",
+            "APPLIES",
             "GATHERERS",
             "OK",
             "ERRORS",
             "NO VALUE",
             "FIRST ERROR",
         ];
-        let mut lines: Vec<[String; 7]> = vec![header.map(String::from)];
+        let mut lines: Vec<[String; 8]> = vec![header.map(String::from)];
         for row in &self.rows {
             let mut error = row.first_error.clone().unwrap_or_default();
             if error.chars().count() > TEXT_ERROR_WIDTH {
                 error = error.chars().take(TEXT_ERROR_WIDTH - 3).collect::<String>() + "...";
             }
+            let applies = match row.applies {
+                Some(true) => "yes",
+                Some(false) => "no",
+                None => "-",
+            };
             lines.push([
                 row.check.clone(),
                 row.host.clone(),
+                applies.to_string(),
                 row.gatherers.join(","),
                 row.facts_ok.to_string(),
                 row.facts_with_errors.to_string(),
@@ -145,26 +188,319 @@ impl Report {
                 error,
             ]);
         }
-        let mut widths = [0; 7];
-        for line in &lines {
-            for (width, cell) in widths.iter_mut().zip(line) {
-                *width = (*width).max(cell.chars().count());
-            }
-        }
-        let mut out = String::new();
-        for line in &lines {
-            let cells: Vec<String> = line
-                .iter()
-                .zip(widths)
-                .map(|(cell, width)| format!("{cell:width$}"))
-                .collect();
-            out.push_str(cells.join("  ").trim_end());
-            out.push('\n');
-        }
+        let mut out = table(&lines);
         out.push_str(&self.summary());
         out.push('\n');
         out
     }
+}
+
+/// Columns padded to their widest cell, two spaces apart.
+fn table<const N: usize>(lines: &[[String; N]]) -> String {
+    let mut widths = [0; N];
+    for line in lines {
+        for (width, cell) in widths.iter_mut().zip(line) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    let mut out = String::new();
+    for line in lines {
+        let cells: Vec<String> = line
+            .iter()
+            .zip(widths)
+            .map(|(cell, width)| format!("{cell:width$}"))
+            .collect();
+        out.push_str(cells.join("  ").trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+/// The environment of one target: the keys that web 3.2.0 sends to wanda for an execution,
+/// plus `target_type`, which web adds when it lists the checks that a target can select.
+pub type Env = BTreeMap<String, String>;
+
+/// Whether a check applies to a target with this environment, like wanda 2.2.0
+/// (`Wanda.Catalog.match_metadata`): each key of the env must match the check's metadata of
+/// that key. A metadata key that is missing matches anything, a list matches when one of its
+/// items does, any other value when it equals the env value. Metadata keys that the env does
+/// not have do not matter.
+pub fn applies(check: &Check, env: &Env) -> bool {
+    env.iter()
+        .all(|(key, value)| match check.metadata.get(key) {
+            None | Some(Value::Null) => true,
+            Some(Value::Array(items)) => items.iter().any(|item| item.as_str() == Some(value)),
+            Some(other) => other.as_str() == Some(value.as_str()),
+        })
+}
+
+fn text<'v>(value: &'v Value, key: &str) -> Option<&'v str> {
+    value.get(key).and_then(Value::as_str)
+}
+
+/// The environments of each host, by host name, from the answers of web 3.2.0
+/// (`GET /api/v1/hosts`, `/api/v2/clusters`, `/api/v1/sap_systems`). A node of a cluster gets
+/// the env of its cluster first. Every host gets its host env: `target_type: host` with its
+/// `arch` and `provider` (web `HostExecutionEnv`).
+pub fn host_envs(
+    hosts: &[Value],
+    clusters: &[Value],
+    sap_systems: &[Value],
+) -> BTreeMap<String, Vec<Env>> {
+    let mut out = BTreeMap::new();
+    for host in hosts {
+        let Some(name) = text(host, "hostname") else {
+            continue;
+        };
+        let mut envs = Vec::new();
+        let cluster = text(host, "cluster_id")
+            .and_then(|id| clusters.iter().find(|c| text(c, "id") == Some(id)));
+        if let Some(cluster) = cluster {
+            envs.push(cluster_env(cluster, hosts, sap_systems));
+        }
+        let mut own = Env::from([("target_type".to_string(), "host".to_string())]);
+        for key in ["arch", "provider"] {
+            if let Some(value) = text(host, key) {
+                own.insert(key.to_string(), value.to_string());
+            }
+        }
+        envs.push(own);
+        out.insert(name.to_string(), envs);
+    }
+    out
+}
+
+/// The env of a cluster execution, as web 3.2.0 builds it
+/// (`Trento.Clusters.maybe_request_checks_execution`), plus `target_type: cluster`.
+fn cluster_env(cluster: &Value, hosts: &[Value], sap_systems: &[Value]) -> Env {
+    let kind = text(cluster, "type").unwrap_or("unknown");
+    let mut env = Env::new();
+    env.insert("target_type".into(), "cluster".into());
+    env.insert("cluster_type".into(), kind.into());
+    env.insert(
+        "provider".into(),
+        text(cluster, "provider").unwrap_or("unknown").into(),
+    );
+    let details = cluster.get("details").unwrap_or(&Value::Null);
+    let architecture = match text(details, "architecture_type") {
+        Some("angi") => "angi",
+        _ => "classic",
+    };
+    match kind {
+        "ascs_ers" => {
+            env.insert(
+                "ensa_version".into(),
+                ensa_version(cluster, hosts, sap_systems),
+            );
+            env.insert("filesystem_type".into(), filesystem_type(details).into());
+        }
+        "hana_scale_up" => {
+            env.insert("architecture_type".into(), architecture.into());
+            let scenario = text(details, "hana_scenario")
+                .filter(|s| matches!(*s, "performance_optimized" | "cost_optimized"))
+                .unwrap_or("unknown");
+            env.insert("hana_scenario".into(), scenario.into());
+        }
+        _ => {
+            env.insert("architecture_type".into(), architecture.into());
+        }
+    }
+    env
+}
+
+/// Web `get_filesystem_type`: every SAP system of the cluster with resource-based file
+/// systems, none of them, or anything else (also no SAP system).
+fn filesystem_type(details: &Value) -> &'static str {
+    let kinds: BTreeSet<Option<bool>> = details
+        .get("sap_systems")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|s| s.get("filesystem_resource_based").and_then(Value::as_bool))
+        .collect();
+    let kinds: Vec<Option<bool>> = kinds.into_iter().collect();
+    match kinds.as_slice() {
+        [Some(true)] => "resource_managed",
+        [Some(false)] => "simple_mount",
+        _ => "mixed_fs_types",
+    }
+}
+
+/// Web `get_cluster_ensa_version`: the ENSA versions of the SAP systems that have an
+/// application instance on a node of the cluster, with a SID and an instance number that the
+/// cluster holds. None: `unknown`. More than one: `mixed_versions`.
+fn ensa_version(cluster: &Value, hosts: &[Value], sap_systems: &[Value]) -> String {
+    let id = text(cluster, "id");
+    let host_ids: Vec<&str> = hosts
+        .iter()
+        .filter(|h| id.is_some() && text(h, "cluster_id") == id)
+        .filter_map(|h| text(h, "id"))
+        .collect();
+    let list = |key: &str| -> Vec<&Value> {
+        cluster
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .collect()
+    };
+    let sids: Vec<&str> = list("additional_sids")
+        .into_iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let numbers: Vec<&str> = list("sap_instances")
+        .into_iter()
+        .filter_map(|i| text(i, "instance_number"))
+        .collect();
+    let versions: BTreeSet<&str> = sap_systems
+        .iter()
+        .filter(|system| {
+            system
+                .get("application_instances")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|a| {
+                    text(a, "host_id").is_some_and(|h| host_ids.contains(&h))
+                        && text(a, "sid").is_some_and(|s| sids.contains(&s))
+                        && text(a, "instance_number").is_some_and(|n| numbers.contains(&n))
+                })
+        })
+        .filter_map(|system| text(system, "ensa_version"))
+        .collect();
+    let versions: Vec<&str> = versions.into_iter().collect();
+    match versions.as_slice() {
+        [] => "unknown".into(),
+        [one] => (*one).into(),
+        _ => "mixed_versions".into(),
+    }
+}
+
+/// One check across the reports of several landscapes.
+#[derive(Debug, Serialize)]
+pub struct UnionRow {
+    pub check: String,
+    /// The landscapes where the check applies to a host.
+    pub applies_on: Vec<String>,
+    /// `<landscape>/<host>` of each host where the check applies and gathers without errors
+    /// and without facts that have no value.
+    pub clean_on: Vec<String>,
+}
+
+/// The coverage of several landscapes together.
+#[derive(Debug, Serialize)]
+pub struct Union {
+    pub landscapes: Vec<String>,
+    pub checks: Vec<UnionRow>,
+    /// Checks with a clean host on a landscape where they apply.
+    pub covered: Vec<String>,
+    /// Checks that apply to some landscape but have no clean host there.
+    pub uncovered: Vec<String>,
+    /// Checks that apply to no landscape.
+    pub not_applicable: Vec<String>,
+}
+
+impl Union {
+    pub fn exit_code(&self) -> i32 {
+        if self.uncovered.is_empty() { 0 } else { 1 }
+    }
+
+    pub fn summary(&self) -> String {
+        let applicable = self.covered.len() + self.uncovered.len();
+        let mut out = format!(
+            "{} of {applicable} checks that apply to a landscape have a clean host there",
+            self.covered.len()
+        );
+        if !self.uncovered.is_empty() {
+            out.push_str(&format!(". Not covered: {}", self.uncovered.join(" ")));
+        }
+        if !self.not_applicable.is_empty() {
+            out.push_str(&format!(
+                ". {} apply to no landscape: {}",
+                self.not_applicable.len(),
+                self.not_applicable.join(" ")
+            ));
+        }
+        out
+    }
+
+    /// A table for people, then the summary line.
+    pub fn text(&self) -> String {
+        let mut lines = vec![[
+            "CHECK".to_string(),
+            "APPLIES ON".to_string(),
+            "CLEAN ON".to_string(),
+        ]];
+        for row in &self.checks {
+            let clean = match row.clean_on.as_slice() {
+                [] => "-".to_string(),
+                [one] => one.clone(),
+                [first, rest @ ..] => format!("{first} (+{})", rest.len()),
+            };
+            let applies = if row.applies_on.is_empty() {
+                "-".to_string()
+            } else {
+                row.applies_on.join(", ")
+            };
+            lines.push([row.check.clone(), applies, clean]);
+        }
+        let mut out = table(&lines);
+        out.push_str(&self.summary());
+        out.push('\n');
+        out
+    }
+}
+
+/// The union of the reports of several landscapes. Each report needs the environments of
+/// its hosts (a stack with a Trento server).
+pub fn union(reports: &[Report]) -> Result<Union> {
+    let mut checks: BTreeMap<String, UnionRow> = BTreeMap::new();
+    let mut landscapes = Vec::new();
+    for (i, report) in reports.iter().enumerate() {
+        let landscape = report
+            .landscape
+            .clone()
+            .unwrap_or_else(|| format!("report {}", i + 1));
+        landscapes.push(landscape.clone());
+        for row in &report.rows {
+            let applies = row.applies.with_context(|| {
+                format!(
+                    "{landscape}: the report does not say where {} applies (run barbecue \
+                     coverage on a stack with a Trento server)",
+                    row.check
+                )
+            })?;
+            let entry = checks.entry(row.check.clone()).or_insert_with(|| UnionRow {
+                check: row.check.clone(),
+                applies_on: Vec::new(),
+                clean_on: Vec::new(),
+            });
+            if !applies {
+                continue;
+            }
+            if !entry.applies_on.contains(&landscape) {
+                entry.applies_on.push(landscape.clone());
+            }
+            if row.facts_with_errors == 0 && row.facts_no_value == 0 {
+                entry.clean_on.push(format!("{landscape}/{}", row.host));
+            }
+        }
+    }
+    let checks: Vec<UnionRow> = checks.into_values().collect();
+    let ids = |keep: &dyn Fn(&UnionRow) -> bool| -> Vec<String> {
+        checks
+            .iter()
+            .filter(|c| keep(c))
+            .map(|c| c.check.clone())
+            .collect()
+    };
+    Ok(Union {
+        covered: ids(&|c| !c.clean_on.is_empty()),
+        uncovered: ids(&|c| !c.applies_on.is_empty() && c.clean_on.is_empty()),
+        not_applicable: ids(&|c| c.applies_on.is_empty()),
+        landscapes,
+        checks,
+    })
 }
 
 #[derive(Deserialize)]
@@ -236,8 +572,21 @@ fn parse_check(text: &str) -> Result<Check> {
 type FactKey = (String, Option<String>);
 
 /// Gathers each distinct fact once per host, the hosts in parallel, then builds one row per
-/// check and host.
+/// check and host. Every row may count, see [`matrix_where`].
 pub fn matrix(checks: &[Check], hosts: &[String], gatherer: &dyn Gatherer) -> Result<Report> {
+    matrix_where(checks, hosts, None, gatherer)
+}
+
+/// Like [`matrix`], with the environments of each host (see [`host_envs`]): a row says whether
+/// the check applies to its host, and a check is covered only by a clean row where it
+/// applies. A check that applies to no host is listed in `not_applicable` and does not fail
+/// the run. Without envs, every row counts.
+pub fn matrix_where(
+    checks: &[Check],
+    hosts: &[String],
+    envs: Option<&BTreeMap<String, Vec<Env>>>,
+    gatherer: &dyn Gatherer,
+) -> Result<Report> {
     ensure!(!hosts.is_empty(), "the stack has no hosts");
     let keys: BTreeSet<FactKey> = checks
         .iter()
@@ -273,6 +622,7 @@ pub fn matrix(checks: &[Check], hosts: &[String], gatherer: &dyn Gatherer) -> Re
 
     let mut rows = Vec::new();
     let mut uncovered = Vec::new();
+    let mut not_applicable = Vec::new();
     for check in checks {
         let mut gatherers: Vec<String> = Vec::new();
         for fact in &check.facts {
@@ -281,10 +631,17 @@ pub fn matrix(checks: &[Check], hosts: &[String], gatherer: &dyn Gatherer) -> Re
             }
         }
         let mut clean_somewhere = false;
+        let mut applies_somewhere = envs.is_none();
         for (host, outcome) in hosts.iter().zip(&outcomes) {
+            let applies_here = envs.map(|envs| {
+                envs.get(host)
+                    .is_some_and(|list| list.iter().any(|env| applies(check, env)))
+            });
+            applies_somewhere |= applies_here == Some(true);
             let mut row = Row {
                 check: check.id.clone(),
                 host: host.clone(),
+                applies: applies_here,
                 gatherers: gatherers.clone(),
                 facts_ok: 0,
                 facts_with_errors: 0,
@@ -302,18 +659,23 @@ pub fn matrix(checks: &[Check], hosts: &[String], gatherer: &dyn Gatherer) -> Re
                     Outcome::NoValue => row.facts_no_value += 1,
                 }
             }
-            clean_somewhere |= row.facts_with_errors == 0 && row.facts_no_value == 0;
+            clean_somewhere |=
+                row.applies != Some(false) && row.facts_with_errors == 0 && row.facts_no_value == 0;
             rows.push(row);
         }
-        if !clean_somewhere {
+        if !applies_somewhere {
+            not_applicable.push(check.id.clone());
+        } else if !clean_somewhere {
             uncovered.push(check.id.clone());
         }
     }
     Ok(Report {
+        landscape: None,
         rows,
         checks: checks.len(),
-        covered: checks.len() - uncovered.len(),
+        covered: checks.len() - uncovered.len() - not_applicable.len(),
         uncovered,
+        not_applicable,
     })
 }
 
@@ -473,7 +835,46 @@ pub fn scratch_dir() -> Result<tempfile::TempDir> {
         .context("creating a temporary folder")
 }
 
+/// The union of saved reports.
+fn merge(paths: &[PathBuf], json: bool) -> Result<i32> {
+    let reports = paths
+        .iter()
+        .map(|path| {
+            let text = std::fs::read_to_string(path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            serde_json::from_str::<Report>(&text)
+                .with_context(|| format!("{} is not a coverage report", path.display()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let all = union(&reports)?;
+    if json {
+        print_json(&all)?;
+    } else {
+        print!("{}", all.text());
+    }
+    Ok(all.exit_code())
+}
+
+/// The environments of the hosts as web sees them, or `None` for a stack without a server.
+async fn web_envs(info: &crate::stack::StackInfo) -> Result<Option<BTreeMap<String, Vec<Env>>>> {
+    if !info.with_server {
+        progress("no Trento server: every host counts for every check");
+        return Ok(None);
+    }
+    let trento = info.trento().await?;
+    let hosts = trento.hosts().await?;
+    let clusters = trento.clusters().await?;
+    let sap_systems = match trento.get_json("/api/v1/sap_systems").await? {
+        Value::Array(list) => list,
+        other => bail!("GET /api/v1/sap_systems: expected a list, got {other}"),
+    };
+    Ok(Some(host_envs(&hosts, &clusters, &sap_systems)))
+}
+
 async fn coverage(args: CoverageArgs) -> Result<i32> {
+    if !args.merge.is_empty() {
+        return merge(&args.merge, args.json);
+    }
     let mut scratch = None;
     let checks_dir = match (&args.checks, &args.checks_image) {
         (Some(dir), _) => dir.clone(),
@@ -487,13 +888,28 @@ async fn coverage(args: CoverageArgs) -> Result<i32> {
     let checks = load_catalog(&checks_dir)?;
     let stack = StackDir::open(&args.project.project)?;
     let info = stack.read_info()?;
-    let hosts: Vec<String> = stack
-        .controller()?
+    let controller = stack.controller()?;
+    let hosts: Vec<String> = controller
         .hosts()
         .await?
         .into_iter()
         .map(|h| h.name)
         .collect();
+    let landscape = controller.state().await?.scenario;
+    let envs = web_envs(&info).await?;
+    if let Some(envs) = &envs {
+        let unknown: Vec<&str> = hosts
+            .iter()
+            .filter(|h| !envs.contains_key(*h))
+            .map(String::as_str)
+            .collect();
+        if !unknown.is_empty() {
+            progress(format!(
+                "web does not know the hosts {}: no check applies to them",
+                unknown.join(" ")
+            ));
+        }
+    }
     progress(format!(
         "{} checks, hosts {}, compose project {}",
         checks.len(),
@@ -503,9 +919,12 @@ async fn coverage(args: CoverageArgs) -> Result<i32> {
     let gatherer = ComposeGatherer {
         compose_project: info.compose_project,
     };
-    let report = tokio::task::spawn_blocking(move || matrix(&checks, &hosts, &gatherer))
-        .await
-        .context("the gathering task failed")??;
+    let mut report = tokio::task::spawn_blocking(move || {
+        matrix_where(&checks, &hosts, envs.as_ref(), &gatherer)
+    })
+    .await
+    .context("the gathering task failed")??;
+    report.landscape = Some(landscape);
     if args.json {
         print_json(&report)?;
     } else {

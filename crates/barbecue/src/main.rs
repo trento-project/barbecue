@@ -40,7 +40,8 @@ enum Command {
     Tui(barbecue::tui::TuiArgs),
     /// Run Given/When/Then specs against the stack and a Trento Server.
     Test(cli::test::TestArgs),
-    /// Gather the facts of every check on every host and print the coverage matrix.
+    /// Gather the facts of every check on every host and print the coverage matrix, or merge
+    /// saved reports of several landscapes.
     Coverage(cli::coverage::CoverageArgs),
     /// Compare the payloads the agents sent (collector mode) with a fixture folder.
     Roundtrip(cli::roundtrip::RoundtripArgs),
