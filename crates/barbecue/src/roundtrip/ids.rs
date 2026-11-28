@@ -88,8 +88,10 @@ pub struct SapSystemIds {
 }
 
 /// One expected difference: a path of one payload of a host, or the whole payload, which the
-/// agent never sends (`absent`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+/// agent never sends (`absent`). With a `value`, the agent sends exactly that value at the
+/// path: the comparison takes it instead of the fixture value, so the path still compares.
+/// Without one, any value at the path or below it passes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Expected {
     pub host: String,
@@ -98,7 +100,37 @@ pub struct Expected {
     pub path: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub absent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
     pub reason: String,
+}
+
+impl Expected {
+    fn key(&self) -> (&str, &str, Option<&str>, bool, &str, String) {
+        (
+            &self.host,
+            &self.discovery_type,
+            self.path.as_deref(),
+            self.absent,
+            &self.reason,
+            self.value
+                .as_ref()
+                .map(serde_json::Value::to_string)
+                .unwrap_or_default(),
+        )
+    }
+}
+
+impl PartialOrd for Expected {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Expected {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
+    }
 }
 
 impl Ids {
@@ -161,12 +193,23 @@ impl Expectations {
             .any(|e| e.absent && e.host == host && e.discovery_type == discovery_type)
     }
 
+    /// The values that the agent sends instead of the fixture values: `(path, value)` of the
+    /// listed differences of `host` and `discovery_type` that have a value.
+    pub fn values(&self, host: &str, discovery_type: &str) -> Vec<(&str, &serde_json::Value)> {
+        self.expected
+            .iter()
+            .filter(|e| e.host == host && e.discovery_type == discovery_type)
+            .filter_map(|e| Some((e.path.as_deref()?, e.value.as_ref()?)))
+            .collect()
+    }
+
     /// Whether a listed difference of `host` and `discovery_type` covers `path`: the same
-    /// path, or one below it.
+    /// path, or one below it. A difference with a value covers nothing: its value compares.
     pub fn covers(&self, host: &str, discovery_type: &str, path: &str) -> bool {
         self.expected.iter().any(|e| {
             e.host == host
                 && e.discovery_type == discovery_type
+                && e.value.is_none()
                 && e.path.as_deref().is_some_and(|listed| {
                     path == listed
                         || path

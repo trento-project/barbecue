@@ -389,6 +389,7 @@ pub(crate) fn expected_of(notes: &[HostNote]) -> Vec<Expected> {
             discovery_type: n.discovery_type.clone(),
             path: (n.path != "$").then(|| n.path.clone()),
             absent: n.path == "$",
+            value: None,
             reason: n.reason.clone(),
         })
         .collect();

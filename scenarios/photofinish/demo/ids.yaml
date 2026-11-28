@@ -357,19 +357,23 @@ entries:
   - host: vmhdbprd02
     discovery_type: ha_cluster_discovery
     path: $.Crmmon.Nodes[0].DC
+    value: false
     reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
   - host: vmhdbprd02
     discovery_type: ha_cluster_discovery
     path: $.Crmmon.Nodes[1].DC
+    value: true
     reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
   cluster-nutanix-provider:
   - host: vmhdbprd02
     discovery_type: ha_cluster_discovery
     path: $.Crmmon.Nodes[0].DC
+    value: false
     reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
   - host: vmhdbprd02
     discovery_type: ha_cluster_discovery
     path: $.Crmmon.Nodes[1].DC
+    value: true
     reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
   cluster-sbd-healthy:
   - host: vmhdbprd01
@@ -390,29 +394,35 @@ entries:
   - host: vmhdbprd02
     discovery_type: ha_cluster_discovery
     path: $.Crmmon.Nodes[0].DC
+    value: false
     reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
   - host: vmhdbprd02
     discovery_type: ha_cluster_discovery
     path: $.Crmmon.Nodes[1].DC
+    value: true
     reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
   cluster-state-stopped: []
   cluster-state-transition-engine:
   - host: vmhdbprd02
     discovery_type: ha_cluster_discovery
     path: $.Crmmon.Nodes[0].DC
+    value: false
     reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
   - host: vmhdbprd02
     discovery_type: ha_cluster_discovery
     path: $.Crmmon.Nodes[1].DC
+    value: true
     reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
   cluster-unknown-provider:
   - host: vmhdbprd02
     discovery_type: ha_cluster_discovery
     path: $.Crmmon.Nodes[0].DC
+    value: false
     reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
   - host: vmhdbprd02
     discovery_type: ha_cluster_discovery
     path: $.Crmmon.Nodes[1].DC
+    value: true
     reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
   - host: vmhdbprd02
     discovery_type: ha_cluster_discovery
@@ -423,10 +433,12 @@ entries:
   - host: vmhdbprd02
     discovery_type: ha_cluster_discovery
     path: $.Crmmon.Nodes[0].DC
+    value: false
     reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
   - host: vmhdbprd02
     discovery_type: ha_cluster_discovery
     path: $.Crmmon.Nodes[1].DC
+    value: true
     reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
   hana-database-detail-GRAY: []
   hana-database-detail-GREEN: []
@@ -486,6 +498,193 @@ entries:
   - host: vmnwdev02
     discovery_type: sap_system_discovery
     path: $[0].Instances
+    value:
+    - HdbnsutilSRstate: null
+      Host: vmnwdev01
+      HostConfiguration: null
+      Name: ASCS00
+      SAPControl:
+        Instances:
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: MESSAGESERVER|ENQUE
+          hostname: sapnwdas
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '1'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ENQREP
+          hostname: sapnwder
+          httpPort: 51013
+          httpsPort: 51014
+          instanceNr: 10
+          startPriority: '0.5'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdpas
+          httpPort: 50113
+          httpsPort: 50114
+          instanceNr: 1
+          startPriority: '3'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdaas1
+          httpPort: 50213
+          httpsPort: 50214
+          instanceNr: 2
+          startPriority: '3'
+        Processes:
+        - description: EnqueueServer
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:56:46
+          name: enserver
+          pid: 7379
+          starttime: 2022 01 11 12:55:17
+          textstatus: Running
+        - description: MessageServer
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:56:46
+          name: msg_server
+          pid: 7378
+          starttime: 2022 01 11 12:55:17
+          textstatus: Running
+        Properties:
+        - property: Syslog
+          propertytype: NodeWebmethod
+          value: ABAPReadSyslog
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '00'
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,ABAPSetServerInactive,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        - property: Enque Locks
+          propertytype: NodeWebmethod
+          value: EnqGetLockTable
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: sapnwdas
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: ASCS00
+        - property: Kernel Update
+          propertytype: NodeURL
+          value: https://launchpad.support.sap.com/#/softwarecenter/template/products/_APP=00200682500000001943&_EVENT=DISPHIER&HEADER=Y&FUNCTIONBAR=N&EVENT=TREE&NE=NAVIGATE&ENR=73554900100200005858&V=MAINT
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: NWD
+        - property: StartPriority
+          propertytype: Attribute
+          value: '1'
+        - property: CentralServices
+          propertytype: Attribute
+          value: YES
+        - property: Enque Statistic
+          propertytype: NodeWebmethod
+          value: EnqGetStatistic
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,ABAPSetServerInactive,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://sapnwdas:50013/sapparamEN.html
+        - property: SupportsUpdateSCSInstance
+          propertytype: Attribute
+          value: YES
+      SystemReplication: null
+      Type: 2
+    - HdbnsutilSRstate: null
+      Host: vmnwdev02
+      HostConfiguration: null
+      Name: ERS10
+      SAPControl:
+        Instances:
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: MESSAGESERVER|ENQUE
+          hostname: sapnwdas
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '1'
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: ENQREP
+          hostname: sapnwder
+          httpPort: 51013
+          httpsPort: 51014
+          instanceNr: 10
+          startPriority: '0.5'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdpas
+          httpPort: 50113
+          httpsPort: 50114
+          instanceNr: 1
+          startPriority: '3'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdaas1
+          httpPort: 50213
+          httpsPort: 50214
+          instanceNr: 2
+          startPriority: '3'
+        Processes:
+        - description: EnqueueReplicator
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:56:49
+          name: enrepserver
+          pid: 6720
+          starttime: 2022 01 11 12:55:17
+          textstatus: Running
+        Properties:
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '10'
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,ABAPSetServerInactive,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: sapnwder
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: ERS10
+        - property: Kernel Update
+          propertytype: NodeURL
+          value: https://launchpad.support.sap.com/#/softwarecenter/template/products/_APP=00200682500000001943&_EVENT=DISPHIER&HEADER=Y&FUNCTIONBAR=N&EVENT=TREE&NE=NAVIGATE&ENR=73554900100200005858&V=MAINT
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: NWD
+        - property: StartPriority
+          propertytype: Attribute
+          value: '0.5'
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,ABAPSetServerInactive,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://sapnwder:51013/sapparamEN.html
+      SystemReplication: null
+      Type: 2
     reason: the file lists NWD twice; the agent finds one folder per SID (sapsystem.go FindSystems), so it sends one NWD with the instances of both, which web registers the same way
   - host: vmnwdev02
     discovery_type: sap_system_discovery
@@ -499,6 +698,291 @@ entries:
   - host: vmnwdev03
     discovery_type: sap_system_discovery
     path: $[0].Instances
+    value:
+    - HdbnsutilSRstate: null
+      Host: vmnwdev03
+      HostConfiguration: null
+      Name: D01
+      SAPControl:
+        Instances:
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: MESSAGESERVER|ENQUE
+          hostname: sapnwdas
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '1'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ENQREP
+          hostname: sapnwder
+          httpPort: 51013
+          httpsPort: 51014
+          instanceNr: 10
+          startPriority: '0.5'
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdpas
+          httpPort: 50113
+          httpsPort: 50114
+          instanceNr: 1
+          startPriority: '3'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdaas1
+          httpPort: 50213
+          httpsPort: 50214
+          instanceNr: 2
+          startPriority: '3'
+        Processes:
+        - description: Gateway
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:48:10
+          name: gwrd
+          pid: 27224
+          starttime: 2022 01 11 13:03:58
+          textstatus: Running
+        - description: ICM
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:48:10
+          name: icman
+          pid: 27225
+          starttime: 2022 01 11 13:03:58
+          textstatus: Running
+        - description: IGS Watchdog
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:48:13
+          name: igswd_mt
+          pid: 26907
+          starttime: 2022 01 11 13:03:55
+          textstatus: Running
+        - description: Dispatcher
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:48:13
+          name: disp+work
+          pid: 26906
+          starttime: 2022 01 11 13:03:55
+          textstatus: Running
+        Properties:
+        - property: ICM
+          propertytype: NodeURL
+          value: HTTP://sapnwdpas:0/sap/admin/public/index.html
+        - property: IGS
+          propertytype: NodeURL
+          value: http://sapnwdpas:40180
+        - property: Syslog
+          propertytype: NodeWebmethod
+          value: ABAPReadSyslog
+        - property: ICM Cache
+          propertytype: NodeWebmethod
+          value: ICMGetCacheEntries
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '01'
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,ABAPSetServerInactive,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        - property: ICM Threads
+          propertytype: NodeWebmethod
+          value: ICMGetThreadList
+        - property: Open Alerts
+          propertytype: NodeWebmethod
+          value: GetAlertTree
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: sapnwdpas
+        - property: ABAP WP Table
+          propertytype: NodeWebmethod
+          value: ABAPGetWPTable
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: D01
+        - property: Kernel Update
+          propertytype: NodeURL
+          value: https://launchpad.support.sap.com/#/softwarecenter/template/products/_APP=00200682500000001943&_EVENT=DISPHIER&HEADER=Y&FUNCTIONBAR=N&EVENT=TREE&NE=NAVIGATE&ENR=73554900100200005858&V=MAINT
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: NWD
+        - property: StartPriority
+          propertytype: Attribute
+          value: '3'
+        - property: Current Status
+          propertytype: NodeWebmethod
+          value: GetAlertTree
+        - property: Gateway Clients
+          propertytype: NodeWebmethod
+          value: GWGetClientList
+        - property: ICM Connections
+          propertytype: NodeWebmethod
+          value: ICMGetConnectionList
+        - property: Queue Statistic
+          propertytype: NodeWebmethod
+          value: GetQueueStatistic
+        - property: Gateway Connections
+          propertytype: NodeWebmethod
+          value: GWGetConnectionList
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,ABAPSetServerInactive,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: ICM Proxy Connections
+          propertytype: NodeWebmethod
+          value: ICMGetProxyConnectionList
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://sapnwdpas:50113/sapparamEN.html
+      SystemReplication: null
+      Type: 2
+    - HdbnsutilSRstate: null
+      Host: vmnwdev03
+      HostConfiguration: null
+      Name: D02
+      SAPControl:
+        Instances:
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: MESSAGESERVER|ENQUE
+          hostname: sapnwdas
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '1'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ENQREP
+          hostname: sapnwder
+          httpPort: 51013
+          httpsPort: 51014
+          instanceNr: 10
+          startPriority: '0.5'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdpas
+          httpPort: 50113
+          httpsPort: 50114
+          instanceNr: 1
+          startPriority: '3'
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: ABAP|GATEWAY|ICMAN|IGS
+          hostname: sapnwdaas1
+          httpPort: 50213
+          httpsPort: 50214
+          instanceNr: 2
+          startPriority: '3'
+        Processes:
+        - description: Gateway
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:47:01
+          name: gwrd
+          pid: 26496
+          starttime: 2022 01 11 13:05:00
+          textstatus: Running
+        - description: ICM
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:47:01
+          name: icman
+          pid: 26497
+          starttime: 2022 01 11 13:05:00
+          textstatus: Running
+        - description: IGS Watchdog
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:47:04
+          name: igswd_mt
+          pid: 26476
+          starttime: 2022 01 11 13:04:57
+          textstatus: Running
+        - description: Dispatcher
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 151:47:04
+          name: disp+work
+          pid: 26475
+          starttime: 2022 01 11 13:04:57
+          textstatus: Running
+        Properties:
+        - property: ICM
+          propertytype: NodeURL
+          value: HTTP://sapnwdaas1:0/sap/admin/public/index.html
+        - property: IGS
+          propertytype: NodeURL
+          value: http://sapnwdaas1:40280
+        - property: Syslog
+          propertytype: NodeWebmethod
+          value: ABAPReadSyslog
+        - property: ICM Cache
+          propertytype: NodeWebmethod
+          value: ICMGetCacheEntries
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '02'
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,ABAPSetServerInactive,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        - property: ICM Threads
+          propertytype: NodeWebmethod
+          value: ICMGetThreadList
+        - property: Open Alerts
+          propertytype: NodeWebmethod
+          value: GetAlertTree
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: sapnwdaas1
+        - property: ABAP WP Table
+          propertytype: NodeWebmethod
+          value: ABAPGetWPTable
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: D02
+        - property: Kernel Update
+          propertytype: NodeURL
+          value: https://launchpad.support.sap.com/#/softwarecenter/template/products/_APP=00200682500000001943&_EVENT=DISPHIER&HEADER=Y&FUNCTIONBAR=N&EVENT=TREE&NE=NAVIGATE&ENR=73554900100200005858&V=MAINT
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: NWD
+        - property: StartPriority
+          propertytype: Attribute
+          value: '3'
+        - property: Current Status
+          propertytype: NodeWebmethod
+          value: GetAlertTree
+        - property: Gateway Clients
+          propertytype: NodeWebmethod
+          value: GWGetClientList
+        - property: ICM Connections
+          propertytype: NodeWebmethod
+          value: ICMGetConnectionList
+        - property: Queue Statistic
+          propertytype: NodeWebmethod
+          value: GetQueueStatistic
+        - property: Gateway Connections
+          propertytype: NodeWebmethod
+          value: GWGetConnectionList
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,ABAPSetServerInactive,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: ICM Proxy Connections
+          propertytype: NodeWebmethod
+          value: ICMGetProxyConnectionList
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://sapnwdaas1:50213/sapparamEN.html
+      SystemReplication: null
+      Type: 2
     reason: the file lists NWD twice; the agent finds one folder per SID (sapsystem.go FindSystems), so it sends one NWD with the instances of both, which web registers the same way
   - host: vmnwdev03
     discovery_type: sap_system_discovery

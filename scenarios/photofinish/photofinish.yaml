@@ -158,6 +158,8 @@ entries:
     - cluster:hana_cluster_3
     files:
     - hana-cluster-details/9cd46919-5f19-59aa-993e-cf3736c71053_ha_cluster_discovery_sbd_unhealthy.json
+    notes:
+    - 'agent 3.2.0 does not report the change: the unhealthy device /dev/disk/by-id/scsi-SLIO-ORG_IBLOCK_8d286026-c3a6-4404-90ac-f2549b912345 is a device that the fixtures add by hand, it is not in SBD_DEVICE, and the agent asks sbd only for the devices of SBD_DEVICE (internal/core/cluster/sbd.go). Web keeps the SBD of the cluster healthy, so cluster-sbd-unhealthy to cluster-sbd-healthy is no transition here'
   cluster-state-idle:
     bases:
     - healthy-27-node-SAP-cluster
@@ -1007,6 +1009,8 @@ entries:
     - vmnwdev02:sap_system_discovery
     files:
     - healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_sap_system_discovery.json
+    checks:
+    - healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_sap_system_discovery.json
     notes:
     - 'it reverts sap-systems-overview-moved, as its name says, so it replaces sap-systems-overview-moved where it applies: the agents send again every 10 s, and the payloads of sap-systems-overview-moved would stay'
   sap-systems-overview-revert-not-moved:

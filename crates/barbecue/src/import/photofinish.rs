@@ -82,6 +82,11 @@ pub struct Entry {
     /// The fixture files that the entry loads, relative to the fixture root.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// Base files that the specs compare too, relative to the fixture root: the payloads that
+    /// the entry gives back beyond its own files (`<x>-revert-<y>` gives back those of
+    /// `<x>-<y>`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<String>,
     /// What the fake hosts do besides the payloads of the entry, and approximations.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
@@ -431,16 +436,56 @@ pub fn generate(
         };
         let extra = catalog.entries[&target].regions.clone();
         let entry = catalog.entries.get_mut(&name).context("an entry")?;
+        let mut pairs: Vec<(String, String)> = Vec::new();
         for region in extra {
             if !entry.regions.contains(&region) {
+                if let Some((host, kind)) = region.split_once(':')
+                    && host != "cluster"
+                    && kind != "*"
+                {
+                    pairs.push((host.to_string(), kind.to_string()));
+                }
                 entry.regions.push(region);
             }
         }
         entry.regions.sort();
+        // The specs compare the payloads that it gives back too, as the base folder has them.
+        let primary = entry.bases.first().context("a base")?.clone();
+        for (host, kind) in &pairs {
+            let base = &bases[&primary];
+            let file = base
+                .fixtures
+                .iter()
+                .find(|f| {
+                    f.discovery_type == *kind && base.host_of_agent.get(&f.agent_id) == Some(host)
+                })
+                .and_then(|f| f.file.strip_prefix(fixtures_root).ok())
+                .map(|f| f.to_string_lossy().into_owned());
+            if let Some(file) = file {
+                entry.checks.push(file);
+            }
+        }
+        for base_name in entry.bases.clone() {
+            let base = bases.get_mut(&base_name).context("a base")?;
+            let mut more = base.import.expected_for(&pairs);
+            let list = base.entries.entry(name.clone()).or_default();
+            list.append(&mut more);
+            list.sort();
+            list.dedup();
+        }
         entry.notes.push(format!(
             "it reverts {target}, as its name says, so it replaces {target} where it applies: \
              the agents send again every 10 s, and the payloads of {target} would stay"
         ));
+    }
+
+    for (name, reason) in NOT_VISIBLE {
+        catalog
+            .entries
+            .get_mut(*name)
+            .with_context(|| format!("no entry {name}"))?
+            .notes
+            .push((*reason).to_string());
     }
 
     // Agent stop and start for every host, before the entries.
@@ -687,20 +732,19 @@ fn variant(name: &str, base: &mut Base, files: &[(String, Fixture)]) -> Result<V
         else {
             continue;
         };
-        for (sid, paths) in merge_same_sid(&mut slot.payload) {
-            for path in paths {
-                expected_extra.push(Expected {
-                    host: host(&file.agent_id),
-                    discovery_type: file.discovery_type.clone(),
-                    path: Some(path),
-                    absent: false,
-                    reason: format!(
-                        "the file lists {sid} twice; the agent finds one folder per SID \
-                         (sapsystem.go FindSystems), so it sends one {sid} with the instances \
-                         of both, which web registers the same way"
-                    ),
-                });
-            }
+        for (sid, path, value) in merge_same_sid(&mut slot.payload) {
+            expected_extra.push(Expected {
+                host: host(&file.agent_id),
+                discovery_type: file.discovery_type.clone(),
+                path: Some(path),
+                absent: false,
+                value,
+                reason: format!(
+                    "the file lists {sid} twice; the agent finds one folder per SID \
+                     (sapsystem.go FindSystems), so it sends one {sid} with the instances \
+                     of both, which web registers the same way"
+                ),
+            });
         }
     }
     let variants: Vec<&Fixture> = files.iter().map(|(_, f)| f).collect();
@@ -740,6 +784,7 @@ fn variant(name: &str, base: &mut Base, files: &[(String, Fixture)]) -> Result<V
                             discovery_type: file.discovery_type.clone(),
                             path: Some(format!("$.Crmmon.Nodes[{i}].DC")),
                             absent: false,
+                            value: Some(json!(dc)),
                             reason: format!(
                                 "the file says DC true while its crm_mon names another DC; the \
                                  fake cluster makes {hostname} the DC, so crm_mon names it"
@@ -821,6 +866,7 @@ fn variant(name: &str, base: &mut Base, files: &[(String, Fixture)]) -> Result<V
                 discovery_type: conflict.discovery_type.clone(),
                 path: Some(conflict.path.clone()),
                 absent: false,
+                value: None,
                 reason: format!(
                     "the entry changes what the agent hashes into this Id: {}",
                     conflict.text
@@ -861,13 +907,15 @@ fn variant(name: &str, base: &mut Base, files: &[(String, Fixture)]) -> Result<V
 }
 
 /// Merges the systems of a SAP payload that share a SID into the first one, with the
-/// instances of all of them in folder name order. Gives each SID with the payload paths that
-/// differ from the file: the instances of the first system, and each merged system.
-fn merge_same_sid(payload: &mut Value) -> Vec<(String, Vec<String>)> {
+/// instances of all of them in folder name order. Gives `(sid, path, value)` for each payload
+/// path that differs from the file: the instances of the first system, with the merged list
+/// that the agent sends, and each merged system, which the agent does not send.
+fn merge_same_sid(payload: &mut Value) -> Vec<(String, String, Option<Value>)> {
     let Some(systems) = payload.as_array_mut() else {
         return Vec::new();
     };
-    let mut out = Vec::new();
+    let mut merged: Vec<(usize, String)> = Vec::new();
+    let mut removed: Vec<(usize, String)> = Vec::new();
     let mut kept: Vec<Value> = Vec::new();
     for (index, system) in systems.drain(..).enumerate() {
         let sid = system.get("SID").cloned();
@@ -888,14 +936,26 @@ fn merge_same_sid(payload: &mut Value) -> Vec<(String, Vec<String>)> {
                 let sid = sid
                     .and_then(|s| s.as_str().map(str::to_string))
                     .unwrap_or_default();
-                out.push((
-                    sid,
-                    vec![format!("$[{first}].Instances"), format!("$[{index}]")],
-                ));
+                if !merged.iter().any(|(f, _)| *f == first) {
+                    merged.push((first, sid.clone()));
+                }
+                removed.push((index, sid));
             }
             None => kept.push(system),
         }
     }
+    let mut out: Vec<(String, String, Option<Value>)> = merged
+        .into_iter()
+        .map(|(first, sid)| {
+            let instances = kept[first]["Instances"].clone();
+            (sid, format!("$[{first}].Instances"), Some(instances))
+        })
+        .collect();
+    out.extend(
+        removed
+            .into_iter()
+            .map(|(index, sid)| (sid, format!("$[{index}]"), None)),
+    );
     *systems = kept;
     out
 }
@@ -1134,7 +1194,7 @@ then:
         );
         if entry.directories.is_empty() {
             text.push_str("      files:\n");
-            for file in &entry.files {
+            for file in entry.files.iter().chain(&entry.checks) {
                 text.push_str(&format!("        - {}\n", fixture(file).display()));
             }
             text.push_str(&format!(
@@ -1175,6 +1235,7 @@ then:
         let files = |e: &Entry| -> String {
             e.files
                 .iter()
+                .chain(&e.checks)
                 .map(|f| {
                     format!(
                         "        - {}\n",
@@ -1349,8 +1410,18 @@ const TRANSITIONS: &[(&str, &str)] = &[
     ),
     ("cluster-state-policy-engine", "cluster-state-stopped"),
     ("cluster-state-stopped", "cluster-state-idle"),
-    ("cluster-sbd-unhealthy", "cluster-sbd-healthy"),
 ];
+
+/// Entries whose action changes a value that agent 3.2.0 does not report, so web shows no
+/// change: no transition spec proves them. The catalog gives the reason in `notes`.
+const NOT_VISIBLE: &[(&str, &str)] = &[(
+    "cluster-sbd-unhealthy",
+    "agent 3.2.0 does not report the change: the unhealthy device \
+     /dev/disk/by-id/scsi-SLIO-ORG_IBLOCK_8d286026-c3a6-4404-90ac-f2549b912345 is a device that \
+     the fixtures add by hand, it is not in SBD_DEVICE, and the agent asks sbd only for the \
+     devices of SBD_DEVICE (internal/core/cluster/sbd.go). Web keeps the SBD of the cluster \
+     healthy, so cluster-sbd-unhealthy to cluster-sbd-healthy is no transition here",
+)];
 
 /// Writes the scenario folders, the catalog and the specs. The specs folders lose the spec
 /// files that the import does not write any more.

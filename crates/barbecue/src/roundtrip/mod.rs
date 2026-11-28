@@ -761,6 +761,19 @@ pub fn compare_expecting(
             &mut wanted,
             &expectations.payload_ids,
         );
+        // An expected value is what the agent sends there: it replaces the fixture value.
+        for (path, value) in expectations.values(&host, &fixture.discovery_type) {
+            let pattern: Pattern = path
+                .parse()
+                .with_context(|| format!("the expected value of {host} at {path}"))?;
+            match at_mut(&mut wanted, &pattern) {
+                Some(slot) => *slot = value.clone(),
+                None => bail!(
+                    "{host} {}: ids.yaml expects a value at {path}, and the fixture has no {path}",
+                    fixture.discovery_type
+                ),
+            }
+        }
         let mut differences = Vec::new();
         Comparison {
             rules,

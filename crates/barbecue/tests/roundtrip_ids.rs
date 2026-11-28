@@ -90,6 +90,7 @@ fn expected(host: &str, discovery_type: &str, path: &str) -> Expected {
         discovery_type: discovery_type.into(),
         path: Some(path.into()),
         absent: false,
+        value: None,
         reason: "a test".into(),
     }
 }
@@ -127,6 +128,32 @@ fn a_listed_difference_passes_and_an_unlisted_one_fails() {
         .flat_map(|p| p.differences.iter().map(|d| d.path.as_str()))
         .collect();
     assert_eq!(paths, ["$.cpu_count"], "{}", report.text());
+}
+
+/// An expected difference with a `value` says what the agent sends there: the comparison
+/// takes that value instead of the fixture one, so a payload that still has the fixture
+/// value fails, and so does any other value.
+#[test]
+fn an_expected_value_is_compared_exactly() {
+    let mut collected = collected_as_fixtures();
+    let expectations = Expectations {
+        expected: vec![Expected {
+            value: Some(json!("16.0")),
+            ..expected("vmangi01", "host_discovery", "$.os_version")
+        }],
+        ..Expectations::default()
+    };
+    // The agent still sends the fixture value: a difference.
+    let report = compare(&collected, &expectations);
+    assert_eq!(report.exit_code(), 1, "{}", report.text());
+    // It sends the expected value: equal.
+    payload_mut(&mut collected, "vmangi01", "host_discovery")["os_version"] = json!("16.0");
+    let report = compare(&collected, &expectations);
+    assert_eq!(report.exit_code(), 0, "{}", report.text());
+    // It sends something else: a difference.
+    payload_mut(&mut collected, "vmangi01", "host_discovery")["os_version"] = json!("17.0");
+    let report = compare(&collected, &expectations);
+    assert_eq!(report.exit_code(), 1, "{}", report.text());
 }
 
 /// A listed path covers the values below it, and only on its own host and type.
@@ -214,6 +241,7 @@ fn an_absent_payload_is_not_waited_for() {
             discovery_type: "cloud_discovery".into(),
             path: None,
             absent: true,
+            value: None,
             reason: "a test".into(),
         }],
         ..Expectations::default()

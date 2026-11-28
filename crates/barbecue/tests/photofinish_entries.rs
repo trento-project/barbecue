@@ -192,10 +192,12 @@ fn entries_on_one_payload_replace_each_other() {
     );
 }
 
+/// The files that the specs of an entry compare: its own and its base checks.
 fn load_entry_files(entry: &Entry) -> Vec<Fixture> {
     entry
         .files
         .iter()
+        .chain(&entry.checks)
         .map(|f| roundtrip::load_fixture(&fixtures_root().join(f)).unwrap())
         .collect()
 }
@@ -270,7 +272,9 @@ async fn check_entry(base: &str, actions: &[&str], name: &str, entry: &Entry) {
     )
     .unwrap();
     assert_eq!(report.exit_code(), 0, "{name}:\n{}", report.text());
-    for listed in &expectations.expected {
+    // A listed difference with a value compares (the agent sends that value): no
+    // difference shows for it.
+    for listed in expectations.expected.iter().filter(|e| e.value.is_none()) {
         let shown = report.payloads.iter().any(|p| {
             p.host == listed.host
                 && p.discovery_type == listed.discovery_type
@@ -308,6 +312,90 @@ async fn every_file_entry_comes_back_with_only_its_listed_differences() {
     }
 }
 
+/// The payloads of the first entry of a transition differ from the second entry, with the
+/// expectations of the second: a transition spec cannot pass on payloads that did not change.
+#[tokio::test]
+async fn the_first_entry_of_every_transition_fails_the_second() {
+    let catalog = catalog();
+    let base = "healthy-27-node-SAP-cluster";
+    let ids = Ids::load(&scenarios_root().join(base).join("ids.yaml")).unwrap();
+    let mut seen = 0;
+    let mut vacuous = Vec::new();
+    for spec in std::fs::read_dir(specs_root().join(base)).unwrap() {
+        let path = spec.unwrap().path();
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let Some((from, to)) = stem.split_once("--to--") else {
+            continue;
+        };
+        let controller = Controller::load(
+            &scenarios_root().join(base),
+            &templates(),
+            None,
+            None,
+            LONG_POLL,
+        )
+        .unwrap();
+        controller
+            .action(entry(&catalog, from).action.as_deref().unwrap())
+            .await
+            .unwrap();
+        let files = load_entry_files(entry(&catalog, to));
+        let hosts = controller.hosts().await;
+        let collected =
+            common_agent::collect_hosts(&controller, Some(&hosts_of(&hosts, &files))).await;
+        let report = roundtrip::compare_expecting(
+            &Rules::shipped(),
+            &files,
+            &[],
+            &hosts,
+            &collected,
+            &Expectations::from_ids(&ids, Some(to)).unwrap(),
+        )
+        .unwrap();
+        if report.exit_code() != 1 {
+            vacuous.push(format!("{from} already passes as {to}:\n{}", report.text()));
+        }
+        seen += 1;
+    }
+    assert_eq!(seen, 23);
+    assert!(vacuous.is_empty(), "{}", vacuous.join("\n"));
+}
+
+/// cluster-sbd-unhealthy changes a device that agent 3.2.0 never reports: the payloads stay
+/// those of the landscape, as its catalog note says. When this fails, the change shows, and
+/// the note and the missing transition spec are wrong.
+#[tokio::test]
+async fn cluster_sbd_unhealthy_sends_the_payloads_of_the_landscape() {
+    let catalog = catalog();
+    let base = "healthy-27-node-SAP-cluster";
+    let unhealthy = entry(&catalog, "cluster-sbd-unhealthy");
+    assert!(unhealthy.notes.iter().any(|n| n.contains("SBD_DEVICE")));
+    let controller = Controller::load(
+        &scenarios_root().join(base),
+        &templates(),
+        None,
+        None,
+        LONG_POLL,
+    )
+    .unwrap();
+    controller.action("cluster-sbd-unhealthy").await.unwrap();
+    let healthy = entry(&catalog, "cluster-sbd-healthy");
+    let files = load_entry_files(healthy);
+    let hosts = controller.hosts().await;
+    let collected = common_agent::collect_hosts(&controller, Some(&hosts_of(&hosts, &files))).await;
+    let ids = Ids::load(&scenarios_root().join(base).join("ids.yaml")).unwrap();
+    let report = roundtrip::compare_expecting(
+        &Rules::shipped(),
+        &files,
+        &[],
+        &hosts,
+        &collected,
+        &Expectations::from_ids(&ids, Some("cluster-sbd-healthy")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(report.exit_code(), 0, "{}", report.text());
+}
+
 /// The transitions of the specs: the first entry, its revert, then the second entry.
 #[tokio::test]
 async fn every_transition_comes_back_as_its_second_entry() {
@@ -336,7 +424,7 @@ async fn every_transition_comes_back_as_its_second_entry() {
         .await;
         seen += 1;
     }
-    assert_eq!(seen, 24, "{seen} transitions");
+    assert_eq!(seen, 23, "{seen} transitions");
 }
 
 /// The model without `agent.running`: an entry starts the agents of its hosts, and its revert
