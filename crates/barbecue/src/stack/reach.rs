@@ -120,6 +120,14 @@ impl<'a> Split<'a> {
         };
         let start = scheme.len() + 3;
         let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        // An @ after the end of the authority: an unencoded /, ? or # in the password cut it
+        // short, and its first part would pass for the host and the port. No part of the
+        // URL goes into the message.
+        if rest[authority_end..].contains('@') {
+            bail!(
+                "the {scheme} URL has an @ after the end of its host part: percent-encode /, ?, # and @ in the user name and the password"
+            );
+        }
         let authority = &rest[..authority_end];
         let host_start = authority.rfind('@').map_or(0, |at| at + 1);
         let host_port = &authority[host_start..];
@@ -308,6 +316,32 @@ mod tests {
         ] {
             let error = format!("{:#}", for_containers(url, &nowhere).unwrap_err());
             assert!(!error.contains("s3cret"), "{error}");
+        }
+    }
+
+    /// An unencoded /, ? or # in the password ends the authority early. With digits before
+    /// it, the start of the password parses as a port, and `user:digits` would go into the
+    /// compose file and the preflight output. An @ after the authority gives it away.
+    #[test]
+    fn an_unencoded_separator_in_the_password_is_refused_without_a_trace() {
+        for url in [
+            "amqp://u:1234/x@host:5672",
+            "amqp://u:1234?x@host:5672",
+            "amqp://u:1234#x@host:5672",
+            "amqps://u:1234/x@host",
+            "http://u:1234/x@host:4000",
+            "https://u:1234?x@host",
+            "https://u:1234#x@host/",
+        ] {
+            let error = format!(
+                "{:#}",
+                for_containers(url, &nowhere)
+                    .err()
+                    .unwrap_or_else(|| panic!("{url} was accepted"))
+            );
+            assert!(error.contains("percent-encode"), "{url}: {error}");
+            assert!(!error.contains("1234"), "{url}: {error}");
+            assert!(!error.contains('x'), "{url}: {error}");
         }
     }
 }
