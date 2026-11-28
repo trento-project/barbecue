@@ -399,3 +399,74 @@ fn without_the_proc_files_the_agent_keeps_the_real_proc() {
         "started start HOST_PROC=unset\n"
     );
 }
+
+/// Starts `fakehost run` with `BARBECUE_CA_FILE`. The fake agent logs whether the anchor
+/// was there when it started.
+fn start_with_ca(stub: &Stub, ca_content: &str) -> (Child, tempfile::TempDir) {
+    let root = tempfile::tempdir().unwrap();
+    let ca = root.path().join("ca.pem");
+    std::fs::write(&ca, ca_content).unwrap();
+    let anchor = root.path().join("etc/pki/trust/anchors/barbecue-ca.pem");
+    let agent = root.path().join("fake-agent.sh");
+    std::fs::write(
+        &agent,
+        format!(
+            "#!/bin/sh\nif [ -f {anchor} ]; then echo ca-present >> {root}/agent.log; else echo ca-missing >> {root}/agent.log; fi\nexec sleep 600\n",
+            anchor = anchor.display(),
+            root = root.path().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_fakehost"))
+        .arg("run")
+        .env("BARBECUE_CONTROLLER", &stub.url)
+        .env("BARBECUE_HOST", "node01")
+        .env("BARBECUE_ROOT", root.path())
+        .env("BARBECUE_AGENT_BIN", &agent)
+        .env("BARBECUE_CA_FILE", &ca)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    (child, root)
+}
+
+/// Agent 3.2.0 cannot skip certificate checks: the CA of `up --ca-file` must be in the
+/// trust store when the agent starts.
+#[test]
+fn the_ca_is_in_the_trust_anchors_before_the_agent_starts() {
+    let stub = Stub::start();
+    let pem = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUY2E=\n-----END CERTIFICATE-----\n";
+    let (mut child, root) = start_with_ca(&stub, pem);
+    wait_for("the agent start", || starts(root.path()) == 1);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("agent.log")).unwrap(),
+        "ca-present\n"
+    );
+}
+
+/// A CA file that holds no certificate stops the host with a message, before the agent runs.
+#[test]
+fn a_bad_ca_stops_the_host_before_the_agent_runs() {
+    let stub = Stub::start();
+    let (mut child, root) = start_with_ca(&stub, "not a certificate\n");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("fakehost kept running with a bad CA");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let mut stderr = String::new();
+    std::io::Read::read_to_string(child.stderr.as_mut().unwrap(), &mut stderr).unwrap();
+    assert!(!status.success());
+    assert!(stderr.contains("ca.pem"), "{stderr}");
+    assert_eq!(starts(root.path()), 0, "the agent ran");
+}

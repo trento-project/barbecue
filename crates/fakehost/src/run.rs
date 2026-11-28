@@ -5,7 +5,7 @@
 
 use crate::ctl::{self, Ctl};
 use crate::supervise::Supervisor;
-use crate::{dbus, launch, metadata, net, shim, soap, sync};
+use crate::{dbus, launch, metadata, net, shim, soap, sync, trust};
 use anyhow::Result;
 use barbecue_core::api::HostInfo;
 use std::collections::BTreeSet;
@@ -26,6 +26,10 @@ async fn main_loop() -> Result<()> {
     let agent_bin =
         std::env::var("BARBECUE_AGENT_BIN").unwrap_or_else(|_| "/usr/bin/trento-agent".into());
 
+    // A server with a private CA: the agent reads the system trust store once, at its start.
+    if trust::install_from_env(&root)? {
+        println!("[fakehost] trusting the CA of barbecue up --ca-file");
+    }
     wait_healthy(&ctl).await;
     let agent_yaml = agent_config(&ctl).await;
     sync::write_file(
