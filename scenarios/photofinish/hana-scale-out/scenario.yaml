@@ -1,0 +1,4267 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Imported by `barbecue import` from the photofinish fixture folder hana-scale-out. Import it
+# again rather than edit it by hand.
+#
+# Each host keeps the agent ID of its fixture (agent.force_id) and holds the inputs that agent
+# 3.2.0 reads. `barbecue roundtrip --fixture <folder>` compares the payloads of the real agent
+# with the fixtures.
+#
+# Not invertible, so the round-trip ignores them (ignore.yaml):
+# - ha_cluster_discovery $.Id: the MD5 of /etc/corosync/authkey
+#  (internal/core/cluster/cluster.go). The nodes of one fixture cluster share one model cluster,
+#  so they share one authkey and one Id, which the loader derives from the cluster name and the
+#  salt.
+# - sap_system_discovery $[*].Id of a database: the MD5 of the landscape id in nameserver.ini
+#  (internal/core/sapsystem/sapsystem.go getUniqueIDHana). The import writes the fixture Id as
+#  the landscape id, so the hosts of one database share one Id.
+# - sap_system_discovery $[*].Id of an application: the MD5 of the sappfpar output. sappfpar
+#  prints the eight profile values of DEFAULT.PFL; the Ids that it does not give are listed
+#  below.
+#
+# Not reproducible, so the round-trip shows these differences:
+# - vms4prdmm ha_cluster_discovery $.DC: the agent sets DC from is_dc of the crm_mon node named
+#  after the host (internal/core/cluster/cluster.go), and the crm_mon of this payload gives
+#  false
+
+name: hana-scale-out
+hosts:
+- name: vms4prdiscsi
+  ip: 172.31.0.11
+  agent:
+    force_id: 1109be4b-54fb-4796-b073-f4cc04d2ca55
+  hardware:
+    cpus: 2
+    memory_mb: 7888
+    sockets: 1
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp5
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP5
+      VERSION: 15-SP5
+      VERSION_ID: '15.5'
+  network:
+    addresses:
+    - 10.0.0.9/24
+    hosts:
+    - ip: 10.0.0.9
+      names:
+      - vms4prdiscsi.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net
+      - vms4prdiscsi
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    metadata:
+      /metadata/instance:
+        compute:
+          name: vms4prdiscsi
+          azEnvironment: AzurePublicCloud
+          isHostCompatibilityLayerVm: 'true'
+          location: westeurope
+          offer: sles-sap-15-sp5
+          osProfile:
+            adminUsername: azureuser
+            computerName: vms4prdiscsi
+            disablePasswordAuthentication: 'true'
+          osType: Linux
+          plan: {}
+          platformFaultDomain: '0'
+          platformUpdateDomain: '0'
+          provider: Microsoft.Compute
+          publisher: suse
+          resourceGroupName: SCALEOUT
+          resourceId: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/SCALEOUT/providers/Microsoft.Compute/virtualMachines/vms4prdiscsi
+          securityProfile:
+            secureBootEnabled: 'true'
+            virtualTpmEnabled: 'true'
+          sku: gen2
+          storageProfile:
+            dataDisks:
+            - name: vms4prdiscsi_DataDisk_0
+              caching: ReadOnly
+              createOption: Attach
+              diskSizeGB: '512'
+              image:
+                uri: ''
+              lun: '0'
+              managedDisk:
+                id: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/ksanjeet-scaleout/providers/Microsoft.Compute/disks/vms4prdiscsi_DataDisk_0
+                storageAccountType: Premium_LRS
+              vhd:
+                uri: ''
+              writeAcceleratorEnabled: 'false'
+            imageReference:
+              offer: sles-sap-15-sp5
+              publisher: suse
+              sku: gen2
+              version: latest
+            osDisk:
+              name: vms4prdiscsi_OsDisk_1
+              caching: ReadWrite
+              createOption: FromImage
+              diffDiskSettings:
+                option: ''
+              diskSizeGB: '30'
+              encryptionSettings:
+                enabled: 'false'
+              image:
+                uri: ''
+              managedDisk:
+                id: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/SCALEOUT/providers/Microsoft.Compute/disks/vms4prdiscsi_OsDisk_1
+                storageAccountType: Premium_LRS
+              osType: Linux
+              vhd:
+                uri: ''
+              writeAcceleratorEnabled: 'false'
+          subscriptionId: 00000000-0000-0000-0000-000000000000
+          tags: ''
+          version: 2023.12.14
+          vmId: 854f2387-3904-46af-9a9d-37e20a148119
+          vmSize: Standard_D2as_v4
+          zone: '1'
+        network:
+          interface:
+          - ipv4:
+              ipAddress:
+              - privateIpAddress: 10.0.0.9
+              subnet:
+              - address: 10.0.0.0
+                prefix: '24'
+            ipv6: {}
+            macAddress: 8A4666A55641
+    provider: azure
+  subscription:
+    products:
+    - arch: x86_64
+      identifier: SLES_SAP
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-ha
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-containers
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-development-tools
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-live-patching
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-public-cloud
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-python3
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-web-scripting
+      status: Registered
+      version: '15.5'
+  packages:
+    saptune:
+      version: 3.1.1
+  saptune:
+    status:
+      $schema: file:///usr/share/saptune/schemas/1.0/saptune_status.schema.json
+      argv: saptune --format json status
+      command: status
+      exit code: 1
+      messages: []
+      pid: 9772
+      publish time: 2024-01-23 12:49:32.633
+      result:
+        Notes applied: []
+        Notes applied by Solution: []
+        Notes enabled: []
+        Notes enabled additionally: []
+        Notes enabled by Solution: []
+        Solution applied: []
+        Solution enabled: []
+        configured version: '3'
+        package version: 3.1.1
+        remember message: |2+
+
+          Remember: if you wish to automatically activate the note's and solution's tuning options after a reboot, you must enable and start saptune.service by running:
+           'saptune service enablestart'.
+          Your system has not yet been tuned. Please visit `saptune note` and `saptune solution` to start tuning.
+          The systemd system state is NOT ok.
+          Please call 'saptune check' to get guidance to resolve the issues!
+
+        services:
+          sapconf:
+          - enabled
+          - active
+          saptune:
+          - disabled
+          - inactive
+          tuned:
+          - disabled
+          - inactive
+        staging:
+          Notes staged: []
+          Solutions staged: []
+          staging enabled: false
+        systemd system state: degraded
+        tuning state: not tuned
+        virtualization: microsoft
+- name: vms4prdhdb04
+  ip: 172.31.0.12
+  sap_instances:
+  - '00'
+  agent:
+    force_id: 12ab9a68-c047-4eda-81c8-1e24578d9973
+  hardware:
+    cpus: 4
+    memory_mb: 32043
+    sockets: 1
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp5
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP5
+      VERSION: 15-SP5
+      VERSION_ID: '15.5'
+  network:
+    addresses:
+    - 10.0.0.6/24
+    hosts:
+    - ip: 10.0.0.6
+      names:
+      - vms4prdhdb04.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net
+      - vms4prdhdb04
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    metadata:
+      /metadata/instance:
+        compute:
+          name: vms4prdhdb04
+          azEnvironment: AzurePublicCloud
+          isHostCompatibilityLayerVm: 'true'
+          location: westeurope
+          offer: sles-sap-15-sp5
+          osProfile:
+            adminUsername: azureuser
+            computerName: vms4prdhdb04
+            disablePasswordAuthentication: 'true'
+          osType: Linux
+          plan: {}
+          platformFaultDomain: '0'
+          platformUpdateDomain: '0'
+          provider: Microsoft.Compute
+          publisher: suse
+          resourceGroupName: SCALEOUT
+          resourceId: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/SCALEOUT/providers/Microsoft.Compute/virtualMachines/vms4prdhdb04
+          securityProfile:
+            secureBootEnabled: 'true'
+            virtualTpmEnabled: 'true'
+          sku: gen2
+          storageProfile:
+            imageReference:
+              offer: sles-sap-15-sp5
+              publisher: suse
+              sku: gen2
+              version: latest
+            osDisk:
+              name: vms4prdhdb04_OsDisk_1
+              caching: ReadWrite
+              createOption: FromImage
+              diffDiskSettings:
+                option: ''
+              diskSizeGB: '30'
+              encryptionSettings:
+                enabled: 'false'
+              image:
+                uri: ''
+              managedDisk:
+                id: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/SCALEOUT/providers/Microsoft.Compute/disks/vms4prdhdb04_OsDisk_1
+                storageAccountType: Premium_LRS
+              osType: Linux
+              vhd:
+                uri: ''
+              writeAcceleratorEnabled: 'false'
+          subscriptionId: 00000000-0000-0000-0000-000000000000
+          tags: ''
+          version: 2023.12.14
+          vmId: 0b15e2ab-d466-4c78-b790-b900a50f2e13
+          vmSize: Standard_E4ads_v5
+          zone: '1'
+        network:
+          interface:
+          - ipv4:
+              ipAddress:
+              - privateIpAddress: 10.0.0.6
+              subnet:
+              - address: 10.0.0.0
+                prefix: '24'
+            ipv6: {}
+            macAddress: 30F114458716
+    provider: azure
+  subscription:
+    products:
+    - arch: x86_64
+      identifier: SLES_SAP
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-ha
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-containers
+      status: Not Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-development-tools
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-live-patching
+      status: Not Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-public-cloud
+      status: Not Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-python3
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-web-scripting
+      status: Not Registered
+      version: '15.5'
+  packages:
+    saptune:
+      version: 3.1.1
+  saptune:
+    status:
+      $schema: file:///usr/share/saptune/schemas/1.0/saptune_status.schema.json
+      argv: saptune --format json status
+      command: status
+      exit code: 0
+      messages:
+      - message: |
+          sysctl.go:75: Parameter 'fs.aio-max-nr' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(18446744073709551615).
+        priority: WARNING
+      - message: |
+          ini.go:310: block device related section settings detected: Traversing all block devices can take a considerable amount of time.
+        priority: NOTICE
+      pid: 31165
+      publish time: 2024-01-23 12:49:30.488
+      result:
+        Notes applied:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes applied by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Notes enabled:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes enabled additionally: []
+        Notes enabled by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Solution applied:
+        - Solution ID: HANA
+          applied partially: false
+        Solution enabled:
+        - HANA
+        configured version: '3'
+        package version: 3.1.1
+        remember message: |2+
+
+          The systemd system state is NOT ok.
+          Please call 'saptune check' to get guidance to resolve the issues!
+
+        services:
+          sapconf: []
+          saptune:
+          - enabled
+          - active
+          tuned:
+          - disabled
+          - inactive
+        staging:
+          Notes staged: []
+          Solutions staged: []
+          staging enabled: false
+        systemd system state: degraded
+        tuning state: compliant
+        virtualization: microsoft
+  sap:
+    systems:
+    - sid: H4P
+      profile:
+        HDB_LINKED_BINARIES: yes
+        HDB_SHARED_BINARIES: yes
+        SAPGLOBALHOST: vms4prdhdb03
+        SAPSYSTEMNAME: H4P
+        hdbConfigType: DEFAULT
+        ssl/ciphersuites: 135:PFS:HIGH::EC_P256:EC_HIGH
+      landscape_id: ab98082cad9643b7d6fd6e995e11d369
+      databases:
+      - Active: yes
+        Container: ''
+        Database: H4P
+        Group: ''
+        GroupId: ''
+        Host: vms4prdhdb03
+        SqlPort: '30015'
+        User: ''
+        UserId: ''
+      instances:
+      - name: HDB00
+        properties:
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://vms4prdhdb04:50013/sapparamEN.html
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: DBServices
+          propertytype: Attribute
+          value: YES
+        - property: HANA Roles
+          propertytype: Attribute
+          value: worker
+        - property: StartPriority
+          propertytype: Attribute
+          value: '0.3'
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '00'
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: H4P
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: vms4prdhdb04
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: HDB00
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        processes:
+        - name: hdbdaemon
+          description: HDB Daemon
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:30:49
+          pid: 7935
+          starttime: 2024 01 23 11:18:41
+          textstatus: Running
+        - name: hdbcompileserver
+          description: HDB Compileserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:30:29
+          pid: 8488
+          starttime: 2024 01 23 11:19:01
+          textstatus: Running
+        - name: hdbindexserver
+          description: HDB Indexserver-H4P
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:30:24
+          pid: 8650
+          starttime: 2024 01 23 11:19:06
+          textstatus: Running
+        - name: hdbnameserver
+          description: HDB Nameserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:30:48
+          pid: 8094
+          starttime: 2024 01 23 11:18:42
+          textstatus: Running
+        - name: hdbpreprocessor
+          description: HDB Preprocessor
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:30:29
+          pid: 8491
+          starttime: 2024 01 23 11:19:01
+          textstatus: Running
+        - name: hdbwebdispatcher
+          description: HDB Web Dispatcher
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:30:29
+          pid: 8534
+          starttime: 2024 01 23 11:19:01
+          textstatus: Running
+        system_instances:
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: HDB|HDB_WORKER
+          hostname: vms4prdhdb03
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '0.3'
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: HDB|HDB_WORKER
+          hostname: vms4prdhdb04
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '0.3'
+        system_replication:
+          local_site_id: '2'
+          overall_replication_status: ACTIVE
+          service/vms4prdhdb03/30001/CREATION_TIME: 2024-01-23 11:19:01.624275
+          service/vms4prdhdb03/30001/DATABASE: SYSTEMDB
+          service/vms4prdhdb03/30001/FULL_SYNC: DISABLED
+          service/vms4prdhdb03/30001/HOST: vms4prdhdb03
+          service/vms4prdhdb03/30001/LAST_LOG_POSITION: '40853120'
+          service/vms4prdhdb03/30001/LAST_LOG_POSITION_TIME: 2024-01-23 12:49:28.929891
+          service/vms4prdhdb03/30001/LAST_RESET_TIME: 2024-01-23 11:19:01.624275
+          service/vms4prdhdb03/30001/LAST_SAVEPOINT_LOG_POSITION: '40846594'
+          service/vms4prdhdb03/30001/LAST_SAVEPOINT_START_TIME: 2024-01-23 12:45:21.196418
+          service/vms4prdhdb03/30001/LAST_SAVEPOINT_VERSION: '162'
+          service/vms4prdhdb03/30001/OPERATION_MODE: logreplay
+          service/vms4prdhdb03/30001/PORT: '30001'
+          service/vms4prdhdb03/30001/REPLAYED_LOG_POSITION: '40853120'
+          service/vms4prdhdb03/30001/REPLAYED_LOG_POSITION_TIME: 2024-01-23 12:49:28.929891
+          service/vms4prdhdb03/30001/REPLICATION_MODE: SYNC
+          service/vms4prdhdb03/30001/REPLICATION_STATUS: ACTIVE
+          service/vms4prdhdb03/30001/REPLICATION_STATUS_DETAILS: ''
+          service/vms4prdhdb03/30001/RESET_COUNT: '0'
+          service/vms4prdhdb03/30001/SECONDARY_ACTIVE_STATUS: YES
+          service/vms4prdhdb03/30001/SECONDARY_CONNECT_TIME: 2024-01-23 11:20:13.451114
+          service/vms4prdhdb03/30001/SECONDARY_FAILOVER_COUNT: '0'
+          service/vms4prdhdb03/30001/SECONDARY_HOST: vms4prdhdb01
+          service/vms4prdhdb03/30001/SECONDARY_PORT: '30001'
+          service/vms4prdhdb03/30001/SECONDARY_RECONNECT_COUNT: '0'
+          service/vms4prdhdb03/30001/SECONDARY_SITE_ID: '1'
+          service/vms4prdhdb03/30001/SECONDARY_SITE_NAME: ONE
+          service/vms4prdhdb03/30001/SERVICE_NAME: nameserver
+          service/vms4prdhdb03/30001/SHIPPED_DELTA_REPLICA_COUNT: '0'
+          service/vms4prdhdb03/30001/SHIPPED_DELTA_REPLICA_DURATION: '0'
+          service/vms4prdhdb03/30001/SHIPPED_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30001/SHIPPED_FULL_REPLICA_COUNT: '0'
+          service/vms4prdhdb03/30001/SHIPPED_FULL_REPLICA_DURATION: '0'
+          service/vms4prdhdb03/30001/SHIPPED_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30001/SHIPPED_LAST_DELTA_REPLICA_END_TIME: '-'
+          service/vms4prdhdb03/30001/SHIPPED_LAST_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30001/SHIPPED_LAST_DELTA_REPLICA_START_TIME: '-'
+          service/vms4prdhdb03/30001/SHIPPED_LAST_FULL_REPLICA_END_TIME: '-'
+          service/vms4prdhdb03/30001/SHIPPED_LAST_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30001/SHIPPED_LAST_FULL_REPLICA_START_TIME: '-'
+          service/vms4prdhdb03/30001/SHIPPED_LOG_BUFFERS_COUNT: '1907'
+          service/vms4prdhdb03/30001/SHIPPED_LOG_BUFFERS_DURATION: '10202682'
+          service/vms4prdhdb03/30001/SHIPPED_LOG_BUFFERS_SIZE: '8429568'
+          service/vms4prdhdb03/30001/SHIPPED_LOG_POSITION: '40853120'
+          service/vms4prdhdb03/30001/SHIPPED_LOG_POSITION_TIME: 2024-01-23 12:49:28.929891
+          service/vms4prdhdb03/30001/SHIPPED_SAVEPOINT_LOG_POSITION: '0'
+          service/vms4prdhdb03/30001/SHIPPED_SAVEPOINT_START_TIME: '-'
+          service/vms4prdhdb03/30001/SHIPPED_SAVEPOINT_VERSION: '0'
+          service/vms4prdhdb03/30001/SITE_ID: '2'
+          service/vms4prdhdb03/30001/SITE_NAME: TWO
+          service/vms4prdhdb03/30001/VOLUME_ID: '1'
+          service/vms4prdhdb03/30003/CREATION_TIME: 2024-01-23 11:19:31.811857
+          service/vms4prdhdb03/30003/DATABASE: H4P
+          service/vms4prdhdb03/30003/FULL_SYNC: DISABLED
+          service/vms4prdhdb03/30003/HOST: vms4prdhdb03
+          service/vms4prdhdb03/30003/LAST_LOG_POSITION: '44275456'
+          service/vms4prdhdb03/30003/LAST_LOG_POSITION_TIME: 2024-01-23 12:49:24.734763
+          service/vms4prdhdb03/30003/LAST_RESET_TIME: 2024-01-23 11:19:31.811857
+          service/vms4prdhdb03/30003/LAST_SAVEPOINT_LOG_POSITION: '44259714'
+          service/vms4prdhdb03/30003/LAST_SAVEPOINT_START_TIME: 2024-01-23 12:46:24.603930
+          service/vms4prdhdb03/30003/LAST_SAVEPOINT_VERSION: '162'
+          service/vms4prdhdb03/30003/OPERATION_MODE: logreplay
+          service/vms4prdhdb03/30003/PORT: '30003'
+          service/vms4prdhdb03/30003/REPLAYED_LOG_POSITION: '44275456'
+          service/vms4prdhdb03/30003/REPLAYED_LOG_POSITION_TIME: 2024-01-23 12:49:24.734763
+          service/vms4prdhdb03/30003/REPLICATION_MODE: SYNC
+          service/vms4prdhdb03/30003/REPLICATION_STATUS: ACTIVE
+          service/vms4prdhdb03/30003/REPLICATION_STATUS_DETAILS: ''
+          service/vms4prdhdb03/30003/RESET_COUNT: '0'
+          service/vms4prdhdb03/30003/SECONDARY_ACTIVE_STATUS: YES
+          service/vms4prdhdb03/30003/SECONDARY_CONNECT_TIME: 2024-01-23 11:20:23.742701
+          service/vms4prdhdb03/30003/SECONDARY_FAILOVER_COUNT: '0'
+          service/vms4prdhdb03/30003/SECONDARY_HOST: vms4prdhdb01
+          service/vms4prdhdb03/30003/SECONDARY_PORT: '30003'
+          service/vms4prdhdb03/30003/SECONDARY_RECONNECT_COUNT: '0'
+          service/vms4prdhdb03/30003/SECONDARY_SITE_ID: '1'
+          service/vms4prdhdb03/30003/SECONDARY_SITE_NAME: ONE
+          service/vms4prdhdb03/30003/SERVICE_NAME: indexserver
+          service/vms4prdhdb03/30003/SHIPPED_DELTA_REPLICA_COUNT: '0'
+          service/vms4prdhdb03/30003/SHIPPED_DELTA_REPLICA_DURATION: '0'
+          service/vms4prdhdb03/30003/SHIPPED_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30003/SHIPPED_FULL_REPLICA_COUNT: '0'
+          service/vms4prdhdb03/30003/SHIPPED_FULL_REPLICA_DURATION: '0'
+          service/vms4prdhdb03/30003/SHIPPED_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30003/SHIPPED_LAST_DELTA_REPLICA_END_TIME: '-'
+          service/vms4prdhdb03/30003/SHIPPED_LAST_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30003/SHIPPED_LAST_DELTA_REPLICA_START_TIME: '-'
+          service/vms4prdhdb03/30003/SHIPPED_LAST_FULL_REPLICA_END_TIME: '-'
+          service/vms4prdhdb03/30003/SHIPPED_LAST_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30003/SHIPPED_LAST_FULL_REPLICA_START_TIME: '-'
+          service/vms4prdhdb03/30003/SHIPPED_LOG_BUFFERS_COUNT: '9528'
+          service/vms4prdhdb03/30003/SHIPPED_LOG_BUFFERS_DURATION: '38249241'
+          service/vms4prdhdb03/30003/SHIPPED_LOG_BUFFERS_SIZE: '47390720'
+          service/vms4prdhdb03/30003/SHIPPED_LOG_POSITION: '44275456'
+          service/vms4prdhdb03/30003/SHIPPED_LOG_POSITION_TIME: 2024-01-23 12:49:24.734763
+          service/vms4prdhdb03/30003/SHIPPED_SAVEPOINT_LOG_POSITION: '0'
+          service/vms4prdhdb03/30003/SHIPPED_SAVEPOINT_START_TIME: '-'
+          service/vms4prdhdb03/30003/SHIPPED_SAVEPOINT_VERSION: '0'
+          service/vms4prdhdb03/30003/SITE_ID: '2'
+          service/vms4prdhdb03/30003/SITE_NAME: TWO
+          service/vms4prdhdb03/30003/VOLUME_ID: '2'
+          service/vms4prdhdb03/30007/CREATION_TIME: 2024-01-23 11:19:36.122607
+          service/vms4prdhdb03/30007/DATABASE: H4P
+          service/vms4prdhdb03/30007/FULL_SYNC: DISABLED
+          service/vms4prdhdb03/30007/HOST: vms4prdhdb03
+          service/vms4prdhdb03/30007/LAST_LOG_POSITION: '327488'
+          service/vms4prdhdb03/30007/LAST_LOG_POSITION_TIME: 2024-01-23 12:48:52.264973
+          service/vms4prdhdb03/30007/LAST_RESET_TIME: 2024-01-23 11:19:36.122607
+          service/vms4prdhdb03/30007/LAST_SAVEPOINT_LOG_POSITION: '326723'
+          service/vms4prdhdb03/30007/LAST_SAVEPOINT_START_TIME: 2024-01-23 12:47:32.087214
+          service/vms4prdhdb03/30007/LAST_SAVEPOINT_VERSION: '159'
+          service/vms4prdhdb03/30007/OPERATION_MODE: logreplay
+          service/vms4prdhdb03/30007/PORT: '30007'
+          service/vms4prdhdb03/30007/REPLAYED_LOG_POSITION: '327431'
+          service/vms4prdhdb03/30007/REPLAYED_LOG_POSITION_TIME: 2024-01-23 12:48:52.264973
+          service/vms4prdhdb03/30007/REPLICATION_MODE: SYNC
+          service/vms4prdhdb03/30007/REPLICATION_STATUS: ACTIVE
+          service/vms4prdhdb03/30007/REPLICATION_STATUS_DETAILS: ''
+          service/vms4prdhdb03/30007/RESET_COUNT: '0'
+          service/vms4prdhdb03/30007/SECONDARY_ACTIVE_STATUS: YES
+          service/vms4prdhdb03/30007/SECONDARY_CONNECT_TIME: 2024-01-23 11:20:23.947754
+          service/vms4prdhdb03/30007/SECONDARY_FAILOVER_COUNT: '0'
+          service/vms4prdhdb03/30007/SECONDARY_HOST: vms4prdhdb01
+          service/vms4prdhdb03/30007/SECONDARY_PORT: '30007'
+          service/vms4prdhdb03/30007/SECONDARY_RECONNECT_COUNT: '0'
+          service/vms4prdhdb03/30007/SECONDARY_SITE_ID: '1'
+          service/vms4prdhdb03/30007/SECONDARY_SITE_NAME: ONE
+          service/vms4prdhdb03/30007/SERVICE_NAME: xsengine
+          service/vms4prdhdb03/30007/SHIPPED_DELTA_REPLICA_COUNT: '0'
+          service/vms4prdhdb03/30007/SHIPPED_DELTA_REPLICA_DURATION: '0'
+          service/vms4prdhdb03/30007/SHIPPED_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30007/SHIPPED_FULL_REPLICA_COUNT: '0'
+          service/vms4prdhdb03/30007/SHIPPED_FULL_REPLICA_DURATION: '0'
+          service/vms4prdhdb03/30007/SHIPPED_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30007/SHIPPED_LAST_DELTA_REPLICA_END_TIME: '-'
+          service/vms4prdhdb03/30007/SHIPPED_LAST_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30007/SHIPPED_LAST_DELTA_REPLICA_START_TIME: '-'
+          service/vms4prdhdb03/30007/SHIPPED_LAST_FULL_REPLICA_END_TIME: '-'
+          service/vms4prdhdb03/30007/SHIPPED_LAST_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30007/SHIPPED_LAST_FULL_REPLICA_START_TIME: '-'
+          service/vms4prdhdb03/30007/SHIPPED_LOG_BUFFERS_COUNT: '649'
+          service/vms4prdhdb03/30007/SHIPPED_LOG_BUFFERS_DURATION: '2887506'
+          service/vms4prdhdb03/30007/SHIPPED_LOG_BUFFERS_SIZE: '2658304'
+          service/vms4prdhdb03/30007/SHIPPED_LOG_POSITION: '327488'
+          service/vms4prdhdb03/30007/SHIPPED_LOG_POSITION_TIME: 2024-01-23 12:48:52.264973
+          service/vms4prdhdb03/30007/SHIPPED_SAVEPOINT_LOG_POSITION: '0'
+          service/vms4prdhdb03/30007/SHIPPED_SAVEPOINT_START_TIME: '-'
+          service/vms4prdhdb03/30007/SHIPPED_SAVEPOINT_VERSION: '0'
+          service/vms4prdhdb03/30007/SITE_ID: '2'
+          service/vms4prdhdb03/30007/SITE_NAME: TWO
+          service/vms4prdhdb03/30007/VOLUME_ID: '3'
+          service/vms4prdhdb04/30003/CREATION_TIME: 2024-01-23 11:19:36.197798
+          service/vms4prdhdb04/30003/DATABASE: H4P
+          service/vms4prdhdb04/30003/FULL_SYNC: DISABLED
+          service/vms4prdhdb04/30003/HOST: vms4prdhdb04
+          service/vms4prdhdb04/30003/LAST_LOG_POSITION: '335040'
+          service/vms4prdhdb04/30003/LAST_LOG_POSITION_TIME: 2024-01-23 12:48:52.265153
+          service/vms4prdhdb04/30003/LAST_RESET_TIME: 2024-01-23 11:19:36.197798
+          service/vms4prdhdb04/30003/LAST_SAVEPOINT_LOG_POSITION: '334275'
+          service/vms4prdhdb04/30003/LAST_SAVEPOINT_START_TIME: 2024-01-23 12:47:32.083622
+          service/vms4prdhdb04/30003/LAST_SAVEPOINT_VERSION: '159'
+          service/vms4prdhdb04/30003/OPERATION_MODE: logreplay
+          service/vms4prdhdb04/30003/PORT: '30003'
+          service/vms4prdhdb04/30003/REPLAYED_LOG_POSITION: '334983'
+          service/vms4prdhdb04/30003/REPLAYED_LOG_POSITION_TIME: 2024-01-23 12:48:52.265153
+          service/vms4prdhdb04/30003/REPLICATION_MODE: SYNC
+          service/vms4prdhdb04/30003/REPLICATION_STATUS: ACTIVE
+          service/vms4prdhdb04/30003/REPLICATION_STATUS_DETAILS: ''
+          service/vms4prdhdb04/30003/RESET_COUNT: '0'
+          service/vms4prdhdb04/30003/SECONDARY_ACTIVE_STATUS: YES
+          service/vms4prdhdb04/30003/SECONDARY_CONNECT_TIME: 2024-01-23 11:20:26.583726
+          service/vms4prdhdb04/30003/SECONDARY_FAILOVER_COUNT: '0'
+          service/vms4prdhdb04/30003/SECONDARY_HOST: vms4prdhdb02
+          service/vms4prdhdb04/30003/SECONDARY_PORT: '30003'
+          service/vms4prdhdb04/30003/SECONDARY_RECONNECT_COUNT: '0'
+          service/vms4prdhdb04/30003/SECONDARY_SITE_ID: '1'
+          service/vms4prdhdb04/30003/SECONDARY_SITE_NAME: ONE
+          service/vms4prdhdb04/30003/SERVICE_NAME: indexserver
+          service/vms4prdhdb04/30003/SHIPPED_DELTA_REPLICA_COUNT: '0'
+          service/vms4prdhdb04/30003/SHIPPED_DELTA_REPLICA_DURATION: '0'
+          service/vms4prdhdb04/30003/SHIPPED_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb04/30003/SHIPPED_FULL_REPLICA_COUNT: '0'
+          service/vms4prdhdb04/30003/SHIPPED_FULL_REPLICA_DURATION: '0'
+          service/vms4prdhdb04/30003/SHIPPED_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb04/30003/SHIPPED_LAST_DELTA_REPLICA_END_TIME: '-'
+          service/vms4prdhdb04/30003/SHIPPED_LAST_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb04/30003/SHIPPED_LAST_DELTA_REPLICA_START_TIME: '-'
+          service/vms4prdhdb04/30003/SHIPPED_LAST_FULL_REPLICA_END_TIME: '-'
+          service/vms4prdhdb04/30003/SHIPPED_LAST_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb04/30003/SHIPPED_LAST_FULL_REPLICA_START_TIME: '-'
+          service/vms4prdhdb04/30003/SHIPPED_LOG_BUFFERS_COUNT: '667'
+          service/vms4prdhdb04/30003/SHIPPED_LOG_BUFFERS_DURATION: '2563630'
+          service/vms4prdhdb04/30003/SHIPPED_LOG_BUFFERS_SIZE: '2732032'
+          service/vms4prdhdb04/30003/SHIPPED_LOG_POSITION: '335040'
+          service/vms4prdhdb04/30003/SHIPPED_LOG_POSITION_TIME: 2024-01-23 12:48:52.265153
+          service/vms4prdhdb04/30003/SHIPPED_SAVEPOINT_LOG_POSITION: '0'
+          service/vms4prdhdb04/30003/SHIPPED_SAVEPOINT_START_TIME: '-'
+          service/vms4prdhdb04/30003/SHIPPED_SAVEPOINT_VERSION: '0'
+          service/vms4prdhdb04/30003/SITE_ID: '2'
+          service/vms4prdhdb04/30003/SITE_NAME: TWO
+          service/vms4prdhdb04/30003/VOLUME_ID: '4'
+          site/1/REPLICATION_MODE: SYNC
+          site/1/REPLICATION_STATUS: ACTIVE
+          site/1/SITE_NAME: ONE
+          site/1/SOURCE_SITE_ID: '2'
+          site/2/REPLICATION_MODE: PRIMARY
+          site/2/SITE_NAME: TWO
+        host_configuration:
+          host/vms4prdhdb03/failoverActualGroup: default
+          host/vms4prdhdb03/failoverConfigGroup: default
+          host/vms4prdhdb03/failoverStatus: ''
+          host/vms4prdhdb03/host: vms4prdhdb03
+          host/vms4prdhdb03/hostActive: yes
+          host/vms4prdhdb03/hostActualRoles: worker
+          host/vms4prdhdb03/hostConfigRoles: worker
+          host/vms4prdhdb03/hostStatus: ok
+          host/vms4prdhdb03/indexServerActualRole: master
+          host/vms4prdhdb03/indexServerConfigRole: worker
+          host/vms4prdhdb03/nameServerActualRole: master
+          host/vms4prdhdb03/nameServerConfigRole: master 1
+          host/vms4prdhdb03/removeStatus: ''
+          host/vms4prdhdb03/storageActualPartition: '1'
+          host/vms4prdhdb03/storageConfigPartition: '1'
+          host/vms4prdhdb03/storagePartition: '2'
+          host/vms4prdhdb03/workerActualGroups: default
+          host/vms4prdhdb03/workerConfigGroups: default
+          host/vms4prdhdb04/failoverActualGroup: default
+          host/vms4prdhdb04/failoverConfigGroup: default
+          host/vms4prdhdb04/failoverStatus: ''
+          host/vms4prdhdb04/host: vms4prdhdb04
+          host/vms4prdhdb04/hostActive: yes
+          host/vms4prdhdb04/hostActualRoles: worker
+          host/vms4prdhdb04/hostConfigRoles: worker
+          host/vms4prdhdb04/hostStatus: ok
+          host/vms4prdhdb04/indexServerActualRole: slave
+          host/vms4prdhdb04/indexServerConfigRole: worker
+          host/vms4prdhdb04/nameServerActualRole: slave
+          host/vms4prdhdb04/nameServerConfigRole: slave
+          host/vms4prdhdb04/removeStatus: ''
+          host/vms4prdhdb04/storageActualPartition: '2'
+          host/vms4prdhdb04/storageConfigPartition: '2'
+          host/vms4prdhdb04/workerActualGroups: default
+          host/vms4prdhdb04/workerConfigGroups: default
+          overall_status: ok
+        sr_state:
+          hasConsumers: 'true'
+          isConsumer: 'false'
+          isPrimarySuspended: 'false'
+          isSource: 'true'
+          isTakeoverActive: 'false'
+          mapping/vms4prdhdb03:
+          - TWO/vms4prdhdb03
+          - ONE/vms4prdhdb01
+          mapping/vms4prdhdb04:
+          - TWO/vms4prdhdb04
+          - ONE/vms4prdhdb02
+          mode: primary
+          online: 'true'
+          operation_mode: primary
+          siteMapping/TWO: ONE
+          siteOperationMode/ONE: logreplay
+          siteOperationMode/TWO: primary
+          siteReplicationMode/ONE: sync
+          siteReplicationMode/TWO: primary
+          siteTier/ONE: '2'
+          siteTier/TWO: '1'
+          site_id: '2'
+          site_name: TWO
+    sapservices:
+    - LD_LIBRARY_PATH=/usr/sap/H4P/HDB00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/H4P/HDB00/exe/sapstartsrv pf=/usr/sap/H4P/SYS/profile/H4P_HDB00_vms4prdhdb04 -D -u h4padm
+- name: vms4prdhdb03
+  ip: 172.31.0.13
+  sap_instances:
+  - '00'
+  agent:
+    force_id: 16bd3ed1-923d-46ff-b6d0-9bfed42e387b
+  hardware:
+    cpus: 4
+    memory_mb: 32043
+    sockets: 1
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp5
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP5
+      VERSION: 15-SP5
+      VERSION_ID: '15.5'
+  network:
+    addresses:
+    - 10.0.0.7/24
+    - 10.0.0.10/24
+    hosts:
+    - ip: 10.0.0.7
+      names:
+      - vms4prdhdb03.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net
+      - vms4prdhdb03
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    metadata:
+      /metadata/instance:
+        compute:
+          name: vms4prdhdb03
+          azEnvironment: AzurePublicCloud
+          isHostCompatibilityLayerVm: 'true'
+          location: westeurope
+          offer: sles-sap-15-sp5
+          osProfile:
+            adminUsername: azureuser
+            computerName: vms4prdhdb03
+            disablePasswordAuthentication: 'true'
+          osType: Linux
+          plan: {}
+          platformFaultDomain: '0'
+          platformUpdateDomain: '0'
+          provider: Microsoft.Compute
+          publisher: suse
+          resourceGroupName: SCALEOUT
+          resourceId: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/SCALEOUT/providers/Microsoft.Compute/virtualMachines/vms4prdhdb03
+          securityProfile:
+            secureBootEnabled: 'true'
+            virtualTpmEnabled: 'true'
+          sku: gen2
+          storageProfile:
+            imageReference:
+              offer: sles-sap-15-sp5
+              publisher: suse
+              sku: gen2
+              version: latest
+            osDisk:
+              name: vms4prdhdb03_OsDisk_1
+              caching: ReadWrite
+              createOption: FromImage
+              diffDiskSettings:
+                option: ''
+              diskSizeGB: '30'
+              encryptionSettings:
+                enabled: 'false'
+              image:
+                uri: ''
+              managedDisk:
+                id: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/SCALEOUT/providers/Microsoft.Compute/disks/vms4prdhdb03_OsDisk_1
+                storageAccountType: Premium_LRS
+              osType: Linux
+              vhd:
+                uri: ''
+              writeAcceleratorEnabled: 'false'
+          subscriptionId: 00000000-0000-0000-0000-000000000000
+          tags: ''
+          version: 2023.12.14
+          vmId: 5f5d6fb7-335c-46b7-94f3-d65858b8747e
+          vmSize: Standard_E4ads_v5
+          zone: '1'
+        network:
+          interface:
+          - ipv4:
+              ipAddress:
+              - privateIpAddress: 10.0.0.7
+              subnet:
+              - address: 10.0.0.0
+                prefix: '24'
+            ipv6: {}
+            macAddress: 9230B07A29D0
+    provider: azure
+  subscription:
+    products:
+    - arch: x86_64
+      identifier: SLES_SAP
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-ha
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-containers
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-development-tools
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-live-patching
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-public-cloud
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-python3
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-web-scripting
+      status: Registered
+      version: '15.5'
+  packages:
+    saptune:
+      version: 3.1.1
+  saptune:
+    status:
+      $schema: file:///usr/share/saptune/schemas/1.0/saptune_status.schema.json
+      argv: saptune --format json status
+      command: status
+      exit code: 0
+      messages:
+      - message: |
+          sysctl.go:75: Parameter 'fs.aio-max-nr' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(18446744073709551615).
+        priority: WARNING
+      - message: |
+          ini.go:310: block device related section settings detected: Traversing all block devices can take a considerable amount of time.
+        priority: NOTICE
+      pid: 32238
+      publish time: 2024-01-23 12:49:31.597
+      result:
+        Notes applied:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes applied by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Notes enabled:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes enabled additionally: []
+        Notes enabled by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Solution applied:
+        - Solution ID: HANA
+          applied partially: false
+        Solution enabled:
+        - HANA
+        configured version: '3'
+        package version: 3.1.1
+        remember message: |2+
+
+          The systemd system state is NOT ok.
+          Please call 'saptune check' to get guidance to resolve the issues!
+
+        services:
+          sapconf: []
+          saptune:
+          - enabled
+          - active
+          tuned:
+          - disabled
+          - inactive
+        staging:
+          Notes staged: []
+          Solutions staged: []
+          staging enabled: false
+        systemd system state: degraded
+        tuning state: compliant
+        virtualization: microsoft
+  sap:
+    systems:
+    - sid: H4P
+      profile:
+        HDB_LINKED_BINARIES: yes
+        HDB_SHARED_BINARIES: yes
+        SAPGLOBALHOST: vms4prdhdb03
+        SAPSYSTEMNAME: H4P
+        hdbConfigType: DEFAULT
+        ssl/ciphersuites: 135:PFS:HIGH::EC_P256:EC_HIGH
+      landscape_id: ab98082cad9643b7d6fd6e995e11d369
+      databases:
+      - Active: yes
+        Container: ''
+        Database: H4P
+        Group: ''
+        GroupId: ''
+        Host: vms4prdhdb03
+        SqlPort: '30015'
+        User: ''
+        UserId: ''
+      instances:
+      - name: HDB00
+        properties:
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://vms4prdhdb03:50013/sapparamEN.html
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: DBServices
+          propertytype: Attribute
+          value: YES
+        - property: HANA Roles
+          propertytype: Attribute
+          value: worker
+        - property: StartPriority
+          propertytype: Attribute
+          value: '0.3'
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '00'
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: H4P
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: vms4prdhdb03
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: HDB00
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        processes:
+        - name: hdbdaemon
+          description: HDB Daemon
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:30:49
+          pid: 8747
+          starttime: 2024 01 23 11:18:42
+          textstatus: Running
+        - name: hdbcompileserver
+          description: HDB Compileserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:30:29
+          pid: 9517
+          starttime: 2024 01 23 11:19:02
+          textstatus: Running
+        - name: hdbindexserver
+          description: HDB Indexserver-H4P
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:30:29
+          pid: 9562
+          starttime: 2024 01 23 11:19:02
+          textstatus: Running
+        - name: hdbnameserver
+          description: HDB Nameserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:30:49
+          pid: 8879
+          starttime: 2024 01 23 11:18:42
+          textstatus: Running
+        - name: hdbpreprocessor
+          description: HDB Preprocessor
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:30:29
+          pid: 9520
+          starttime: 2024 01 23 11:19:02
+          textstatus: Running
+        - name: hdbwebdispatcher
+          description: HDB Web Dispatcher
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:29:55
+          pid: 10395
+          starttime: 2024 01 23 11:19:36
+          textstatus: Running
+        - name: hdbxsengine
+          description: HDB XSEngine-H4P
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:30:29
+          pid: 9565
+          starttime: 2024 01 23 11:19:02
+          textstatus: Running
+        system_instances:
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: HDB|HDB_WORKER
+          hostname: vms4prdhdb03
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '0.3'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: HDB|HDB_WORKER
+          hostname: vms4prdhdb04
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '0.3'
+        system_replication:
+          local_site_id: '2'
+          overall_replication_status: ACTIVE
+          service/vms4prdhdb03/30001/CREATION_TIME: 2024-01-23 11:19:01.624275
+          service/vms4prdhdb03/30001/DATABASE: SYSTEMDB
+          service/vms4prdhdb03/30001/FULL_SYNC: DISABLED
+          service/vms4prdhdb03/30001/HOST: vms4prdhdb03
+          service/vms4prdhdb03/30001/LAST_LOG_POSITION: '40853120'
+          service/vms4prdhdb03/30001/LAST_LOG_POSITION_TIME: 2024-01-23 12:49:28.929891
+          service/vms4prdhdb03/30001/LAST_RESET_TIME: 2024-01-23 11:19:01.624275
+          service/vms4prdhdb03/30001/LAST_SAVEPOINT_LOG_POSITION: '40846594'
+          service/vms4prdhdb03/30001/LAST_SAVEPOINT_START_TIME: 2024-01-23 12:45:21.196418
+          service/vms4prdhdb03/30001/LAST_SAVEPOINT_VERSION: '162'
+          service/vms4prdhdb03/30001/OPERATION_MODE: logreplay
+          service/vms4prdhdb03/30001/PORT: '30001'
+          service/vms4prdhdb03/30001/REPLAYED_LOG_POSITION: '40853120'
+          service/vms4prdhdb03/30001/REPLAYED_LOG_POSITION_TIME: 2024-01-23 12:49:28.929891
+          service/vms4prdhdb03/30001/REPLICATION_MODE: SYNC
+          service/vms4prdhdb03/30001/REPLICATION_STATUS: ACTIVE
+          service/vms4prdhdb03/30001/REPLICATION_STATUS_DETAILS: ''
+          service/vms4prdhdb03/30001/RESET_COUNT: '0'
+          service/vms4prdhdb03/30001/SECONDARY_ACTIVE_STATUS: YES
+          service/vms4prdhdb03/30001/SECONDARY_CONNECT_TIME: 2024-01-23 11:20:13.451114
+          service/vms4prdhdb03/30001/SECONDARY_FAILOVER_COUNT: '0'
+          service/vms4prdhdb03/30001/SECONDARY_HOST: vms4prdhdb01
+          service/vms4prdhdb03/30001/SECONDARY_PORT: '30001'
+          service/vms4prdhdb03/30001/SECONDARY_RECONNECT_COUNT: '0'
+          service/vms4prdhdb03/30001/SECONDARY_SITE_ID: '1'
+          service/vms4prdhdb03/30001/SECONDARY_SITE_NAME: ONE
+          service/vms4prdhdb03/30001/SERVICE_NAME: nameserver
+          service/vms4prdhdb03/30001/SHIPPED_DELTA_REPLICA_COUNT: '0'
+          service/vms4prdhdb03/30001/SHIPPED_DELTA_REPLICA_DURATION: '0'
+          service/vms4prdhdb03/30001/SHIPPED_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30001/SHIPPED_FULL_REPLICA_COUNT: '0'
+          service/vms4prdhdb03/30001/SHIPPED_FULL_REPLICA_DURATION: '0'
+          service/vms4prdhdb03/30001/SHIPPED_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30001/SHIPPED_LAST_DELTA_REPLICA_END_TIME: '-'
+          service/vms4prdhdb03/30001/SHIPPED_LAST_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30001/SHIPPED_LAST_DELTA_REPLICA_START_TIME: '-'
+          service/vms4prdhdb03/30001/SHIPPED_LAST_FULL_REPLICA_END_TIME: '-'
+          service/vms4prdhdb03/30001/SHIPPED_LAST_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30001/SHIPPED_LAST_FULL_REPLICA_START_TIME: '-'
+          service/vms4prdhdb03/30001/SHIPPED_LOG_BUFFERS_COUNT: '1907'
+          service/vms4prdhdb03/30001/SHIPPED_LOG_BUFFERS_DURATION: '10202682'
+          service/vms4prdhdb03/30001/SHIPPED_LOG_BUFFERS_SIZE: '8429568'
+          service/vms4prdhdb03/30001/SHIPPED_LOG_POSITION: '40853120'
+          service/vms4prdhdb03/30001/SHIPPED_LOG_POSITION_TIME: 2024-01-23 12:49:28.929891
+          service/vms4prdhdb03/30001/SHIPPED_SAVEPOINT_LOG_POSITION: '0'
+          service/vms4prdhdb03/30001/SHIPPED_SAVEPOINT_START_TIME: '-'
+          service/vms4prdhdb03/30001/SHIPPED_SAVEPOINT_VERSION: '0'
+          service/vms4prdhdb03/30001/SITE_ID: '2'
+          service/vms4prdhdb03/30001/SITE_NAME: TWO
+          service/vms4prdhdb03/30001/VOLUME_ID: '1'
+          service/vms4prdhdb03/30003/CREATION_TIME: 2024-01-23 11:19:31.811857
+          service/vms4prdhdb03/30003/DATABASE: H4P
+          service/vms4prdhdb03/30003/FULL_SYNC: DISABLED
+          service/vms4prdhdb03/30003/HOST: vms4prdhdb03
+          service/vms4prdhdb03/30003/LAST_LOG_POSITION: '44275456'
+          service/vms4prdhdb03/30003/LAST_LOG_POSITION_TIME: 2024-01-23 12:49:24.734763
+          service/vms4prdhdb03/30003/LAST_RESET_TIME: 2024-01-23 11:19:31.811857
+          service/vms4prdhdb03/30003/LAST_SAVEPOINT_LOG_POSITION: '44259714'
+          service/vms4prdhdb03/30003/LAST_SAVEPOINT_START_TIME: 2024-01-23 12:46:24.603930
+          service/vms4prdhdb03/30003/LAST_SAVEPOINT_VERSION: '162'
+          service/vms4prdhdb03/30003/OPERATION_MODE: logreplay
+          service/vms4prdhdb03/30003/PORT: '30003'
+          service/vms4prdhdb03/30003/REPLAYED_LOG_POSITION: '44275456'
+          service/vms4prdhdb03/30003/REPLAYED_LOG_POSITION_TIME: 2024-01-23 12:49:24.734763
+          service/vms4prdhdb03/30003/REPLICATION_MODE: SYNC
+          service/vms4prdhdb03/30003/REPLICATION_STATUS: ACTIVE
+          service/vms4prdhdb03/30003/REPLICATION_STATUS_DETAILS: ''
+          service/vms4prdhdb03/30003/RESET_COUNT: '0'
+          service/vms4prdhdb03/30003/SECONDARY_ACTIVE_STATUS: YES
+          service/vms4prdhdb03/30003/SECONDARY_CONNECT_TIME: 2024-01-23 11:20:23.742701
+          service/vms4prdhdb03/30003/SECONDARY_FAILOVER_COUNT: '0'
+          service/vms4prdhdb03/30003/SECONDARY_HOST: vms4prdhdb01
+          service/vms4prdhdb03/30003/SECONDARY_PORT: '30003'
+          service/vms4prdhdb03/30003/SECONDARY_RECONNECT_COUNT: '0'
+          service/vms4prdhdb03/30003/SECONDARY_SITE_ID: '1'
+          service/vms4prdhdb03/30003/SECONDARY_SITE_NAME: ONE
+          service/vms4prdhdb03/30003/SERVICE_NAME: indexserver
+          service/vms4prdhdb03/30003/SHIPPED_DELTA_REPLICA_COUNT: '0'
+          service/vms4prdhdb03/30003/SHIPPED_DELTA_REPLICA_DURATION: '0'
+          service/vms4prdhdb03/30003/SHIPPED_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30003/SHIPPED_FULL_REPLICA_COUNT: '0'
+          service/vms4prdhdb03/30003/SHIPPED_FULL_REPLICA_DURATION: '0'
+          service/vms4prdhdb03/30003/SHIPPED_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30003/SHIPPED_LAST_DELTA_REPLICA_END_TIME: '-'
+          service/vms4prdhdb03/30003/SHIPPED_LAST_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30003/SHIPPED_LAST_DELTA_REPLICA_START_TIME: '-'
+          service/vms4prdhdb03/30003/SHIPPED_LAST_FULL_REPLICA_END_TIME: '-'
+          service/vms4prdhdb03/30003/SHIPPED_LAST_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30003/SHIPPED_LAST_FULL_REPLICA_START_TIME: '-'
+          service/vms4prdhdb03/30003/SHIPPED_LOG_BUFFERS_COUNT: '9528'
+          service/vms4prdhdb03/30003/SHIPPED_LOG_BUFFERS_DURATION: '38249241'
+          service/vms4prdhdb03/30003/SHIPPED_LOG_BUFFERS_SIZE: '47390720'
+          service/vms4prdhdb03/30003/SHIPPED_LOG_POSITION: '44275456'
+          service/vms4prdhdb03/30003/SHIPPED_LOG_POSITION_TIME: 2024-01-23 12:49:24.734763
+          service/vms4prdhdb03/30003/SHIPPED_SAVEPOINT_LOG_POSITION: '0'
+          service/vms4prdhdb03/30003/SHIPPED_SAVEPOINT_START_TIME: '-'
+          service/vms4prdhdb03/30003/SHIPPED_SAVEPOINT_VERSION: '0'
+          service/vms4prdhdb03/30003/SITE_ID: '2'
+          service/vms4prdhdb03/30003/SITE_NAME: TWO
+          service/vms4prdhdb03/30003/VOLUME_ID: '2'
+          service/vms4prdhdb03/30007/CREATION_TIME: 2024-01-23 11:19:36.122607
+          service/vms4prdhdb03/30007/DATABASE: H4P
+          service/vms4prdhdb03/30007/FULL_SYNC: DISABLED
+          service/vms4prdhdb03/30007/HOST: vms4prdhdb03
+          service/vms4prdhdb03/30007/LAST_LOG_POSITION: '327488'
+          service/vms4prdhdb03/30007/LAST_LOG_POSITION_TIME: 2024-01-23 12:48:52.264973
+          service/vms4prdhdb03/30007/LAST_RESET_TIME: 2024-01-23 11:19:36.122607
+          service/vms4prdhdb03/30007/LAST_SAVEPOINT_LOG_POSITION: '326723'
+          service/vms4prdhdb03/30007/LAST_SAVEPOINT_START_TIME: 2024-01-23 12:47:32.087214
+          service/vms4prdhdb03/30007/LAST_SAVEPOINT_VERSION: '159'
+          service/vms4prdhdb03/30007/OPERATION_MODE: logreplay
+          service/vms4prdhdb03/30007/PORT: '30007'
+          service/vms4prdhdb03/30007/REPLAYED_LOG_POSITION: '327431'
+          service/vms4prdhdb03/30007/REPLAYED_LOG_POSITION_TIME: 2024-01-23 12:48:52.264973
+          service/vms4prdhdb03/30007/REPLICATION_MODE: SYNC
+          service/vms4prdhdb03/30007/REPLICATION_STATUS: ACTIVE
+          service/vms4prdhdb03/30007/REPLICATION_STATUS_DETAILS: ''
+          service/vms4prdhdb03/30007/RESET_COUNT: '0'
+          service/vms4prdhdb03/30007/SECONDARY_ACTIVE_STATUS: YES
+          service/vms4prdhdb03/30007/SECONDARY_CONNECT_TIME: 2024-01-23 11:20:23.947754
+          service/vms4prdhdb03/30007/SECONDARY_FAILOVER_COUNT: '0'
+          service/vms4prdhdb03/30007/SECONDARY_HOST: vms4prdhdb01
+          service/vms4prdhdb03/30007/SECONDARY_PORT: '30007'
+          service/vms4prdhdb03/30007/SECONDARY_RECONNECT_COUNT: '0'
+          service/vms4prdhdb03/30007/SECONDARY_SITE_ID: '1'
+          service/vms4prdhdb03/30007/SECONDARY_SITE_NAME: ONE
+          service/vms4prdhdb03/30007/SERVICE_NAME: xsengine
+          service/vms4prdhdb03/30007/SHIPPED_DELTA_REPLICA_COUNT: '0'
+          service/vms4prdhdb03/30007/SHIPPED_DELTA_REPLICA_DURATION: '0'
+          service/vms4prdhdb03/30007/SHIPPED_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30007/SHIPPED_FULL_REPLICA_COUNT: '0'
+          service/vms4prdhdb03/30007/SHIPPED_FULL_REPLICA_DURATION: '0'
+          service/vms4prdhdb03/30007/SHIPPED_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30007/SHIPPED_LAST_DELTA_REPLICA_END_TIME: '-'
+          service/vms4prdhdb03/30007/SHIPPED_LAST_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30007/SHIPPED_LAST_DELTA_REPLICA_START_TIME: '-'
+          service/vms4prdhdb03/30007/SHIPPED_LAST_FULL_REPLICA_END_TIME: '-'
+          service/vms4prdhdb03/30007/SHIPPED_LAST_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb03/30007/SHIPPED_LAST_FULL_REPLICA_START_TIME: '-'
+          service/vms4prdhdb03/30007/SHIPPED_LOG_BUFFERS_COUNT: '649'
+          service/vms4prdhdb03/30007/SHIPPED_LOG_BUFFERS_DURATION: '2887506'
+          service/vms4prdhdb03/30007/SHIPPED_LOG_BUFFERS_SIZE: '2658304'
+          service/vms4prdhdb03/30007/SHIPPED_LOG_POSITION: '327488'
+          service/vms4prdhdb03/30007/SHIPPED_LOG_POSITION_TIME: 2024-01-23 12:48:52.264973
+          service/vms4prdhdb03/30007/SHIPPED_SAVEPOINT_LOG_POSITION: '0'
+          service/vms4prdhdb03/30007/SHIPPED_SAVEPOINT_START_TIME: '-'
+          service/vms4prdhdb03/30007/SHIPPED_SAVEPOINT_VERSION: '0'
+          service/vms4prdhdb03/30007/SITE_ID: '2'
+          service/vms4prdhdb03/30007/SITE_NAME: TWO
+          service/vms4prdhdb03/30007/VOLUME_ID: '3'
+          service/vms4prdhdb04/30003/CREATION_TIME: 2024-01-23 11:19:36.197798
+          service/vms4prdhdb04/30003/DATABASE: H4P
+          service/vms4prdhdb04/30003/FULL_SYNC: DISABLED
+          service/vms4prdhdb04/30003/HOST: vms4prdhdb04
+          service/vms4prdhdb04/30003/LAST_LOG_POSITION: '335040'
+          service/vms4prdhdb04/30003/LAST_LOG_POSITION_TIME: 2024-01-23 12:48:52.265153
+          service/vms4prdhdb04/30003/LAST_RESET_TIME: 2024-01-23 11:19:36.197798
+          service/vms4prdhdb04/30003/LAST_SAVEPOINT_LOG_POSITION: '334275'
+          service/vms4prdhdb04/30003/LAST_SAVEPOINT_START_TIME: 2024-01-23 12:47:32.083622
+          service/vms4prdhdb04/30003/LAST_SAVEPOINT_VERSION: '159'
+          service/vms4prdhdb04/30003/OPERATION_MODE: logreplay
+          service/vms4prdhdb04/30003/PORT: '30003'
+          service/vms4prdhdb04/30003/REPLAYED_LOG_POSITION: '334983'
+          service/vms4prdhdb04/30003/REPLAYED_LOG_POSITION_TIME: 2024-01-23 12:48:52.265153
+          service/vms4prdhdb04/30003/REPLICATION_MODE: SYNC
+          service/vms4prdhdb04/30003/REPLICATION_STATUS: ACTIVE
+          service/vms4prdhdb04/30003/REPLICATION_STATUS_DETAILS: ''
+          service/vms4prdhdb04/30003/RESET_COUNT: '0'
+          service/vms4prdhdb04/30003/SECONDARY_ACTIVE_STATUS: YES
+          service/vms4prdhdb04/30003/SECONDARY_CONNECT_TIME: 2024-01-23 11:20:26.583726
+          service/vms4prdhdb04/30003/SECONDARY_FAILOVER_COUNT: '0'
+          service/vms4prdhdb04/30003/SECONDARY_HOST: vms4prdhdb02
+          service/vms4prdhdb04/30003/SECONDARY_PORT: '30003'
+          service/vms4prdhdb04/30003/SECONDARY_RECONNECT_COUNT: '0'
+          service/vms4prdhdb04/30003/SECONDARY_SITE_ID: '1'
+          service/vms4prdhdb04/30003/SECONDARY_SITE_NAME: ONE
+          service/vms4prdhdb04/30003/SERVICE_NAME: indexserver
+          service/vms4prdhdb04/30003/SHIPPED_DELTA_REPLICA_COUNT: '0'
+          service/vms4prdhdb04/30003/SHIPPED_DELTA_REPLICA_DURATION: '0'
+          service/vms4prdhdb04/30003/SHIPPED_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb04/30003/SHIPPED_FULL_REPLICA_COUNT: '0'
+          service/vms4prdhdb04/30003/SHIPPED_FULL_REPLICA_DURATION: '0'
+          service/vms4prdhdb04/30003/SHIPPED_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb04/30003/SHIPPED_LAST_DELTA_REPLICA_END_TIME: '-'
+          service/vms4prdhdb04/30003/SHIPPED_LAST_DELTA_REPLICA_SIZE: '0'
+          service/vms4prdhdb04/30003/SHIPPED_LAST_DELTA_REPLICA_START_TIME: '-'
+          service/vms4prdhdb04/30003/SHIPPED_LAST_FULL_REPLICA_END_TIME: '-'
+          service/vms4prdhdb04/30003/SHIPPED_LAST_FULL_REPLICA_SIZE: '0'
+          service/vms4prdhdb04/30003/SHIPPED_LAST_FULL_REPLICA_START_TIME: '-'
+          service/vms4prdhdb04/30003/SHIPPED_LOG_BUFFERS_COUNT: '667'
+          service/vms4prdhdb04/30003/SHIPPED_LOG_BUFFERS_DURATION: '2563630'
+          service/vms4prdhdb04/30003/SHIPPED_LOG_BUFFERS_SIZE: '2732032'
+          service/vms4prdhdb04/30003/SHIPPED_LOG_POSITION: '335040'
+          service/vms4prdhdb04/30003/SHIPPED_LOG_POSITION_TIME: 2024-01-23 12:48:52.265153
+          service/vms4prdhdb04/30003/SHIPPED_SAVEPOINT_LOG_POSITION: '0'
+          service/vms4prdhdb04/30003/SHIPPED_SAVEPOINT_START_TIME: '-'
+          service/vms4prdhdb04/30003/SHIPPED_SAVEPOINT_VERSION: '0'
+          service/vms4prdhdb04/30003/SITE_ID: '2'
+          service/vms4prdhdb04/30003/SITE_NAME: TWO
+          service/vms4prdhdb04/30003/VOLUME_ID: '4'
+          site/1/REPLICATION_MODE: SYNC
+          site/1/REPLICATION_STATUS: ACTIVE
+          site/1/SITE_NAME: ONE
+          site/1/SOURCE_SITE_ID: '2'
+          site/2/REPLICATION_MODE: PRIMARY
+          site/2/SITE_NAME: TWO
+        host_configuration:
+          host/vms4prdhdb03/failoverActualGroup: default
+          host/vms4prdhdb03/failoverConfigGroup: default
+          host/vms4prdhdb03/failoverStatus: ''
+          host/vms4prdhdb03/host: vms4prdhdb03
+          host/vms4prdhdb03/hostActive: yes
+          host/vms4prdhdb03/hostActualRoles: worker
+          host/vms4prdhdb03/hostConfigRoles: worker
+          host/vms4prdhdb03/hostStatus: ok
+          host/vms4prdhdb03/indexServerActualRole: master
+          host/vms4prdhdb03/indexServerConfigRole: worker
+          host/vms4prdhdb03/nameServerActualRole: master
+          host/vms4prdhdb03/nameServerConfigRole: master 1
+          host/vms4prdhdb03/removeStatus: ''
+          host/vms4prdhdb03/storageActualPartition: '1'
+          host/vms4prdhdb03/storageConfigPartition: '1'
+          host/vms4prdhdb03/storagePartition: '2'
+          host/vms4prdhdb03/workerActualGroups: default
+          host/vms4prdhdb03/workerConfigGroups: default
+          host/vms4prdhdb04/failoverActualGroup: default
+          host/vms4prdhdb04/failoverConfigGroup: default
+          host/vms4prdhdb04/failoverStatus: ''
+          host/vms4prdhdb04/host: vms4prdhdb04
+          host/vms4prdhdb04/hostActive: yes
+          host/vms4prdhdb04/hostActualRoles: worker
+          host/vms4prdhdb04/hostConfigRoles: worker
+          host/vms4prdhdb04/hostStatus: ok
+          host/vms4prdhdb04/indexServerActualRole: slave
+          host/vms4prdhdb04/indexServerConfigRole: worker
+          host/vms4prdhdb04/nameServerActualRole: slave
+          host/vms4prdhdb04/nameServerConfigRole: slave
+          host/vms4prdhdb04/removeStatus: ''
+          host/vms4prdhdb04/storageActualPartition: '2'
+          host/vms4prdhdb04/storageConfigPartition: '2'
+          host/vms4prdhdb04/workerActualGroups: default
+          host/vms4prdhdb04/workerConfigGroups: default
+          overall_status: ok
+        sr_state:
+          hasConsumers: 'true'
+          isConsumer: 'false'
+          isPrimarySuspended: 'false'
+          isSource: 'true'
+          isTakeoverActive: 'false'
+          mapping/vms4prdhdb03:
+          - TWO/vms4prdhdb03
+          - ONE/vms4prdhdb01
+          mapping/vms4prdhdb04:
+          - TWO/vms4prdhdb04
+          - ONE/vms4prdhdb02
+          mode: primary
+          online: 'true'
+          operation_mode: primary
+          siteMapping/TWO: ONE
+          siteOperationMode/ONE: logreplay
+          siteOperationMode/TWO: primary
+          siteReplicationMode/ONE: sync
+          siteReplicationMode/TWO: primary
+          siteTier/ONE: '2'
+          siteTier/TWO: '1'
+          site_id: '2'
+          site_name: TWO
+    sapservices:
+    - LD_LIBRARY_PATH=/usr/sap/H4P/HDB00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/H4P/HDB00/exe/sapstartsrv pf=/usr/sap/H4P/SYS/profile/H4P_HDB00_vms4prdhdb03 -D -u h4padm
+- name: vms4prdmm
+  ip: 172.31.0.14
+  agent:
+    force_id: 28edd956-2155-487e-a4eb-f3d4cf7c9543
+  hardware:
+    cpus: 2
+    memory_mb: 3862
+    sockets: 1
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp5
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP5
+      VERSION: 15-SP5
+      VERSION_ID: '15.5'
+  network:
+    addresses:
+    - 10.0.0.8/24
+    hosts:
+    - ip: 10.0.0.8
+      names:
+      - vms4prdmm.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net
+      - vms4prdmm
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    metadata:
+      /metadata/instance:
+        compute:
+          name: vms4prdmm
+          azEnvironment: AzurePublicCloud
+          isHostCompatibilityLayerVm: 'true'
+          location: westeurope
+          offer: sles-sap-15-sp5
+          osProfile:
+            adminUsername: azureuser
+            computerName: vms4prdmm
+            disablePasswordAuthentication: 'true'
+          osType: Linux
+          plan: {}
+          platformFaultDomain: '0'
+          platformUpdateDomain: '0'
+          provider: Microsoft.Compute
+          publisher: suse
+          resourceGroupName: SCALEOUT
+          resourceId: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/SCALEOUT/providers/Microsoft.Compute/virtualMachines/vms4prdmm
+          securityProfile:
+            secureBootEnabled: 'true'
+            virtualTpmEnabled: 'true'
+          sku: gen2
+          storageProfile:
+            imageReference:
+              offer: sles-sap-15-sp5
+              publisher: suse
+              sku: gen2
+              version: latest
+            osDisk:
+              name: vms4prdmm_OsDisk_1
+              caching: ReadWrite
+              createOption: FromImage
+              diffDiskSettings:
+                option: ''
+              diskSizeGB: '30'
+              encryptionSettings:
+                enabled: 'false'
+              image:
+                uri: ''
+              managedDisk:
+                id: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/SCALEOUT/providers/Microsoft.Compute/disks/vms4prdmm_OsDisk_1
+                storageAccountType: Premium_LRS
+              osType: Linux
+              vhd:
+                uri: ''
+              writeAcceleratorEnabled: 'false'
+          subscriptionId: 00000000-0000-0000-0000-000000000000
+          tags: ''
+          version: 2023.12.14
+          vmId: f7296e83-5eb9-432d-b714-cb0a5c1cbdea
+          vmSize: Standard_B2s
+          zone: '1'
+        network:
+          interface:
+          - ipv4:
+              ipAddress:
+              - privateIpAddress: 10.0.0.8
+              subnet:
+              - address: 10.0.0.0
+                prefix: '24'
+            ipv6: {}
+            macAddress: 4425EDD80CD2
+    provider: azure
+  subscription:
+    products:
+    - arch: x86_64
+      identifier: SLES_SAP
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-ha
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-containers
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-development-tools
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-live-patching
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-public-cloud
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-python3
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-web-scripting
+      status: Registered
+      version: '15.5'
+  packages:
+    saptune:
+      version: 3.1.1
+  saptune:
+    status:
+      $schema: file:///usr/share/saptune/schemas/1.0/saptune_status.schema.json
+      argv: saptune --format json status
+      command: status
+      exit code: 1
+      messages: []
+      pid: 12182
+      publish time: 2024-01-23 12:49:33.428
+      result:
+        Notes applied: []
+        Notes applied by Solution: []
+        Notes enabled: []
+        Notes enabled additionally: []
+        Notes enabled by Solution: []
+        Solution applied: []
+        Solution enabled: []
+        configured version: '3'
+        package version: 3.1.1
+        remember message: |2+
+
+          Remember: if you wish to automatically activate the note's and solution's tuning options after a reboot, you must enable and start saptune.service by running:
+           'saptune service enablestart'.
+          Your system has not yet been tuned. Please visit `saptune note` and `saptune solution` to start tuning.
+          The systemd system state is NOT ok.
+          Please call 'saptune check' to get guidance to resolve the issues!
+
+        services:
+          sapconf:
+          - enabled
+          - active
+          saptune:
+          - disabled
+          - inactive
+          tuned:
+          - disabled
+          - inactive
+        staging:
+          Notes staged: []
+          Solutions staged: []
+          staging enabled: false
+        systemd system state: degraded
+        tuning state: not tuned
+        virtualization: microsoft
+- name: vms4prdhdb02
+  ip: 172.31.0.15
+  sap_instances:
+  - '00'
+  agent:
+    force_id: 33ec3a15-103b-453b-b6b2-f3f971582dc5
+  hardware:
+    cpus: 4
+    memory_mb: 32043
+    sockets: 1
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp5
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP5
+      VERSION: 15-SP5
+      VERSION_ID: '15.5'
+  network:
+    addresses:
+    - 10.0.0.5/24
+    hosts:
+    - ip: 10.0.0.5
+      names:
+      - vms4prdhdb02.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net
+      - vms4prdhdb02
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    metadata:
+      /metadata/instance:
+        compute:
+          name: vms4prdhdb02
+          azEnvironment: AzurePublicCloud
+          isHostCompatibilityLayerVm: 'true'
+          location: westeurope
+          offer: sles-sap-15-sp5
+          osProfile:
+            adminUsername: azureuser
+            computerName: vms4prdhdb02
+            disablePasswordAuthentication: 'true'
+          osType: Linux
+          plan: {}
+          platformFaultDomain: '0'
+          platformUpdateDomain: '0'
+          provider: Microsoft.Compute
+          publisher: suse
+          resourceGroupName: SCALEOUT
+          resourceId: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/SCALEOUT/providers/Microsoft.Compute/virtualMachines/vms4prdhdb02
+          securityProfile:
+            secureBootEnabled: 'true'
+            virtualTpmEnabled: 'true'
+          sku: gen2
+          storageProfile:
+            imageReference:
+              offer: sles-sap-15-sp5
+              publisher: suse
+              sku: gen2
+              version: latest
+            osDisk:
+              name: vms4prdhdb02_OsDisk_1
+              caching: ReadWrite
+              createOption: FromImage
+              diffDiskSettings:
+                option: ''
+              diskSizeGB: '30'
+              encryptionSettings:
+                enabled: 'false'
+              image:
+                uri: ''
+              managedDisk:
+                id: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/SCALEOUT/providers/Microsoft.Compute/disks/vms4prdhdb02_OsDisk_1
+                storageAccountType: Premium_LRS
+              osType: Linux
+              vhd:
+                uri: ''
+              writeAcceleratorEnabled: 'false'
+          subscriptionId: 00000000-0000-0000-0000-000000000000
+          tags: ''
+          version: 2023.12.14
+          vmId: 84772fa1-ba4e-4da8-adf7-8ec34d4c2130
+          vmSize: Standard_E4ads_v5
+          zone: '1'
+        network:
+          interface:
+          - ipv4:
+              ipAddress:
+              - privateIpAddress: 10.0.0.5
+              subnet:
+              - address: 10.0.0.0
+                prefix: '24'
+            ipv6: {}
+            macAddress: 116CBA824C06
+    provider: azure
+  subscription:
+    products:
+    - arch: x86_64
+      identifier: SLES_SAP
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-ha
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-containers
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-development-tools
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-live-patching
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-public-cloud
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-python3
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-web-scripting
+      status: Registered
+      version: '15.5'
+  packages:
+    saptune:
+      version: 3.1.1
+  saptune:
+    status:
+      $schema: file:///usr/share/saptune/schemas/1.0/saptune_status.schema.json
+      argv: saptune --format json status
+      command: status
+      exit code: 0
+      messages:
+      - message: |
+          sysctl.go:75: Parameter 'fs.aio-max-nr' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(18446744073709551615).
+        priority: WARNING
+      - message: |
+          ini.go:310: block device related section settings detected: Traversing all block devices can take a considerable amount of time.
+        priority: NOTICE
+      pid: 11444
+      publish time: 2024-01-23 12:49:30.666
+      result:
+        Notes applied:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes applied by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Notes enabled:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes enabled additionally: []
+        Notes enabled by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Solution applied:
+        - Solution ID: HANA
+          applied partially: false
+        Solution enabled:
+        - HANA
+        configured version: '3'
+        package version: 3.1.1
+        remember message: |2+
+
+          The systemd system state is NOT ok.
+          Please call 'saptune check' to get guidance to resolve the issues!
+
+        services:
+          sapconf: []
+          saptune:
+          - enabled
+          - active
+          tuned:
+          - disabled
+          - inactive
+        staging:
+          Notes staged: []
+          Solutions staged: []
+          staging enabled: false
+        systemd system state: degraded
+        tuning state: compliant
+        virtualization: microsoft
+  sap:
+    systems:
+    - sid: H4P
+      profile:
+        HDB_LINKED_BINARIES: yes
+        HDB_SHARED_BINARIES: yes
+        SAPGLOBALHOST: vms4prdhdb01
+        SAPSYSTEMNAME: H4P
+        hdbConfigType: DEFAULT
+        ssl/ciphersuites: 135:PFS:HIGH::EC_P256:EC_HIGH
+      landscape_id: ab98082cad9643b7d6fd6e995e11d369
+      databases:
+      - Active: yes
+        Container: ''
+        Database: H4P
+        Group: ''
+        GroupId: ''
+        Host: vms4prdhdb01
+        SqlPort: '30015'
+        User: ''
+        UserId: ''
+      instances:
+      - name: HDB00
+        properties:
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://vms4prdhdb02:50013/sapparamEN.html
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: DBServices
+          propertytype: Attribute
+          value: YES
+        - property: HANA Roles
+          propertytype: Attribute
+          value: worker
+        - property: StartPriority
+          propertytype: Attribute
+          value: '0.3'
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '00'
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: H4P
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: vms4prdhdb02
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: HDB00
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        processes:
+        - name: hdbdaemon
+          description: HDB Daemon
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:29:28
+          pid: 10036
+          starttime: 2024 01 23 11:20:03
+          textstatus: Running
+        - name: hdbcompileserver
+          description: HDB Compileserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:29:10
+          pid: 10391
+          starttime: 2024 01 23 11:20:21
+          textstatus: Running
+        - name: hdbindexserver
+          description: HDB Indexserver-H4P
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:29:09
+          pid: 10437
+          starttime: 2024 01 23 11:20:22
+          textstatus: Running
+        - name: hdbnameserver
+          description: HDB Nameserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:29:28
+          pid: 10054
+          starttime: 2024 01 23 11:20:03
+          textstatus: Running
+        - name: hdbpreprocessor
+          description: HDB Preprocessor
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:29:10
+          pid: 10394
+          starttime: 2024 01 23 11:20:21
+          textstatus: Running
+        - name: hdbwebdispatcher
+          description: HDB Web Dispatcher
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:28:18
+          pid: 11195
+          starttime: 2024 01 23 11:21:13
+          textstatus: Running
+        system_instances:
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: HDB|HDB_WORKER
+          hostname: vms4prdhdb01
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '0.3'
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: HDB|HDB_WORKER
+          hostname: vms4prdhdb02
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '0.3'
+        system_replication:
+          local_site_id: '1'
+          site/1/PRIMARY_MASTERS: vms4prdhdb03
+          site/1/REPLICATION_MODE: SYNC
+          site/1/SITE_NAME: ONE
+          site/1/SOURCE_SITE_ID: '2'
+        host_configuration:
+          host/vms4prdhdb01/failoverActualGroup: default
+          host/vms4prdhdb01/failoverConfigGroup: default
+          host/vms4prdhdb01/failoverStatus: ''
+          host/vms4prdhdb01/host: vms4prdhdb01
+          host/vms4prdhdb01/hostActive: yes
+          host/vms4prdhdb01/hostActualRoles: worker
+          host/vms4prdhdb01/hostConfigRoles: worker
+          host/vms4prdhdb01/hostStatus: ok
+          host/vms4prdhdb01/indexServerActualRole: master
+          host/vms4prdhdb01/indexServerConfigRole: worker
+          host/vms4prdhdb01/nameServerActualRole: master
+          host/vms4prdhdb01/nameServerConfigRole: master 1
+          host/vms4prdhdb01/removeStatus: ''
+          host/vms4prdhdb01/storageActualPartition: '1'
+          host/vms4prdhdb01/storageConfigPartition: '1'
+          host/vms4prdhdb01/storagePartition: '2'
+          host/vms4prdhdb01/workerActualGroups: default
+          host/vms4prdhdb01/workerConfigGroups: default
+          host/vms4prdhdb02/failoverActualGroup: default
+          host/vms4prdhdb02/failoverConfigGroup: default
+          host/vms4prdhdb02/failoverStatus: ''
+          host/vms4prdhdb02/host: vms4prdhdb02
+          host/vms4prdhdb02/hostActive: yes
+          host/vms4prdhdb02/hostActualRoles: worker
+          host/vms4prdhdb02/hostConfigRoles: worker
+          host/vms4prdhdb02/hostStatus: ok
+          host/vms4prdhdb02/indexServerActualRole: slave
+          host/vms4prdhdb02/indexServerConfigRole: worker
+          host/vms4prdhdb02/nameServerActualRole: slave
+          host/vms4prdhdb02/nameServerConfigRole: slave
+          host/vms4prdhdb02/removeStatus: ''
+          host/vms4prdhdb02/storageActualPartition: '2'
+          host/vms4prdhdb02/storageConfigPartition: '2'
+          host/vms4prdhdb02/workerActualGroups: default
+          host/vms4prdhdb02/workerConfigGroups: default
+          overall_status: ok
+        sr_state:
+          active_primary_site: '2'
+          hasConsumers: 'false'
+          isConsumer: 'true'
+          isPrimarySuspended: 'false'
+          isSource: 'false'
+          isTakeoverActive: 'false'
+          isTimetravelEnabled: 'false'
+          mapping/vms4prdhdb01:
+          - TWO/vms4prdhdb03
+          - ONE/vms4prdhdb01
+          mapping/vms4prdhdb02:
+          - TWO/vms4prdhdb04
+          - ONE/vms4prdhdb02
+          mode: sync
+          online: 'true'
+          operation_mode: logreplay
+          primary_masters: vms4prdhdb03
+          replayMode: auto
+          siteMapping/TWO: ONE
+          siteOperationMode/ONE: logreplay
+          siteOperationMode/TWO: primary
+          siteReplicationMode/ONE: sync
+          siteReplicationMode/TWO: primary
+          siteTier/ONE: '2'
+          siteTier/TWO: '1'
+          site_id: '1'
+          site_name: ONE
+    sapservices:
+    - LD_LIBRARY_PATH=/usr/sap/H4P/HDB00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/H4P/HDB00/exe/sapstartsrv pf=/usr/sap/H4P/SYS/profile/H4P_HDB00_vms4prdhdb02 -D -u h4padm
+- name: vms4prdhdb01
+  ip: 172.31.0.16
+  sap_instances:
+  - '00'
+  agent:
+    force_id: f3463fd1-004a-4214-afd4-b15160b0d521
+  hardware:
+    cpus: 4
+    memory_mb: 32043
+    sockets: 1
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp5
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP5
+      VERSION: 15-SP5
+      VERSION_ID: '15.5'
+  network:
+    addresses:
+    - 10.0.0.4/24
+    hosts:
+    - ip: 10.0.0.4
+      names:
+      - vms4prdhdb01.l15cqsinwnpu5gfyrf1r5l51fe.ax.internal.cloudapp.net
+      - vms4prdhdb01
+  units:
+    pacemaker.service:
+      unit_file_state: enabled
+  cloud:
+    metadata:
+      /metadata/instance:
+        compute:
+          name: vms4prdhdb01
+          azEnvironment: AzurePublicCloud
+          isHostCompatibilityLayerVm: 'true'
+          location: westeurope
+          offer: sles-sap-15-sp5
+          osProfile:
+            adminUsername: azureuser
+            computerName: vms4prdhdb01
+            disablePasswordAuthentication: 'true'
+          osType: Linux
+          plan: {}
+          platformFaultDomain: '0'
+          platformUpdateDomain: '0'
+          provider: Microsoft.Compute
+          publisher: suse
+          resourceGroupName: SCALEOUT
+          resourceId: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/SCALEOUT/providers/Microsoft.Compute/virtualMachines/vms4prdhdb01
+          securityProfile:
+            secureBootEnabled: 'true'
+            virtualTpmEnabled: 'true'
+          sku: gen2
+          storageProfile:
+            imageReference:
+              offer: sles-sap-15-sp5
+              publisher: suse
+              sku: gen2
+              version: latest
+            osDisk:
+              name: vms4prdhdb01_OsDisk_1
+              caching: ReadWrite
+              createOption: FromImage
+              diffDiskSettings:
+                option: ''
+              diskSizeGB: '30'
+              encryptionSettings:
+                enabled: 'false'
+              image:
+                uri: ''
+              managedDisk:
+                id: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/SCALEOUT/providers/Microsoft.Compute/disks/vms4prdhdb01_OsDisk_1
+                storageAccountType: Premium_LRS
+              osType: Linux
+              vhd:
+                uri: ''
+              writeAcceleratorEnabled: 'false'
+          subscriptionId: 00000000-0000-0000-0000-000000000000
+          tags: ''
+          version: 2023.12.14
+          vmId: c86cc4cd-aa0f-4f54-a25a-57318389c62c
+          vmSize: Standard_E4ads_v5
+          zone: '1'
+        network:
+          interface:
+          - ipv4:
+              ipAddress:
+              - privateIpAddress: 10.0.0.4
+              subnet:
+              - address: 10.0.0.0
+                prefix: '24'
+            ipv6: {}
+            macAddress: D1722A52B269
+    provider: azure
+  subscription:
+    products:
+    - arch: x86_64
+      identifier: SLES_SAP
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-ha
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-containers
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-development-tools
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-live-patching
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-public-cloud
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-python3
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.5'
+    - arch: x86_64
+      identifier: sle-module-web-scripting
+      status: Registered
+      version: '15.5'
+  packages:
+    saptune:
+      version: 3.1.1
+  saptune:
+    status:
+      $schema: file:///usr/share/saptune/schemas/1.0/saptune_status.schema.json
+      argv: saptune --format json status
+      command: status
+      exit code: 0
+      messages:
+      - message: |
+          sysctl.go:75: Parameter 'fs.aio-max-nr' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(18446744073709551615).
+        priority: WARNING
+      - message: |
+          ini.go:310: block device related section settings detected: Traversing all block devices can take a considerable amount of time.
+        priority: NOTICE
+      pid: 7514
+      publish time: 2024-01-23 12:49:31.632
+      result:
+        Notes applied:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes applied by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Notes enabled:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes enabled additionally: []
+        Notes enabled by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Solution applied:
+        - Solution ID: HANA
+          applied partially: false
+        Solution enabled:
+        - HANA
+        configured version: '3'
+        package version: 3.1.1
+        remember message: |2+
+
+          The systemd system state is NOT ok.
+          Please call 'saptune check' to get guidance to resolve the issues!
+
+        services:
+          sapconf: []
+          saptune:
+          - enabled
+          - active
+          tuned:
+          - disabled
+          - inactive
+        staging:
+          Notes staged: []
+          Solutions staged: []
+          staging enabled: false
+        systemd system state: degraded
+        tuning state: compliant
+        virtualization: microsoft
+  sap:
+    systems:
+    - sid: H4P
+      profile:
+        HDB_LINKED_BINARIES: yes
+        HDB_SHARED_BINARIES: yes
+        SAPGLOBALHOST: vms4prdhdb01
+        SAPSYSTEMNAME: H4P
+        hdbConfigType: DEFAULT
+        ssl/ciphersuites: 135:PFS:HIGH::EC_P256:EC_HIGH
+      landscape_id: ab98082cad9643b7d6fd6e995e11d369
+      databases:
+      - Active: yes
+        Container: ''
+        Database: H4P
+        Group: ''
+        GroupId: ''
+        Host: vms4prdhdb01
+        SqlPort: '30015'
+        User: ''
+        UserId: ''
+      instances:
+      - name: HDB00
+        properties:
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://vms4prdhdb01:50013/sapparamEN.html
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: DBServices
+          propertytype: Attribute
+          value: YES
+        - property: HANA Roles
+          propertytype: Attribute
+          value: worker
+        - property: StartPriority
+          propertytype: Attribute
+          value: '0.3'
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '00'
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: H4P
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: vms4prdhdb01
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: HDB00
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        processes:
+        - name: hdbdaemon
+          description: HDB Daemon
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:29:18
+          pid: 11238
+          starttime: 2024 01 23 11:20:03
+          textstatus: Running
+        - name: hdbcompileserver
+          description: HDB Compileserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:29:05
+          pid: 11697
+          starttime: 2024 01 23 11:20:16
+          textstatus: Running
+        - name: hdbindexserver
+          description: HDB Indexserver-H4P
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:29:03
+          pid: 11750
+          starttime: 2024 01 23 11:20:18
+          textstatus: Running
+        - name: hdbnameserver
+          description: HDB Nameserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:29:18
+          pid: 11256
+          starttime: 2024 01 23 11:20:03
+          textstatus: Running
+        - name: hdbpreprocessor
+          description: HDB Preprocessor
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:29:05
+          pid: 11700
+          starttime: 2024 01 23 11:20:16
+          textstatus: Running
+        - name: hdbwebdispatcher
+          description: HDB Web Dispatcher
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:28:10
+          pid: 12791
+          starttime: 2024 01 23 11:21:11
+          textstatus: Running
+        - name: hdbxsengine
+          description: HDB XSEngine-H4P
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 1:29:03
+          pid: 11753
+          starttime: 2024 01 23 11:20:18
+          textstatus: Running
+        system_instances:
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: HDB|HDB_WORKER
+          hostname: vms4prdhdb01
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '0.3'
+        - currentInstance: false
+          dispstatus: SAPControl-GREEN
+          features: HDB|HDB_WORKER
+          hostname: vms4prdhdb02
+          httpPort: 50013
+          httpsPort: 50014
+          instanceNr: 0
+          startPriority: '0.3'
+        system_replication:
+          local_site_id: '1'
+          site/1/PRIMARY_MASTERS: vms4prdhdb03
+          site/1/REPLICATION_MODE: SYNC
+          site/1/SITE_NAME: ONE
+          site/1/SOURCE_SITE_ID: '2'
+        host_configuration:
+          host/vms4prdhdb01/failoverActualGroup: default
+          host/vms4prdhdb01/failoverConfigGroup: default
+          host/vms4prdhdb01/failoverStatus: ''
+          host/vms4prdhdb01/host: vms4prdhdb01
+          host/vms4prdhdb01/hostActive: yes
+          host/vms4prdhdb01/hostActualRoles: worker
+          host/vms4prdhdb01/hostConfigRoles: worker
+          host/vms4prdhdb01/hostStatus: ok
+          host/vms4prdhdb01/indexServerActualRole: master
+          host/vms4prdhdb01/indexServerConfigRole: worker
+          host/vms4prdhdb01/nameServerActualRole: master
+          host/vms4prdhdb01/nameServerConfigRole: master 1
+          host/vms4prdhdb01/removeStatus: ''
+          host/vms4prdhdb01/storageActualPartition: '1'
+          host/vms4prdhdb01/storageConfigPartition: '1'
+          host/vms4prdhdb01/storagePartition: '2'
+          host/vms4prdhdb01/workerActualGroups: default
+          host/vms4prdhdb01/workerConfigGroups: default
+          host/vms4prdhdb02/failoverActualGroup: default
+          host/vms4prdhdb02/failoverConfigGroup: default
+          host/vms4prdhdb02/failoverStatus: ''
+          host/vms4prdhdb02/host: vms4prdhdb02
+          host/vms4prdhdb02/hostActive: yes
+          host/vms4prdhdb02/hostActualRoles: worker
+          host/vms4prdhdb02/hostConfigRoles: worker
+          host/vms4prdhdb02/hostStatus: ok
+          host/vms4prdhdb02/indexServerActualRole: slave
+          host/vms4prdhdb02/indexServerConfigRole: worker
+          host/vms4prdhdb02/nameServerActualRole: slave
+          host/vms4prdhdb02/nameServerConfigRole: slave
+          host/vms4prdhdb02/removeStatus: ''
+          host/vms4prdhdb02/storageActualPartition: '2'
+          host/vms4prdhdb02/storageConfigPartition: '2'
+          host/vms4prdhdb02/workerActualGroups: default
+          host/vms4prdhdb02/workerConfigGroups: default
+          overall_status: ok
+        sr_state:
+          active_primary_site: '2'
+          hasConsumers: 'false'
+          isConsumer: 'true'
+          isPrimarySuspended: 'false'
+          isSource: 'false'
+          isTakeoverActive: 'false'
+          isTimetravelEnabled: 'false'
+          mapping/vms4prdhdb01:
+          - TWO/vms4prdhdb03
+          - ONE/vms4prdhdb01
+          mapping/vms4prdhdb02:
+          - TWO/vms4prdhdb04
+          - ONE/vms4prdhdb02
+          mode: sync
+          online: 'true'
+          operation_mode: logreplay
+          primary_masters: vms4prdhdb03
+          replayMode: auto
+          siteMapping/TWO: ONE
+          siteOperationMode/ONE: logreplay
+          siteOperationMode/TWO: primary
+          siteReplicationMode/ONE: sync
+          siteReplicationMode/TWO: primary
+          siteTier/ONE: '2'
+          siteTier/TWO: '1'
+          site_id: '1'
+          site_name: ONE
+    sapservices:
+    - LD_LIBRARY_PATH=/usr/sap/H4P/HDB00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/H4P/HDB00/exe/sapstartsrv pf=/usr/sap/H4P/SYS/profile/H4P_HDB00_vms4prdhdb01 -D -u h4padm
+clusters:
+- name: hana_scale_out_cluster
+  nodes:
+  - vms4prdhdb04
+  - vms4prdhdb03
+  - vms4prdmm
+  - vms4prdhdb02
+  - vms4prdhdb01
+  corosync:
+    consensus: 36000
+    join: 60
+    max_messages: 20
+    token: 30000
+    token_retransmits_before_loss_const: 10
+  state: S_IDLE
+  sbd:
+    config:
+      SBD_DELAY_START: '216'
+      SBD_DEVICE: /dev/disk/by-id/scsi-1LIO-ORG_sbdnfs:8d523830-a598-4568-b1d2-426286dbbdd4
+      SBD_MOVE_TO_ROOT_CGROUP: auto
+      SBD_OPTS: ''
+      SBD_PACEMAKER: yes
+      SBD_STARTMODE: always
+      SBD_SYNC_RESOURCE_STARTUP: yes
+      SBD_TIMEOUT_ACTION: flush,reboot
+      SBD_WATCHDOG_DEV: /dev/watchdog
+      SBD_WATCHDOG_TIMEOUT: '60'
+    devices:
+    - device: /dev/disk/by-id/scsi-1LIO-ORG_sbdnfs:8d523830-a598-4568-b1d2-426286dbbdd4
+      dump:
+        header_version: '2.1'
+        sector_size: 512
+        slots: 255
+        timeout_allocate: 2
+        timeout_loop: 1
+        timeout_msgwait: 120
+        timeout_watchdog: 60
+        uuid: 2c9aa9d0-d57b-49e2-8177-5c179e324068
+      list:
+      - name: vms4prdhdb01
+        id: 0
+        status: clear
+      - name: vms4prdhdb02
+        id: 1
+        status: clear
+      - name: vms4prdhdb03
+        id: 2
+        status: clear
+      - name: vms4prdhdb04
+        id: 3
+        status: clear
+      - name: vms4prdmm
+        id: 4
+        status: clear
+      status: healthy
+  per_node:
+    vms4prdhdb01:
+      cib:
+        tag: cib
+        children:
+        - tag: configuration
+          children:
+          - tag: crm_config
+            children:
+            - tag: cluster_property_set
+              attrs:
+                id: cib-bootstrap-options
+              children:
+              - tag: nvpair
+                attrs:
+                  name: have-watchdog
+                  id: cib-bootstrap-options-have-watchdog
+                  value: 'true'
+              - tag: nvpair
+                attrs:
+                  name: dc-version
+                  id: cib-bootstrap-options-dc-version
+                  value: 2.1.5+20221208.a3f44794f-150500.6.5.8-2.1.5+20221208.a3f44794f
+              - tag: nvpair
+                attrs:
+                  name: cluster-infrastructure
+                  id: cib-bootstrap-options-cluster-infrastructure
+                  value: corosync
+              - tag: nvpair
+                attrs:
+                  name: cluster-name
+                  id: cib-bootstrap-options-cluster-name
+                  value: hana_scale_out_cluster
+              - tag: nvpair
+                attrs:
+                  name: stonith-enabled
+                  id: cib-bootstrap-options-stonith-enabled
+                  value: 'true'
+              - tag: nvpair
+                attrs:
+                  name: stonith-timeout
+                  id: cib-bootstrap-options-stonith-timeout
+                  value: '150'
+              - tag: nvpair
+                attrs:
+                  name: priority-fencing-delay
+                  id: cib-bootstrap-options-priority-fencing-delay
+                  value: '0'
+              - tag: nvpair
+                attrs:
+                  name: maintenance-mode
+                  id: cib-bootstrap-options-maintenance-mode
+                  value: 'false'
+              - tag: nvpair
+                attrs:
+                  name: placement-strategy
+                  id: cib-bootstrap-options-placement-strategy
+                  value: balanced
+              - tag: nvpair
+                attrs:
+                  name: no-quorum-policy
+                  id: cib-bootstrap-options-no-quorum-policy
+                  value: freeze
+              - tag: nvpair
+                attrs:
+                  name: concurrent-fencing
+                  id: cib-bootstrap-options-concurrent-fencing
+                  value: 'true'
+              - tag: nvpair
+                attrs:
+                  name: stonith-action
+                  id: cib-bootstrap-options-stonith-action
+                  value: reboot
+              - tag: nvpair
+                attrs:
+                  name: last-lrm-refresh
+                  id: cib-bootstrap-options-last-lrm-refresh
+                  value: '1706008908'
+            - tag: cluster_property_set
+              attrs:
+                id: SAPHanaSR
+              children:
+              - tag: nvpair
+                attrs:
+                  name: hana_h4p_site_lss_TWO
+                  id: SAPHanaSR-hana_h4p_site_lss_TWO
+                  value: '4'
+              - tag: nvpair
+                attrs:
+                  name: hana_h4p_site_lss_ONE
+                  id: SAPHanaSR-hana_h4p_site_lss_ONE
+                  value: '4'
+              - tag: nvpair
+                attrs:
+                  name: hana_h4p_site_srr_TWO
+                  id: SAPHanaSR-hana_h4p_site_srr_TWO
+                  value: P
+              - tag: nvpair
+                attrs:
+                  name: hana_h4p_site_srr_ONE
+                  id: SAPHanaSR-hana_h4p_site_srr_ONE
+                  value: S
+              - tag: nvpair
+                attrs:
+                  name: hana_h4p_glob_upd
+                  id: SAPHanaSR-hana_h4p_glob_upd
+                  value: ok
+              - tag: nvpair
+                attrs:
+                  name: hana_h4p_site_mns_TWO
+                  id: SAPHanaSR-hana_h4p_site_mns_TWO
+                  value: vms4prdhdb03
+              - tag: nvpair
+                attrs:
+                  name: hana_h4p_site_mns_ONE
+                  id: SAPHanaSR-hana_h4p_site_mns_ONE
+                  value: vms4prdhdb01
+              - tag: nvpair
+                attrs:
+                  name: hana_h4p_site_lpt_TWO
+                  id: SAPHanaSR-hana_h4p_site_lpt_TWO
+                  value: '1706013953'
+              - tag: nvpair
+                attrs:
+                  name: hana_h4p_site_lpt_ONE
+                  id: SAPHanaSR-hana_h4p_site_lpt_ONE
+                  value: '30'
+              - tag: nvpair
+                attrs:
+                  name: hana_h4p_glob_sync_state
+                  id: SAPHanaSR-hana_h4p_glob_sync_state
+                  value: SOK
+              - tag: nvpair
+                attrs:
+                  name: hana_h4p_glob_prim
+                  id: SAPHanaSR-hana_h4p_glob_prim
+                  value: TWO
+              - tag: nvpair
+                attrs:
+                  name: hana_h4p_glob_sec
+                  id: SAPHanaSR-hana_h4p_glob_sec
+                  value: ONE
+              - tag: nvpair
+                attrs:
+                  name: hana_h4p_site_srHook_TWO
+                  id: SAPHanaSR-hana_h4p_site_srHook_TWO
+                  value: PRIM
+              - tag: nvpair
+                attrs:
+                  name: hana_h4p_site_srHook_ONE
+                  id: SAPHanaSR-hana_h4p_site_srHook_ONE
+                  value: SOK
+          - tag: nodes
+            children:
+            - tag: node
+              attrs:
+                id: '1'
+                uname: vms4prdhdb01
+              children:
+              - tag: instance_attributes
+                attrs:
+                  id: nodes-1
+                children:
+                - tag: nvpair
+                  attrs:
+                    name: hana_h4p_site
+                    id: nodes-1-hana_h4p_site
+                    value: ONE
+                - tag: nvpair
+                  attrs:
+                    name: hana_h4p_gra
+                    id: nodes-1-hana_h4p_gra
+                    value: '2.0'
+            - tag: node
+              attrs:
+                id: '2'
+                uname: vms4prdhdb02
+              children:
+              - tag: instance_attributes
+                attrs:
+                  id: nodes-2
+                children:
+                - tag: nvpair
+                  attrs:
+                    name: hana_h4p_site
+                    id: nodes-2-hana_h4p_site
+                    value: ONE
+                - tag: nvpair
+                  attrs:
+                    name: hana_h4p_gra
+                    id: nodes-2-hana_h4p_gra
+                    value: '2.0'
+            - tag: node
+              attrs:
+                id: '3'
+                uname: vms4prdhdb03
+              children:
+              - tag: instance_attributes
+                attrs:
+                  id: nodes-3
+                children:
+                - tag: nvpair
+                  attrs:
+                    name: hana_h4p_site
+                    id: nodes-3-hana_h4p_site
+                    value: TWO
+                - tag: nvpair
+                  attrs:
+                    name: hana_h4p_gra
+                    id: nodes-3-hana_h4p_gra
+                    value: '2.0'
+            - tag: node
+              attrs:
+                id: '4'
+                uname: vms4prdhdb04
+              children:
+              - tag: instance_attributes
+                attrs:
+                  id: nodes-4
+                children:
+                - tag: nvpair
+                  attrs:
+                    name: hana_h4p_site
+                    id: nodes-4-hana_h4p_site
+                    value: TWO
+                - tag: nvpair
+                  attrs:
+                    name: hana_h4p_gra
+                    id: nodes-4-hana_h4p_gra
+                    value: '2.0'
+            - tag: node
+              attrs:
+                id: '5'
+                uname: vms4prdmm
+          - tag: resources
+            children:
+            - tag: primitive
+              attrs:
+                class: stonith
+                id: stonith-sbd
+                type: external/sbd
+              children:
+              - tag: operations
+                children:
+                - tag: op
+                  attrs:
+                    name: monitor
+                    id: stonith-sbd-monitor-3600
+                    interval: '3600'
+                    timeout: '20'
+                - tag: op
+                  attrs:
+                    name: start
+                    id: stonith-sbd-start-0s
+                    interval: 0s
+                    timeout: '20'
+                - tag: op
+                  attrs:
+                    name: stop
+                    id: stonith-sbd-stop-0s
+                    interval: 0s
+                    timeout: '15'
+            - tag: master
+              attrs:
+                id: msl_SAPHanaCon_H4P_HDB00
+              children:
+              - tag: meta_attributes
+                attrs:
+                  id: msl_SAPHanaCon_H4P_HDB00-meta_attributes
+                children:
+                - tag: nvpair
+                  attrs:
+                    name: master-node-max
+                    id: msl_SAPHanaCon_H4P_HDB00-meta_attributes-master-node-max
+                    value: '1'
+                - tag: nvpair
+                  attrs:
+                    name: master-max
+                    id: msl_SAPHanaCon_H4P_HDB00-meta_attributes-master-max
+                    value: '1'
+                - tag: nvpair
+                  attrs:
+                    name: clone-node-max
+                    id: msl_SAPHanaCon_H4P_HDB00-meta_attributes-clone-node-max
+                    value: '1'
+                - tag: nvpair
+                  attrs:
+                    name: interleave
+                    id: msl_SAPHanaCon_H4P_HDB00-meta_attributes-interleave
+                    value: 'true'
+                - tag: nvpair
+                  attrs:
+                    name: maintenance
+                    id: msl_SAPHanaCon_H4P_HDB00-meta_attributes-maintenance
+                    value: 'false'
+              - tag: primitive
+                attrs:
+                  class: ocf
+                  id: rsc_SAPHanaCon_H4P_HDB00
+                  provider: suse
+                  type: SAPHanaController
+                children:
+                - tag: instance_attributes
+                  attrs:
+                    id: rsc_SAPHanaCon_H4P_HDB00-instance_attributes
+                  children:
+                  - tag: nvpair
+                    attrs:
+                      name: SID
+                      id: rsc_SAPHanaCon_H4P_HDB00-instance_attributes-SID
+                      value: H4P
+                  - tag: nvpair
+                    attrs:
+                      name: InstanceNumber
+                      id: rsc_SAPHanaCon_H4P_HDB00-instance_attributes-InstanceNumber
+                      value: '00'
+                  - tag: nvpair
+                    attrs:
+                      name: PREFER_SITE_TAKEOVER
+                      id: rsc_SAPHanaCon_H4P_HDB00-instance_attributes-PREFER_SITE_TAKEOVER
+                      value: 'true'
+                  - tag: nvpair
+                    attrs:
+                      name: DUPLICATE_PRIMARY_TIMEOUT
+                      id: rsc_SAPHanaCon_H4P_HDB00-instance_attributes-DUPLICATE_PRIMARY_TIMEOUT
+                      value: '7200'
+                  - tag: nvpair
+                    attrs:
+                      name: AUTOMATED_REGISTER
+                      id: rsc_SAPHanaCon_H4P_HDB00-instance_attributes-AUTOMATED_REGISTER
+                      value: 'false'
+                  - tag: nvpair
+                    attrs:
+                      name: HANA_CALL_TIMEOUT
+                      id: rsc_SAPHanaCon_H4P_HDB00-instance_attributes-HANA_CALL_TIMEOUT
+                      value: '120'
+                - tag: operations
+                  children:
+                  - tag: op
+                    attrs:
+                      name: start
+                      id: rsc_SAPHanaCon_H4P_HDB00-start-0
+                      interval: '0'
+                      timeout: '3600'
+                  - tag: op
+                    attrs:
+                      name: stop
+                      id: rsc_SAPHanaCon_H4P_HDB00-stop-0
+                      interval: '0'
+                      timeout: '3600'
+                  - tag: op
+                    attrs:
+                      name: promote
+                      id: rsc_SAPHanaCon_H4P_HDB00-promote-0
+                      interval: '0'
+                      timeout: '900'
+                  - tag: op
+                    attrs:
+                      name: demote
+                      id: rsc_SAPHanaCon_H4P_HDB00-demote-0
+                      interval: '0'
+                      timeout: '320'
+                  - tag: op
+                    attrs:
+                      name: monitor
+                      id: rsc_SAPHanaCon_H4P_HDB00-monitor-60
+                      interval: '60'
+                      role: Master
+                      timeout: '700'
+                  - tag: op
+                    attrs:
+                      name: monitor
+                      id: rsc_SAPHanaCon_H4P_HDB00-monitor-61
+                      interval: '61'
+                      role: Slave
+                      timeout: '700'
+            - tag: clone
+              attrs:
+                id: cln_SAPHanaTop_H4P_HDB00
+              children:
+              - tag: meta_attributes
+                attrs:
+                  id: cln_SAPHanaTop_H4P_HDB00-meta_attributes
+                children:
+                - tag: nvpair
+                  attrs:
+                    name: clone-node-max
+                    id: cln_SAPHanaTop_H4P_HDB00-meta_attributes-clone-node-max
+                    value: '1'
+                - tag: nvpair
+                  attrs:
+                    name: interleave
+                    id: cln_SAPHanaTop_H4P_HDB00-meta_attributes-interleave
+                    value: 'true'
+              - tag: primitive
+                attrs:
+                  class: ocf
+                  id: rsc_SAPHanaTop_H4P_HDB00
+                  provider: suse
+                  type: SAPHanaTopology
+                children:
+                - tag: instance_attributes
+                  attrs:
+                    id: rsc_SAPHanaTop_H4P_HDB00-instance_attributes
+                  children:
+                  - tag: nvpair
+                    attrs:
+                      name: SID
+                      id: rsc_SAPHanaTop_H4P_HDB00-instance_attributes-SID
+                      value: H4P
+                  - tag: nvpair
+                    attrs:
+                      name: InstanceNumber
+                      id: rsc_SAPHanaTop_H4P_HDB00-instance_attributes-InstanceNumber
+                      value: '00'
+                - tag: operations
+                  children:
+                  - tag: op
+                    attrs:
+                      name: monitor
+                      id: rsc_SAPHanaTop_H4P_HDB00-monitor-10
+                      interval: '10'
+                      timeout: '600'
+                  - tag: op
+                    attrs:
+                      name: start
+                      id: rsc_SAPHanaTop_H4P_HDB00-start-0
+                      interval: '0'
+                      timeout: '600'
+                  - tag: op
+                    attrs:
+                      name: stop
+                      id: rsc_SAPHanaTop_H4P_HDB00-stop-0
+                      interval: '0'
+                      timeout: '300'
+            - tag: group
+              attrs:
+                id: g_ip_H4P_HDB00
+              children:
+              - tag: primitive
+                attrs:
+                  class: ocf
+                  id: rsc_ip_H4P_HDB00
+                  provider: heartbeat
+                  type: IPaddr2
+                children:
+                - tag: instance_attributes
+                  attrs:
+                    id: rsc_ip_H4P_HDB00-instance_attributes
+                  children:
+                  - tag: nvpair
+                    attrs:
+                      name: ip
+                      id: rsc_ip_H4P_HDB00-instance_attributes-ip
+                      value: 10.0.0.10
+                - tag: meta_attributes
+                  attrs:
+                    id: rsc_ip_H4P_HDB00-meta_attributes
+                  children:
+                  - tag: nvpair
+                    attrs:
+                      name: target-role
+                      id: rsc_ip_H4P_HDB00-meta_attributes-target-role
+                      value: Started
+                - tag: operations
+                  children:
+                  - tag: op
+                    attrs:
+                      name: monitor
+                      id: rsc_ip_H4P_HDB00-operations-monitor-10s
+                      interval: 10s
+                      timeout: 20s
+                  - tag: op
+                    attrs:
+                      name: start
+                      id: rsc_ip_H4P_HDB00-operations-start-0s
+                      interval: 0s
+                      timeout: 20s
+                  - tag: op
+                    attrs:
+                      name: stop
+                      id: rsc_ip_H4P_HDB00-operations-stop-0s
+                      interval: 0s
+                      timeout: 20s
+              - tag: primitive
+                attrs:
+                  class: ocf
+                  id: rsc_nc_H4P_HDB00
+                  provider: heartbeat
+                  type: azure-lb
+                children:
+                - tag: instance_attributes
+                  attrs:
+                    id: rsc_nc_H4P_HDB00-instance_attributes
+                  children:
+                  - tag: nvpair
+                    attrs:
+                      name: port
+                      id: rsc_nc_H4P_HDB00-instance_attributes-port
+                      value: '62500'
+                - tag: meta_attributes
+                  attrs:
+                    id: rsc_nc_H4P_HDB00-meta_attributes
+                  children:
+                  - tag: nvpair
+                    attrs:
+                      name: resource-stickiness
+                      id: rsc_nc_H4P_HDB00-meta_attributes-resource-stickiness
+                      value: '0'
+                - tag: operations
+                  children:
+                  - tag: op
+                    attrs:
+                      name: monitor
+                      id: rsc_nc_H4P_HDB00-monitor-10
+                      interval: '10'
+                      timeout: 20s
+                  - tag: op
+                    attrs:
+                      name: start
+                      id: rsc_nc_H4P_HDB00-start-0s
+                      interval: 0s
+                      timeout: 20s
+                  - tag: op
+                    attrs:
+                      name: stop
+                      id: rsc_nc_H4P_HDB00-stop-0s
+                      interval: 0s
+                      timeout: 20s
+          - tag: constraints
+            children:
+            - tag: rsc_location
+              attrs:
+                id: SAPHanaCon_not_on_majority_maker
+                node: vms4prdmm
+                rsc: msl_SAPHanaCon_H4P_HDB00
+                score: -INFINITY
+            - tag: rsc_location
+              attrs:
+                id: SAPHanaTop_not_on_majority_maker
+                node: vms4prdmm
+                rsc: cln_SAPHanaTop_H4P_HDB00
+                score: -INFINITY
+  cib:
+    tag: cib
+    children:
+    - tag: configuration
+      children:
+      - tag: crm_config
+        children:
+        - tag: cluster_property_set
+          attrs:
+            id: cib-bootstrap-options
+          children:
+          - tag: nvpair
+            attrs:
+              name: have-watchdog
+              id: cib-bootstrap-options-have-watchdog
+              value: 'true'
+          - tag: nvpair
+            attrs:
+              name: dc-version
+              id: cib-bootstrap-options-dc-version
+              value: 2.1.5+20221208.a3f44794f-150500.6.5.8-2.1.5+20221208.a3f44794f
+          - tag: nvpair
+            attrs:
+              name: cluster-infrastructure
+              id: cib-bootstrap-options-cluster-infrastructure
+              value: corosync
+          - tag: nvpair
+            attrs:
+              name: cluster-name
+              id: cib-bootstrap-options-cluster-name
+              value: hana_scale_out_cluster
+          - tag: nvpair
+            attrs:
+              name: stonith-enabled
+              id: cib-bootstrap-options-stonith-enabled
+              value: 'true'
+          - tag: nvpair
+            attrs:
+              name: stonith-timeout
+              id: cib-bootstrap-options-stonith-timeout
+              value: '150'
+          - tag: nvpair
+            attrs:
+              name: priority-fencing-delay
+              id: cib-bootstrap-options-priority-fencing-delay
+              value: '0'
+          - tag: nvpair
+            attrs:
+              name: maintenance-mode
+              id: cib-bootstrap-options-maintenance-mode
+              value: 'false'
+          - tag: nvpair
+            attrs:
+              name: placement-strategy
+              id: cib-bootstrap-options-placement-strategy
+              value: balanced
+          - tag: nvpair
+            attrs:
+              name: no-quorum-policy
+              id: cib-bootstrap-options-no-quorum-policy
+              value: freeze
+          - tag: nvpair
+            attrs:
+              name: concurrent-fencing
+              id: cib-bootstrap-options-concurrent-fencing
+              value: 'true'
+          - tag: nvpair
+            attrs:
+              name: stonith-action
+              id: cib-bootstrap-options-stonith-action
+              value: reboot
+          - tag: nvpair
+            attrs:
+              name: last-lrm-refresh
+              id: cib-bootstrap-options-last-lrm-refresh
+              value: '1706008908'
+        - tag: cluster_property_set
+          attrs:
+            id: SAPHanaSR
+          children:
+          - tag: nvpair
+            attrs:
+              name: hana_h4p_site_lss_TWO
+              id: SAPHanaSR-hana_h4p_site_lss_TWO
+              value: '4'
+          - tag: nvpair
+            attrs:
+              name: hana_h4p_site_lss_ONE
+              id: SAPHanaSR-hana_h4p_site_lss_ONE
+              value: '4'
+          - tag: nvpair
+            attrs:
+              name: hana_h4p_site_srr_TWO
+              id: SAPHanaSR-hana_h4p_site_srr_TWO
+              value: P
+          - tag: nvpair
+            attrs:
+              name: hana_h4p_site_srr_ONE
+              id: SAPHanaSR-hana_h4p_site_srr_ONE
+              value: S
+          - tag: nvpair
+            attrs:
+              name: hana_h4p_glob_upd
+              id: SAPHanaSR-hana_h4p_glob_upd
+              value: ok
+          - tag: nvpair
+            attrs:
+              name: hana_h4p_site_mns_TWO
+              id: SAPHanaSR-hana_h4p_site_mns_TWO
+              value: vms4prdhdb03
+          - tag: nvpair
+            attrs:
+              name: hana_h4p_site_mns_ONE
+              id: SAPHanaSR-hana_h4p_site_mns_ONE
+              value: vms4prdhdb01
+          - tag: nvpair
+            attrs:
+              name: hana_h4p_site_lpt_TWO
+              id: SAPHanaSR-hana_h4p_site_lpt_TWO
+              value: '1706014147'
+          - tag: nvpair
+            attrs:
+              name: hana_h4p_site_lpt_ONE
+              id: SAPHanaSR-hana_h4p_site_lpt_ONE
+              value: '30'
+          - tag: nvpair
+            attrs:
+              name: hana_h4p_glob_sync_state
+              id: SAPHanaSR-hana_h4p_glob_sync_state
+              value: SOK
+          - tag: nvpair
+            attrs:
+              name: hana_h4p_glob_prim
+              id: SAPHanaSR-hana_h4p_glob_prim
+              value: TWO
+          - tag: nvpair
+            attrs:
+              name: hana_h4p_glob_sec
+              id: SAPHanaSR-hana_h4p_glob_sec
+              value: ONE
+          - tag: nvpair
+            attrs:
+              name: hana_h4p_site_srHook_TWO
+              id: SAPHanaSR-hana_h4p_site_srHook_TWO
+              value: PRIM
+          - tag: nvpair
+            attrs:
+              name: hana_h4p_site_srHook_ONE
+              id: SAPHanaSR-hana_h4p_site_srHook_ONE
+              value: SOK
+      - tag: nodes
+        children:
+        - tag: node
+          attrs:
+            id: '1'
+            uname: vms4prdhdb01
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: nodes-1
+            children:
+            - tag: nvpair
+              attrs:
+                name: hana_h4p_site
+                id: nodes-1-hana_h4p_site
+                value: ONE
+            - tag: nvpair
+              attrs:
+                name: hana_h4p_gra
+                id: nodes-1-hana_h4p_gra
+                value: '2.0'
+        - tag: node
+          attrs:
+            id: '2'
+            uname: vms4prdhdb02
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: nodes-2
+            children:
+            - tag: nvpair
+              attrs:
+                name: hana_h4p_site
+                id: nodes-2-hana_h4p_site
+                value: ONE
+            - tag: nvpair
+              attrs:
+                name: hana_h4p_gra
+                id: nodes-2-hana_h4p_gra
+                value: '2.0'
+        - tag: node
+          attrs:
+            id: '3'
+            uname: vms4prdhdb03
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: nodes-3
+            children:
+            - tag: nvpair
+              attrs:
+                name: hana_h4p_site
+                id: nodes-3-hana_h4p_site
+                value: TWO
+            - tag: nvpair
+              attrs:
+                name: hana_h4p_gra
+                id: nodes-3-hana_h4p_gra
+                value: '2.0'
+        - tag: node
+          attrs:
+            id: '4'
+            uname: vms4prdhdb04
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: nodes-4
+            children:
+            - tag: nvpair
+              attrs:
+                name: hana_h4p_site
+                id: nodes-4-hana_h4p_site
+                value: TWO
+            - tag: nvpair
+              attrs:
+                name: hana_h4p_gra
+                id: nodes-4-hana_h4p_gra
+                value: '2.0'
+        - tag: node
+          attrs:
+            id: '5'
+            uname: vms4prdmm
+      - tag: resources
+        children:
+        - tag: primitive
+          attrs:
+            class: stonith
+            id: stonith-sbd
+            type: external/sbd
+          children:
+          - tag: operations
+            children:
+            - tag: op
+              attrs:
+                name: monitor
+                id: stonith-sbd-monitor-3600
+                interval: '3600'
+                timeout: '20'
+            - tag: op
+              attrs:
+                name: start
+                id: stonith-sbd-start-0s
+                interval: 0s
+                timeout: '20'
+            - tag: op
+              attrs:
+                name: stop
+                id: stonith-sbd-stop-0s
+                interval: 0s
+                timeout: '15'
+        - tag: master
+          attrs:
+            id: msl_SAPHanaCon_H4P_HDB00
+          children:
+          - tag: meta_attributes
+            attrs:
+              id: msl_SAPHanaCon_H4P_HDB00-meta_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: master-node-max
+                id: msl_SAPHanaCon_H4P_HDB00-meta_attributes-master-node-max
+                value: '1'
+            - tag: nvpair
+              attrs:
+                name: master-max
+                id: msl_SAPHanaCon_H4P_HDB00-meta_attributes-master-max
+                value: '1'
+            - tag: nvpair
+              attrs:
+                name: clone-node-max
+                id: msl_SAPHanaCon_H4P_HDB00-meta_attributes-clone-node-max
+                value: '1'
+            - tag: nvpair
+              attrs:
+                name: interleave
+                id: msl_SAPHanaCon_H4P_HDB00-meta_attributes-interleave
+                value: 'true'
+            - tag: nvpair
+              attrs:
+                name: maintenance
+                id: msl_SAPHanaCon_H4P_HDB00-meta_attributes-maintenance
+                value: 'false'
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_SAPHanaCon_H4P_HDB00
+              provider: suse
+              type: SAPHanaController
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_SAPHanaCon_H4P_HDB00-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: SID
+                  id: rsc_SAPHanaCon_H4P_HDB00-instance_attributes-SID
+                  value: H4P
+              - tag: nvpair
+                attrs:
+                  name: InstanceNumber
+                  id: rsc_SAPHanaCon_H4P_HDB00-instance_attributes-InstanceNumber
+                  value: '00'
+              - tag: nvpair
+                attrs:
+                  name: PREFER_SITE_TAKEOVER
+                  id: rsc_SAPHanaCon_H4P_HDB00-instance_attributes-PREFER_SITE_TAKEOVER
+                  value: 'true'
+              - tag: nvpair
+                attrs:
+                  name: DUPLICATE_PRIMARY_TIMEOUT
+                  id: rsc_SAPHanaCon_H4P_HDB00-instance_attributes-DUPLICATE_PRIMARY_TIMEOUT
+                  value: '7200'
+              - tag: nvpair
+                attrs:
+                  name: AUTOMATED_REGISTER
+                  id: rsc_SAPHanaCon_H4P_HDB00-instance_attributes-AUTOMATED_REGISTER
+                  value: 'false'
+              - tag: nvpair
+                attrs:
+                  name: HANA_CALL_TIMEOUT
+                  id: rsc_SAPHanaCon_H4P_HDB00-instance_attributes-HANA_CALL_TIMEOUT
+                  value: '120'
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: start
+                  id: rsc_SAPHanaCon_H4P_HDB00-start-0
+                  interval: '0'
+                  timeout: '3600'
+              - tag: op
+                attrs:
+                  name: stop
+                  id: rsc_SAPHanaCon_H4P_HDB00-stop-0
+                  interval: '0'
+                  timeout: '3600'
+              - tag: op
+                attrs:
+                  name: promote
+                  id: rsc_SAPHanaCon_H4P_HDB00-promote-0
+                  interval: '0'
+                  timeout: '900'
+              - tag: op
+                attrs:
+                  name: demote
+                  id: rsc_SAPHanaCon_H4P_HDB00-demote-0
+                  interval: '0'
+                  timeout: '320'
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_SAPHanaCon_H4P_HDB00-monitor-60
+                  interval: '60'
+                  role: Master
+                  timeout: '700'
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_SAPHanaCon_H4P_HDB00-monitor-61
+                  interval: '61'
+                  role: Slave
+                  timeout: '700'
+        - tag: clone
+          attrs:
+            id: cln_SAPHanaTop_H4P_HDB00
+          children:
+          - tag: meta_attributes
+            attrs:
+              id: cln_SAPHanaTop_H4P_HDB00-meta_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: clone-node-max
+                id: cln_SAPHanaTop_H4P_HDB00-meta_attributes-clone-node-max
+                value: '1'
+            - tag: nvpair
+              attrs:
+                name: interleave
+                id: cln_SAPHanaTop_H4P_HDB00-meta_attributes-interleave
+                value: 'true'
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_SAPHanaTop_H4P_HDB00
+              provider: suse
+              type: SAPHanaTopology
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_SAPHanaTop_H4P_HDB00-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: SID
+                  id: rsc_SAPHanaTop_H4P_HDB00-instance_attributes-SID
+                  value: H4P
+              - tag: nvpair
+                attrs:
+                  name: InstanceNumber
+                  id: rsc_SAPHanaTop_H4P_HDB00-instance_attributes-InstanceNumber
+                  value: '00'
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_SAPHanaTop_H4P_HDB00-monitor-10
+                  interval: '10'
+                  timeout: '600'
+              - tag: op
+                attrs:
+                  name: start
+                  id: rsc_SAPHanaTop_H4P_HDB00-start-0
+                  interval: '0'
+                  timeout: '600'
+              - tag: op
+                attrs:
+                  name: stop
+                  id: rsc_SAPHanaTop_H4P_HDB00-stop-0
+                  interval: '0'
+                  timeout: '300'
+        - tag: group
+          attrs:
+            id: g_ip_H4P_HDB00
+          children:
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_ip_H4P_HDB00
+              provider: heartbeat
+              type: IPaddr2
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_ip_H4P_HDB00-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: ip
+                  id: rsc_ip_H4P_HDB00-instance_attributes-ip
+                  value: 10.0.0.10
+            - tag: meta_attributes
+              attrs:
+                id: rsc_ip_H4P_HDB00-meta_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: target-role
+                  id: rsc_ip_H4P_HDB00-meta_attributes-target-role
+                  value: Started
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_ip_H4P_HDB00-operations-monitor-10s
+                  interval: 10s
+                  timeout: 20s
+              - tag: op
+                attrs:
+                  name: start
+                  id: rsc_ip_H4P_HDB00-operations-start-0s
+                  interval: 0s
+                  timeout: 20s
+              - tag: op
+                attrs:
+                  name: stop
+                  id: rsc_ip_H4P_HDB00-operations-stop-0s
+                  interval: 0s
+                  timeout: 20s
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_nc_H4P_HDB00
+              provider: heartbeat
+              type: azure-lb
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_nc_H4P_HDB00-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: port
+                  id: rsc_nc_H4P_HDB00-instance_attributes-port
+                  value: '62500'
+            - tag: meta_attributes
+              attrs:
+                id: rsc_nc_H4P_HDB00-meta_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: resource-stickiness
+                  id: rsc_nc_H4P_HDB00-meta_attributes-resource-stickiness
+                  value: '0'
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_nc_H4P_HDB00-monitor-10
+                  interval: '10'
+                  timeout: 20s
+              - tag: op
+                attrs:
+                  name: start
+                  id: rsc_nc_H4P_HDB00-start-0s
+                  interval: 0s
+                  timeout: 20s
+              - tag: op
+                attrs:
+                  name: stop
+                  id: rsc_nc_H4P_HDB00-stop-0s
+                  interval: 0s
+                  timeout: 20s
+      - tag: constraints
+        children:
+        - tag: rsc_location
+          attrs:
+            id: SAPHanaCon_not_on_majority_maker
+            node: vms4prdmm
+            rsc: msl_SAPHanaCon_H4P_HDB00
+            score: -INFINITY
+        - tag: rsc_location
+          attrs:
+            id: SAPHanaTop_not_on_majority_maker
+            node: vms4prdmm
+            rsc: cln_SAPHanaTop_H4P_HDB00
+            score: -INFINITY
+  crm_mon:
+    tag: crm_mon
+    attrs:
+      version: 2.1.5+20221208.a3f44794f-150500.6.5.8
+    children:
+    - tag: summary
+      children:
+      - tag: current_dc
+        attrs:
+          name: vms4prdhdb01
+          id: '1'
+      - tag: nodes_configured
+        attrs:
+          number: '5'
+      - tag: last_change
+        attrs:
+          time: Tue Jan 23 12:49:07 2024
+      - tag: resources_configured
+        attrs:
+          blocked: '0'
+          disabled: '0'
+          number: '13'
+      - tag: cluster_options
+        attrs:
+          stonith-enabled: 'true'
+    - tag: nodes
+      children:
+      - tag: node
+        attrs:
+          name: vms4prdhdb01
+          expected_up: 'true'
+          id: '1'
+          is_dc: 'true'
+          maintenance: 'false'
+          online: 'true'
+          pending: 'false'
+          resources_running: '2'
+          shutdown: 'false'
+          standby: 'false'
+          standby_onfail: 'false'
+          type: member
+          unclean: 'false'
+      - tag: node
+        attrs:
+          name: vms4prdhdb02
+          expected_up: 'true'
+          id: '2'
+          is_dc: 'false'
+          maintenance: 'false'
+          online: 'true'
+          pending: 'false'
+          resources_running: '2'
+          shutdown: 'false'
+          standby: 'false'
+          standby_onfail: 'false'
+          type: member
+          unclean: 'false'
+      - tag: node
+        attrs:
+          name: vms4prdhdb03
+          expected_up: 'true'
+          id: '3'
+          is_dc: 'false'
+          maintenance: 'false'
+          online: 'true'
+          pending: 'false'
+          resources_running: '4'
+          shutdown: 'false'
+          standby: 'false'
+          standby_onfail: 'false'
+          type: member
+          unclean: 'false'
+      - tag: node
+        attrs:
+          name: vms4prdhdb04
+          expected_up: 'true'
+          id: '4'
+          is_dc: 'false'
+          maintenance: 'false'
+          online: 'true'
+          pending: 'false'
+          resources_running: '2'
+          shutdown: 'false'
+          standby: 'false'
+          standby_onfail: 'false'
+          type: member
+          unclean: 'false'
+      - tag: node
+        attrs:
+          name: vms4prdmm
+          expected_up: 'true'
+          id: '5'
+          is_dc: 'false'
+          maintenance: 'false'
+          online: 'true'
+          pending: 'false'
+          resources_running: '1'
+          shutdown: 'false'
+          standby: 'false'
+          standby_onfail: 'false'
+          type: member
+          unclean: 'false'
+    - tag: resources
+      children:
+      - tag: resource
+        attrs:
+          active: 'true'
+          blocked: 'false'
+          failed: 'false'
+          failure_ignored: 'false'
+          id: stonith-sbd
+          managed: 'true'
+          nodes_running_on: '1'
+          orphaned: 'false'
+          resource_agent: stonith:external/sbd
+          role: Started
+        children:
+        - tag: node
+          attrs:
+            name: vms4prdmm
+            cached: 'true'
+            id: '5'
+      - tag: clone
+        attrs:
+          failed: 'false'
+          failure_ignored: 'false'
+          id: cln_SAPHanaTop_H4P_HDB00
+          managed: 'true'
+          multi_state: 'false'
+          unique: 'false'
+        children:
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaTop_H4P_HDB00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaTopology
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vms4prdhdb01
+              cached: 'true'
+              id: '1'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaTop_H4P_HDB00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaTopology
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vms4prdhdb02
+              cached: 'true'
+              id: '2'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaTop_H4P_HDB00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaTopology
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vms4prdhdb04
+              cached: 'true'
+              id: '4'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaTop_H4P_HDB00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaTopology
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vms4prdhdb03
+              cached: 'true'
+              id: '3'
+        - tag: resource
+          attrs:
+            active: 'false'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaTop_H4P_HDB00
+            managed: 'true'
+            nodes_running_on: '0'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaTopology
+            role: Stopped
+      - tag: clone
+        attrs:
+          failed: 'false'
+          failure_ignored: 'false'
+          id: msl_SAPHanaCon_H4P_HDB00
+          managed: 'true'
+          multi_state: 'true'
+          unique: 'false'
+        children:
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaCon_H4P_HDB00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaController
+            role: Slave
+          children:
+          - tag: node
+            attrs:
+              name: vms4prdhdb01
+              cached: 'true'
+              id: '1'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaCon_H4P_HDB00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaController
+            role: Slave
+          children:
+          - tag: node
+            attrs:
+              name: vms4prdhdb02
+              cached: 'true'
+              id: '2'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaCon_H4P_HDB00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaController
+            role: Slave
+          children:
+          - tag: node
+            attrs:
+              name: vms4prdhdb04
+              cached: 'true'
+              id: '4'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaCon_H4P_HDB00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaController
+            role: Master
+          children:
+          - tag: node
+            attrs:
+              name: vms4prdhdb03
+              cached: 'true'
+              id: '3'
+        - tag: resource
+          attrs:
+            active: 'false'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaCon_H4P_HDB00
+            managed: 'true'
+            nodes_running_on: '0'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaController
+            role: Stopped
+      - tag: group
+        attrs:
+          id: g_ip_H4P_HDB00
+        children:
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_ip_H4P_HDB00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::heartbeat:IPaddr2
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vms4prdhdb03
+              cached: 'true'
+              id: '3'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_nc_H4P_HDB00
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::heartbeat:azure-lb
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: vms4prdhdb03
+              cached: 'true'
+              id: '3'
+    - tag: node_attributes
+      children:
+      - tag: node
+        attrs:
+          name: vms4prdhdb01
+        children:
+        - tag: attribute
+          attrs:
+            name: hana_h4p_clone_state
+            value: DEMOTED
+        - tag: attribute
+          attrs:
+            name: hana_h4p_gra
+            value: '2.0'
+        - tag: attribute
+          attrs:
+            name: hana_h4p_gsh
+            value: '2.2'
+        - tag: attribute
+          attrs:
+            name: hana_h4p_roles
+            value: master1:master:worker:master
+        - tag: attribute
+          attrs:
+            name: hana_h4p_site
+            value: ONE
+        - tag: attribute
+          attrs:
+            name: master-rsc_SAPHanaCon_H4P_HDB00
+            value: '100'
+      - tag: node
+        attrs:
+          name: vms4prdhdb02
+        children:
+        - tag: attribute
+          attrs:
+            name: hana_h4p_clone_state
+            value: DEMOTED
+        - tag: attribute
+          attrs:
+            name: hana_h4p_gra
+            value: '2.0'
+        - tag: attribute
+          attrs:
+            name: hana_h4p_gsh
+            value: '2.2'
+        - tag: attribute
+          attrs:
+            name: hana_h4p_roles
+            value: slave:slave:worker:slave
+        - tag: attribute
+          attrs:
+            name: hana_h4p_site
+            value: ONE
+        - tag: attribute
+          attrs:
+            name: master-rsc_SAPHanaCon_H4P_HDB00
+            value: '-12200'
+      - tag: node
+        attrs:
+          name: vms4prdhdb03
+        children:
+        - tag: attribute
+          attrs:
+            name: hana_h4p_clone_state
+            value: PROMOTED
+        - tag: attribute
+          attrs:
+            name: hana_h4p_gra
+            value: '2.0'
+        - tag: attribute
+          attrs:
+            name: hana_h4p_gsh
+            value: '2.2'
+        - tag: attribute
+          attrs:
+            name: hana_h4p_roles
+            value: master1:master:worker:master
+        - tag: attribute
+          attrs:
+            name: hana_h4p_site
+            value: TWO
+        - tag: attribute
+          attrs:
+            name: master-rsc_SAPHanaCon_H4P_HDB00
+            value: '150'
+      - tag: node
+        attrs:
+          name: vms4prdhdb04
+        children:
+        - tag: attribute
+          attrs:
+            name: hana_h4p_clone_state
+            value: DEMOTED
+        - tag: attribute
+          attrs:
+            name: hana_h4p_gra
+            value: '2.0'
+        - tag: attribute
+          attrs:
+            name: hana_h4p_gsh
+            value: '2.2'
+        - tag: attribute
+          attrs:
+            name: hana_h4p_roles
+            value: slave:slave:worker:slave
+        - tag: attribute
+          attrs:
+            name: hana_h4p_site
+            value: TWO
+        - tag: attribute
+          attrs:
+            name: master-rsc_SAPHanaCon_H4P_HDB00
+            value: '-10000'
+    - tag: node_history
+      children:
+      - tag: node
+        attrs:
+          name: vms4prdhdb01
+        children:
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaTop_H4P_HDB00
+            migration-threshold: '50'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaCon_H4P_HDB00
+            migration-threshold: '50'
+      - tag: node
+        attrs:
+          name: vms4prdhdb02
+        children:
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaTop_H4P_HDB00
+            migration-threshold: '50'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaCon_H4P_HDB00
+            migration-threshold: '50'
+      - tag: node
+        attrs:
+          name: vms4prdhdb04
+        children:
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaTop_H4P_HDB00
+            migration-threshold: '50'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaCon_H4P_HDB00
+            migration-threshold: '50'
+      - tag: node
+        attrs:
+          name: vms4prdhdb03
+        children:
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_ip_H4P_HDB00
+            migration-threshold: '50'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_nc_H4P_HDB00
+            migration-threshold: '50'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaTop_H4P_HDB00
+            migration-threshold: '50'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaCon_H4P_HDB00
+            migration-threshold: '50'
+      - tag: node
+        attrs:
+          name: vms4prdmm
+        children:
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: stonith-sbd
+            migration-threshold: '50'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_nc_H4P_HDB00
+            migration-threshold: '50'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_ip_H4P_HDB00
+            migration-threshold: '50'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaCon_H4P_HDB00
+            migration-threshold: '50'

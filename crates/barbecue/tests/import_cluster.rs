@@ -331,3 +331,25 @@ fn the_header_names_the_cluster_id_as_not_invertible() {
     // No TODO is left for the cluster payloads.
     assert!(!header.contains("(ha_cluster_discovery)"), "{header}");
 }
+
+/// healthy-27: vmhdbprd01 lists a second SBD device that SBD_DEVICE does not name. The agent
+/// asks only for the devices of SBD_DEVICE, so only vmhdbprd01 differs, and vmhdbprd02,
+/// whose payload has the one device, gets no note.
+#[test]
+fn only_the_node_with_the_extra_sbd_device_gets_a_note() {
+    let imported = import::import_dir(&photofinish("healthy-27-node-SAP-cluster"), None).unwrap();
+    assert!(
+        imported
+            .scenario
+            .contains("# - vmhdbprd01 ha_cluster_discovery $.SBD.Devices[1]:"),
+        "{}",
+        imported.scenario
+    );
+    assert!(
+        !imported
+            .scenario
+            .contains("vmhdbprd02 ha_cluster_discovery $.SBD"),
+        "{}",
+        imported.scenario
+    );
+}

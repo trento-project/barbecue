@@ -10,6 +10,9 @@ use std::net::IpAddr;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+/// What uname reports in a fake host: the images are linux/amd64.
+const STACK_ARCH: &str = "x86_64";
+
 /// The address of the hosts entry when the fixture has no address to give it, as Debian-style
 /// systems write for their own name.
 const SELF_ADDRESS: &str = "127.0.1.1";
@@ -47,6 +50,17 @@ pub fn host_discovery(payload: &Value) -> Result<Mapped> {
         host.insert("os".into(), json!({ "release": os_release(version) }));
     }
     host.insert("network".into(), network(payload, hostname));
+    if let Some(arch) = payload.get("arch").and_then(Value::as_str)
+        && arch != STACK_ARCH
+    {
+        notes.push(Note {
+            path: "$.arch".into(),
+            reason: format!(
+                "the agent reads the machine of uname, and the fake hosts run linux/amd64 \
+                 images, so it reports {STACK_ARCH}"
+            ),
+        });
+    }
     match payload.get("systemd_units") {
         Some(Value::Array(units)) if units.is_empty() => notes.push(Note {
             path: "$.systemd_units".into(),

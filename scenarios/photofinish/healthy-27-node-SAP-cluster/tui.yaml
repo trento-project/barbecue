@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The rows of the key state panel of `barbecue tui`: a label and a path into the model.
+- label: vmnwqas03 saptune
+  path: hosts[name=vmnwqas03].packages.saptune.version
+- label: vmhdbdev02 provider
+  path: hosts[name=vmhdbdev02].cloud.provider
+- label: vmnwprd04 provider
+  path: hosts[name=vmnwprd04].cloud.provider
+- label: vmnwprd04 saptune
+  path: hosts[name=vmnwprd04].packages.saptune.version
+- label: vmnwprd01 provider
+  path: hosts[name=vmnwprd01].cloud.provider
+- label: vmnwprd01 saptune
+  path: hosts[name=vmnwprd01].packages.saptune.version
+- label: vmhdbdev01 provider
+  path: hosts[name=vmhdbdev01].cloud.provider
+- label: vmnwdev04 provider
+  path: hosts[name=vmnwdev04].cloud.provider
+- label: vmdrbddev02 provider
+  path: hosts[name=vmdrbddev02].cloud.provider
+- label: vmdrbddev02 saptune
+  path: hosts[name=vmdrbddev02].packages.saptune.version
+- label: vmdrbddev01 provider
+  path: hosts[name=vmdrbddev01].cloud.provider
+- label: vmdrbddev01 saptune
+  path: hosts[name=vmdrbddev01].packages.saptune.version
+- label: vmnwqas01 provider
+  path: hosts[name=vmnwqas01].cloud.provider
+- label: vmnwqas01 saptune
+  path: hosts[name=vmnwqas01].packages.saptune.version
+- label: vmnwqas02 provider
+  path: hosts[name=vmnwqas02].cloud.provider
+- label: vmnwqas02 saptune
+  path: hosts[name=vmnwqas02].packages.saptune.version
+- label: vmdrbdqas02 provider
+  path: hosts[name=vmdrbdqas02].cloud.provider
+- label: vmdrbdqas02 saptune
+  path: hosts[name=vmdrbdqas02].packages.saptune.version
+- label: vmnwprd02 provider
+  path: hosts[name=vmnwprd02].cloud.provider
+- label: vmnwprd02 saptune
+  path: hosts[name=vmnwprd02].packages.saptune.version
+- label: vmiscsi01 provider
+  path: hosts[name=vmiscsi01].cloud.provider
+- label: vmnwdev01 provider
+  path: hosts[name=vmnwdev01].cloud.provider
+- label: vmnwqas04 saptune
+  path: hosts[name=vmnwqas04].packages.saptune.version
+- label: vmdrbdprd02 provider
+  path: hosts[name=vmdrbdprd02].cloud.provider
+- label: vmdrbdprd02 saptune
+  path: hosts[name=vmdrbdprd02].packages.saptune.version
+- label: vmhdbqas01 provider
+  path: hosts[name=vmhdbqas01].cloud.provider
+- label: vmhdbqas01 saptune
+  path: hosts[name=vmhdbqas01].packages.saptune.version
+- label: vmiscsi01-2 provider
+  path: hosts[name=vmiscsi01-2].cloud.provider
+- label: vmnwdev03 provider
+  path: hosts[name=vmnwdev03].cloud.provider
+- label: vmhdbprd01 provider
+  path: hosts[name=vmhdbprd01].cloud.provider
+- label: vmhdbprd01 saptune
+  path: hosts[name=vmhdbprd01].packages.saptune.version
+- label: vmdrbdprd01 provider
+  path: hosts[name=vmdrbdprd01].cloud.provider
+- label: vmdrbdprd01 saptune
+  path: hosts[name=vmdrbdprd01].packages.saptune.version
+- label: vmnwprd03 provider
+  path: hosts[name=vmnwprd03].cloud.provider
+- label: vmnwprd03 saptune
+  path: hosts[name=vmnwprd03].packages.saptune.version
+- label: vmhdbprd02 provider
+  path: hosts[name=vmhdbprd02].cloud.provider
+- label: vmhdbprd02 saptune
+  path: hosts[name=vmhdbprd02].packages.saptune.version
+- label: vmdrbdqas01 provider
+  path: hosts[name=vmdrbdqas01].cloud.provider
+- label: vmdrbdqas01 saptune
+  path: hosts[name=vmdrbdqas01].packages.saptune.version
+- label: vmhdbqas02 provider
+  path: hosts[name=vmhdbqas02].cloud.provider
+- label: vmhdbqas02 saptune
+  path: hosts[name=vmhdbqas02].packages.saptune.version
+- label: vmiscsi01-3 provider
+  path: hosts[name=vmiscsi01-3].cloud.provider
+- label: vmnwdev02 provider
+  path: hosts[name=vmnwdev02].cloud.provider

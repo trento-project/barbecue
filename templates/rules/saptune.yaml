@@ -12,6 +12,13 @@ commands:
     command: saptune
     args: { regex: '^--format json status( --non-compliance-check)?$' }
     template: host/saptune_status_raw.json.j2
+  # The same host answers `solution applied` from the `Solution applied` list of that status
+  # document, which saptune fills from the same source.
+  - id: saptune-solution-applied-raw
+    when: host.saptune is defined and host.saptune is mapping and "status" in host.saptune
+    command: saptune
+    args: { exact: ["--format", "json", "solution", "applied"] }
+    template: host/saptune_solution_applied_raw.json.j2
   - id: saptune-status
     when: host.saptune is defined and host.packages is defined and "saptune" in host.packages and host.cloud is defined and host.cloud.provider is defined
     command: saptune

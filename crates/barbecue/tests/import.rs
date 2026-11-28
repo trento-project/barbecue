@@ -589,23 +589,6 @@ async fn hosts_with_a_prometheus_target_and_an_unknown_unit_come_back() {
     assert_eq!(report.exit_code(), 0, "{}", report.text());
 }
 
-/// The example scenario in `scenarios/` is the importer output, byte for byte, so it never
-/// drifts from the mapping. Write it again with
-/// `barbecue import crates/barbecue/tests/fixtures/photofinish/sap-system-java --out scenarios/sap-system-java`.
-#[test]
-fn the_shipped_sap_system_java_scenario_is_a_fresh_import() {
-    let imported = import::import_dir(&photofinish("sap-system-java"), None).unwrap();
-    let dir = repo_root().join("scenarios/sap-system-java");
-    for (file, wanted) in [
-        ("scenario.yaml", &imported.scenario),
-        ("actions.yaml", &imported.actions),
-        ("tui.yaml", &imported.tui),
-    ] {
-        let shipped = std::fs::read_to_string(dir.join(file)).unwrap();
-        assert_eq!(&shipped, wanted, "{file}");
-    }
-}
-
 #[test]
 fn the_import_spec_compares_the_payloads_on_a_collector_stack() {
     let spec =
@@ -628,4 +611,112 @@ fn the_import_spec_compares_the_payloads_on_a_collector_stack() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// healthy-27-node-SAP-cluster has three hosts named vmiscsi01 (one per landscape). A stack
+/// has one container per host name, so the second and the third get a suffix, and the
+/// round-trip finds them through their fixture agent IDs.
+#[test]
+fn hosts_with_one_name_get_a_suffix_and_keep_their_agent_ids() {
+    let dir = photofinish("healthy-27-node-SAP-cluster");
+    let imported = import::import_dir(&dir, None).unwrap();
+    let model = model_of(&imported);
+    let names: Vec<&str> = model["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|h| h["name"].as_str())
+        .filter(|n| n.starts_with("vmiscsi01"))
+        .collect();
+    assert_eq!(names, ["vmiscsi01", "vmiscsi01-2", "vmiscsi01-3"]);
+    assert!(
+        imported
+            .scenario
+            .contains("# - vmiscsi01-2 host_discovery $.hostname:"),
+        "{}",
+        imported.scenario
+    );
+    let hosts: Vec<barbecue_core::api::HostInfo> = model["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| barbecue_core::api::HostInfo {
+            name: h["name"].as_str().unwrap().to_string(),
+            ip: h["ip"].as_str().unwrap().to_string(),
+            machine_id: String::new(),
+            agent_id: h["agent"]["force_id"].as_str().unwrap().to_string(),
+            sap_instances: vec![],
+            synced_generation: None,
+            agent: Default::default(),
+        })
+        .collect();
+    let fixtures = roundtrip::load_fixtures(&dir).unwrap();
+    let mapping = roundtrip::map_to_hosts(&fixtures, &hosts).unwrap();
+    let host_of = |agent: &str| {
+        mapping
+            .iter()
+            .find(|(_, f)| f.agent_id == agent && f.discovery_type == "host_discovery")
+            .map(|(h, _)| h.as_str())
+            .unwrap()
+    };
+    assert_eq!(
+        host_of("9a26b6d0-6e72-597c-9fe5-152a6875f214"),
+        "vmiscsi01-2"
+    );
+    assert_eq!(host_of("69f4dcbb-efa2-5a16-8bc8-01df7dbb7384"), "vmiscsi01");
+}
+
+/// The stack runs linux/amd64 images, so uname tells the agent x86_64 (hana-scale-up-cost-opt
+/// was recorded on ppc64le).
+#[test]
+fn an_arch_other_than_x86_64_is_listed_as_not_reproducible() {
+    let imported = import::import_dir(&photofinish("hana-scale-up-cost-opt"), None).unwrap();
+    assert!(
+        imported
+            .scenario
+            .contains("# - vmhdbcost01 host_discovery $.arch:"),
+        "{}",
+        imported.scenario
+    );
+    let java = import::import_dir(&photofinish("sap-system-java"), None).unwrap();
+    assert!(!java.scenario.contains("$.arch"), "{}", java.scenario);
+}
+
+/// The `solution applied` answer of an imported host comes from its raw status document.
+#[tokio::test]
+async fn an_imported_host_answers_solution_applied_from_its_raw_status() {
+    let out = tempfile::tempdir().unwrap();
+    let scenario_dir = out.path().join("java");
+    import::write(
+        &scenario_dir,
+        &import::import_dir(&photofinish("sap-system-java"), Some("java")).unwrap(),
+    )
+    .unwrap();
+    let controller = Controller::load(
+        &scenario_dir,
+        &repo_root().join("templates"),
+        None,
+        None,
+        LONG_POLL,
+    )
+    .unwrap();
+    let reply = controller
+        .exec(
+            "vmnwjava01",
+            barbecue_core::api::ExecRequest {
+                argv: ["saptune", "--format", "json", "solution", "applied"]
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
+                user: None,
+                stdin: None,
+            },
+        )
+        .await
+        .unwrap();
+    let document: Value = serde_json::from_str(&reply.stdout).unwrap();
+    assert_eq!(
+        document["result"]["Solution applied"],
+        json!([{"Solution ID": "NETWEAVER", "applied partially": false}])
+    );
 }

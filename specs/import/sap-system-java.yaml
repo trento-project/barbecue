@@ -3,8 +3,9 @@
 
 # The imported sap-system-java scenario: agent 3.2.0 on the fake host sends the payloads of
 # the web 3.2.0 fixtures again, the SAP system with its two Java instances too. Needs a
-# collector stack:
-#   barbecue up --collector, then barbecue test specs/import
+# collector stack on the photofinish scenarios:
+#   barbecue up --collector --scenario scenarios/photofinish/sap-system-java --templates templates
+#   barbecue test specs/import
 name: Import sap-system-java payloads
 scenario: sap-system-java
 stack: collector

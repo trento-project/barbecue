@@ -165,9 +165,10 @@ pub fn map_types_to_hosts<'a>(
     Ok(mapping)
 }
 
-/// Maps each fixture to a fake host. The host discovery of a fixture agent names its host;
-/// the other files of that agent (cluster, SAP system, cloud, subscription, saptune) follow
-/// their agent ID to the same host.
+/// Maps each fixture to a fake host. A host whose agent ID is the fixture agent ID (an
+/// imported host forces it) takes the files of that agent. Otherwise the host discovery of a
+/// fixture agent names its host. The other files of that agent (cluster, SAP system, cloud,
+/// subscription, saptune) follow their agent ID to the same host.
 pub fn map_to_hosts<'a>(
     fixtures: &'a [Fixture],
     hosts: &[HostInfo],
@@ -177,6 +178,10 @@ pub fn map_to_hosts<'a>(
         .iter()
         .filter(|f| f.discovery_type == HOST_DISCOVERY)
     {
+        if let Some(host) = hosts.iter().find(|h| h.agent_id == fixture.agent_id) {
+            host_of_agent.insert(&fixture.agent_id, host.name.clone());
+            continue;
+        }
         let name = fixture
             .payload
             .get("hostname")

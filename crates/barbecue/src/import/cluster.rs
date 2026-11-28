@@ -569,6 +569,24 @@ pub fn comparable_crm_mon(crm_mon: &Value) -> Value {
     out
 }
 
+/// `SBD` as the agent reports it from a model with this SBD: the devices of SBD_DEVICE only
+/// (internal/core/cluster/sbd.go).
+fn reported_sbd(payload: &Value) -> Value {
+    let mut sbd = payload.get("SBD").cloned().unwrap_or(Value::Null);
+    let wanted: Vec<String> = sbd["Config"]["SBD_DEVICE"]
+        .as_str()
+        .map(|d| d.trim_matches('"').split(';').map(str::to_string).collect())
+        .unwrap_or_default();
+    if let Some(devices) = sbd.get_mut("Devices").and_then(Value::as_array_mut) {
+        devices.retain(|d| {
+            d.get("Device")
+                .and_then(Value::as_str)
+                .is_some_and(|name| wanted.iter().any(|w| w == name))
+        });
+    }
+    sbd
+}
+
 /// One `ha_cluster_discovery` payload of a host, in host order.
 pub struct NodePayload<'a> {
     pub host: String,
@@ -698,7 +716,7 @@ pub fn import_clusters(nodes: &[NodePayload]) -> Clusters {
                 {
                     view.insert("state".into(), json!(state));
                 }
-                if payload.get("SBD") != ref_payload.get("SBD") {
+                if reported_sbd(payload) != reported_sbd(ref_payload) {
                     out.notes.push((
                         member.host.clone(),
                         Note {

@@ -135,15 +135,26 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
         .iter()
         .filter(|f| f.discovery_type == "host_discovery")
     {
-        let mapped = host_discovery(&fixture.payload)
+        let mut mapped = host_discovery(&fixture.payload)
             .with_context(|| format!("importing {}", fixture.file.display()))?;
-        let hostname = mapped.host["name"].as_str().unwrap_or_default().to_string();
-        if let Some((_, other)) = host_of_agent.values().find(|(_, h)| *h == hostname) {
-            bail!(
-                "{} names host {hostname:?}, which another agent of the folder has too ({other}); \
-                 one container cannot have two agents",
-                fixture.file.display()
-            );
+        let fixture_name = mapped.host["name"].as_str().unwrap_or_default().to_string();
+        // One container per host name: a second host with a name gets a suffix, and the
+        // round-trip finds it through its forced agent ID (healthy-27 has three vmiscsi01).
+        let mut hostname = fixture_name.clone();
+        let mut n = 2;
+        while host_of_agent.values().any(|(_, h)| *h == hostname) {
+            hostname = format!("{fixture_name}-{n}");
+            n += 1;
+        }
+        if hostname != fixture_name {
+            rename_host(&mut mapped.host, &fixture_name, &hostname);
+            mapped.notes.push(Note {
+                path: "$.hostname".into(),
+                reason: format!(
+                    "another host of the folder is named {fixture_name} too, and the stack has \
+                     one container per host name"
+                ),
+            });
         }
         let index = hosts.len();
         let last = u8::try_from(usize::from(FIRST_HOST_IP[3]) + index)
@@ -302,6 +313,27 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
         ),
         tui: tui_rows(&hosts)?,
     })
+}
+
+/// Gives a host model another name, in `name` and in the names of its hosts entries.
+fn rename_host(host: &mut Map<String, Value>, from: &str, to: &str) {
+    host.insert("name".into(), json!(to));
+    let entries = host
+        .get_mut("network")
+        .and_then(|n| n.get_mut("hosts"))
+        .and_then(Value::as_array_mut);
+    for entry in entries.into_iter().flatten() {
+        for name in entry
+            .get_mut("names")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if name == from {
+                *name = json!(to);
+            }
+        }
+    }
 }
 
 /// The host keys in `HOST_KEYS` order, then any other key in name order.
