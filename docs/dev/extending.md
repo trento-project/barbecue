@@ -5,9 +5,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # Extend barbecue
 
-This page shows how to teach barbecue a new answer: a command, a file, a SOAP operation, an
-effect or a library action. The examples ran against a copy of `hana-scale-up` in
-`/tmp/t10b/ext/hana-scale-up`, with its own `rules.yaml` and `templates/`. A change of the
+This page shows how to teach barbecue a new answer: a command, a file, a SOAP operation, a
+library action or an effect. The examples work on a scratch copy of the scenario
+`hana-scale-up` and of the template library, so the checkout stays as it is. A change of the
 shared library puts the same rule in `templates/rules/<area>.yaml` instead.
 
 [The model and the rules](model.md) describes every field that this page uses.
@@ -46,9 +46,42 @@ git -C /path/to/agent show v3.2.0:internal/factsengine/gatherers/corosynccmapctl
 The comments of the rules and templates name the agent file that each answer serves. Keep that
 habit: a reader must find the parser that the output has to satisfy.
 
+## Set up a scratch copy
+
+Run these commands in the root of the checkout. They build the two binaries, copy the scenario
+and the template library to `/tmp/barbecue-scratch`, and link three shims to `fakehost`:
+
+```text
+$ cargo build -p barbecue -p fakehost 2>&1 | tail -1
+    Finished `dev` profile [unoptimized] target(s) in 9.03s
+$ mkdir -p /tmp/barbecue-scratch/scenarios /tmp/barbecue-scratch/shims
+$ cp -R scenarios/hana-scale-up /tmp/barbecue-scratch/scenarios/
+$ cp -R templates /tmp/barbecue-scratch/templates
+$ for name in corosync-cmapctl corosync-cfgtool shutdown; do ln -s "${CARGO_TARGET_DIR:-$PWD/target}/debug/fakehost" /tmp/barbecue-scratch/shims/$name; done
+$ ls /tmp/barbecue-scratch /tmp/barbecue-scratch/shims
+/tmp/barbecue-scratch:
+scenarios
+shims
+templates
+
+/tmp/barbecue-scratch/shims:
+corosync-cfgtool
+corosync-cmapctl
+shutdown
+```
+
+The commands below expect the debug build of `barbecue` on your `PATH`. The scenario copy is
+`/tmp/barbecue-scratch/scenarios/hana-scale-up`. `barbecue render` finds the template library
+two folders above it, so the copy needs no `--templates`. The examples add these files to the
+copy:
+
+- `rules.yaml`: the rules of the scenario.
+- `templates/cluster/` and `templates/files/`: the templates of the scenario.
+
 ## Add a command rule
 
-The rule (in the scenario `rules.yaml`, or in `templates/rules/cluster.yaml`):
+Write the rule to `/tmp/barbecue-scratch/scenarios/hana-scale-up/rules.yaml`. In the shared
+library, it goes to `templates/rules/cluster.yaml`:
 
 ```yaml
 commands:
@@ -60,7 +93,8 @@ commands:
     template: cluster/corosync_cmapctl_key.j2
 ```
 
-The template `templates/cluster/corosync_cmapctl_key.j2`:
+Write the template to
+`/tmp/barbecue-scratch/scenarios/hana-scale-up/templates/cluster/corosync_cmapctl_key.j2`:
 
 ```jinja
 {%- set key = args[1] -%}
@@ -71,13 +105,13 @@ Can't get key {{ key }}. Error CS_ERR_NOT_EXIST
 {% endif -%}
 ```
 
-A real template starts with the license comment block, like the other templates. Then render
-the answer, before and after an action:
+A template of the repository also starts with the license comment block. Then render the
+answer, before and after an action:
 
 ```text
-$ barbecue render --scenario /tmp/t10b/ext/hana-scale-up --templates templates --host node01 --command "corosync-cmapctl -b totem.token"
+$ barbecue render --scenario /tmp/barbecue-scratch/scenarios/hana-scale-up --host node01 --command "corosync-cmapctl -b totem.token"
 totem.token (u32) = 5000
-$ barbecue render --scenario /tmp/t10b/ext/hana-scale-up --templates templates --host node01 --action corosync-token-drift --command "corosync-cmapctl -b totem.token"
+$ barbecue render --scenario /tmp/barbecue-scratch/scenarios/hana-scale-up --host node01 --action corosync-token-drift --command "corosync-cmapctl -b totem.token"
 totem.token (u32) = 30000
 ```
 
@@ -86,6 +120,8 @@ to the library rule `corosync-cmapctl`.
 
 ## Add a file
 
+Add a `files` list to `rules.yaml`:
+
 ```yaml
 files:
   - id: demo-motd
@@ -93,10 +129,14 @@ files:
     template: files/motd.j2
 ```
 
-With the template `{{ host.name }} is a fake SAP host of the scenario {{ model.name }}.`:
+Write the template to `templates/files/motd.j2` of the scenario copy:
+
+```jinja
+{{ host.name }} is a fake SAP host of the scenario {{ model.name }}.
+```
 
 ```text
-$ barbecue render --scenario /tmp/t10b/ext/hana-scale-up --templates templates --host node02 --files | grep -A1 'motd'
+$ barbecue render --scenario /tmp/barbecue-scratch/scenarios/hana-scale-up --host node02 --files | grep -A1 motd
 ==> /etc/motd (mode 0644)
 node02 is a fake SAP host of the scenario hana-scale-up.
 ```
@@ -107,7 +147,8 @@ fakehost writes the file at its next sync. A file rule can use `when`, `each`, `
 ## Add a SOAP operation
 
 A SOAP rule answers one SAPControl operation with a template of the response element, or with a
-fault. sapstartsrv answers a fault for a web method that the instance does not serve:
+fault. sapstartsrv answers a fault for a web method that the instance does not serve. Add a
+`soap` list to `rules.yaml`:
 
 ```yaml
 soap:
@@ -117,7 +158,7 @@ soap:
 ```
 
 ```text
-$ barbecue render --scenario /tmp/t10b/ext/hana-scale-up --templates templates --host node01 --soap ListLogFiles
+$ barbecue render --scenario /tmp/barbecue-scratch/scenarios/hana-scale-up --host node01 --soap ListLogFiles
 <?xml version="1.0" encoding="UTF-8"?><SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/" xmlns:SOAP-ENC="http://schemas.xmlsoap.org/soap/encoding/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:SAPControl="urn:SAPControl" xmlns:SAPCCMS="urn:SAPCCMS"><SOAP-ENV:Body><SOAP-ENV:Fault><faultcode>SOAP-ENV:Server</faultcode><faultstring>Not implemented by barbecue</faultstring></SOAP-ENV:Fault></SOAP-ENV:Body></SOAP-ENV:Envelope>
 ```
 
@@ -125,13 +166,43 @@ A fault counts as a matched call. A template sees the fields of the request as `
 and `when` can select on them. `templates/rules/sap.yaml` and `operations.yaml` have real
 examples.
 
-## Add an effect
+## Add a library action
 
-An effect changes the model at each answer of its rule. This rule reloads corosync and sets the
-token back to 5000:
+A library action is a list of patches with parameters, in `templates/actions/library/*.yaml`.
+Write this one to `/tmp/barbecue-scratch/templates/actions/library/corosync.yaml`:
 
 ```yaml
-commands:
+# The corosync token of `cluster` becomes `token`.
+corosync-token:
+  - set: { path: "clusters[name={{ params.cluster }}].corosync.token", value: "{{ params.token }}" }
+```
+
+A named action of a scenario can use it. Add this to `actions.yaml` of the scenario copy:
+
+```yaml
+# The token of an Azure cluster, through the library action.
+token-azure:
+  use: corosync-token
+  with: { cluster: hana_cluster, token: 30000 }
+```
+
+```text
+$ barbecue render --scenario /tmp/barbecue-scratch/scenarios/hana-scale-up --host node01 --action token-azure --command "corosync-cmapctl -b totem.token"
+totem.token (u32) = 30000
+```
+
+`"{{ params.token }}"` is one expression, so the value stays the number 30000. Write an action so
+that it changes every source that reports the change. `hana-failover` changes crm_mon, the CIB
+and the HANA view of both hosts, because the agent reads all three.
+
+## Add an effect
+
+An effect changes the model at each answer of its rule. This rule reloads corosync and uses the
+library action `corosync-token` to set the token back to 5000. Add it to the `commands` list of
+`rules.yaml`:
+
+```yaml
+  # `corosync-cfgtool -R` reloads the configuration. The token goes back to 5000.
   - id: corosync-cfgtool-reload
     when: cluster is not none
     command: corosync-cfgtool
@@ -142,12 +213,18 @@ commands:
         with: { cluster: "{{ cluster.name }}", token: 5000 }
 ```
 
-The calls through the shims, against a controller on the copy (port 30901):
+An effect needs two calls in a row, so `barbecue render` cannot show it. Start a controller on
+the scenario copy, without a token, and call it through the shims:
 
 ```text
+$ barbecue controller --scenario /tmp/barbecue-scratch/scenarios/hana-scale-up --templates /tmp/barbecue-scratch/templates --listen 127.0.0.1:30901 &
+2026-11-28T22:54:25.108167Z  WARN barbecue::controller: the API is unauthenticated: set --token or BARBECUE_TOKEN
+2026-11-28T22:54:25.108599Z  INFO barbecue::controller: controller listening on 127.0.0.1:30901
+$ export BARBECUE_CONTROLLER=http://127.0.0.1:30901 BARBECUE_HOST=node01
+$ cd /tmp/barbecue-scratch/shims
 $ ./corosync-cmapctl -b totem.token
 totem.token (u32) = 5000
-$ curl -s -X POST http://127.0.0.1:30901/v1/actions/token-azure | python3 -c '...print the generation...'
+$ curl -s -X POST http://127.0.0.1:30901/v1/actions/token-azure | python3 -c 'import json, sys; print("generation", json.load(sys.stdin)["generation"])'
 generation 2
 $ ./corosync-cmapctl -b totem.token
 totem.token (u32) = 30000
@@ -156,47 +233,23 @@ Reloading corosync.conf...
 Done
 $ ./corosync-cmapctl -b totem.token
 totem.token (u32) = 5000
+$ kill %1
 ```
 
-A patch in a rule effect is not a template: it applies as written. A path with
-`{{ cluster.name }}` fails, and the call gets HTTP 500:
+The shims send each call to the controller of `BARBECUE_CONTROLLER`, as the host
+`BARBECUE_HOST`. The `curl` applies the named action through the API of the controller.
+
+A patch in a rule effect is not a template: it applies as written. With a plain `set` whose
+path held `{{ cluster.name }}`, the call failed with HTTP 500:
 
 ```text
 Error: Internal("applying an effect: effect 1: path \"clusters[name={{ cluster.name }}].corosync.token\": segment \"clusters[name={{ cluster.name }}]\": no item with name=\"{{ cluster.name }}\"")
 ```
 
-To use values of the call, use a library action. Its `with` values are templates with the
-context of the call: `host`, `cluster`, `args`, `extra` and `model`.
+To use values of the call, use a library action, as above. Its `with` values are templates with
+the context of the call: `host`, `cluster`, `args`, `extra` and `model`.
 
 An effect that takes time gets `after`. See [Deferred effects](model.md#deferred-effects).
-
-## Add a library action
-
-A library action is a list of patches with parameters, in `templates/actions/library/*.yaml`.
-The examples above used this one, in `/tmp/t10b/tpl/actions/library/corosync.yaml`:
-
-```yaml
-# The corosync token of `cluster` becomes `token`.
-corosync-token:
-  - set: { path: "clusters[name={{ params.cluster }}].corosync.token", value: "{{ params.token }}" }
-```
-
-A named action of a scenario uses it too:
-
-```yaml
-token-azure:
-  use: corosync-token
-  with: { cluster: hana_cluster, token: 30000 }
-```
-
-```text
-$ barbecue render --scenario /tmp/t10b/ext/hana-scale-up --templates /tmp/t10b/tpl --host node01 --action token-azure --command "corosync-cmapctl -b totem.token"
-totem.token (u32) = 30000
-```
-
-`"{{ params.token }}"` is one expression, so the value stays the number 30000. Write an action so
-that it changes every source that reports the change. `hana-failover` changes crm_mon, the CIB
-and the HANA view of both hosts, because the agent reads all three.
 
 ## Reproduce a customer's output
 
@@ -228,15 +281,16 @@ A check needs facts, and the agent gathers each fact with a gatherer
 ## Traps
 
 **A scenario rule shadows a library rule.** A scenario rule goes before every library rule. So
-a broad scenario rule takes calls that a library rule answered before. Without its regex, the
-rule `corosync-cmapctl-key` above also takes `corosync-cmapctl -b`, and its template fails:
+a broad scenario rule takes calls that a library rule answered before. Delete the `args` line of
+`corosync-cmapctl-key` in the scratch copy, and the rule also takes `corosync-cmapctl -b`. Its
+template then fails:
 
 ```text
-$ barbecue render --scenario /tmp/t10b/ext2/hana-scale-up --templates /tmp/t10b/tpl --host node01 --command "corosync-cmapctl -b"
+$ barbecue render --scenario /tmp/barbecue-scratch/scenarios/hana-scale-up --host node01 --command "corosync-cmapctl -b"
 Error: Template { template: "cluster/corosync_cmapctl_key.j2", error: "rendering template cluster/corosync_cmapctl_key.j2: undefined value: `args[1]` is undefined (from line 1) (in cluster/corosync_cmapctl_key.j2:2)" }
 ```
 
-The call log names the rule that answered each call. If an answer changes for no visible
+Put the `args` line back after the test. The call log names the rule that answered each call. If an answer changes for no visible
 reason, look there first. A scenario rule with the ID of a library rule replaces it in its place.
 
 **File templates must not read counters.** A counter does not change the generation, so fakehost
