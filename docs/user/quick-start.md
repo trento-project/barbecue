@@ -15,6 +15,8 @@ listens on port 24000, the controller on 24900, and the hosts get addresses in
 
 ## What you need
 
+- A checkout of https://github.com/trento-project/barbecue. The fake agents are on the branch
+  `fake-agents` until that branch merges into `main`.
 - Docker Desktop or Docker Engine with Docker Compose. The images are `linux/amd64`. On an
   arm64 Mac, Docker Desktop runs them with emulation.
 - The Rust toolchain that `rust-toolchain.toml` names. `rustup` installs it on the first
@@ -24,11 +26,14 @@ listens on port 24000, the controller on 24900, and the hosts get addresses in
 - Free disk space for the images and the build cache. If the disk fills up, Docker Desktop
   breaks (see [Troubleshooting](troubleshooting.md)).
 
-## 1. Build the command line tool
+## 1. Get barbecue and build the command line tool
 
-Run these commands in the root of the barbecue checkout:
+Clone the repository with the branch `fake-agents`, then build the tool in the root of the
+checkout:
 
 ```text
+git clone --branch fake-agents https://github.com/trento-project/barbecue.git
+cd barbecue
 cargo build --release -p barbecue
 export PATH="$PWD/target/release:$PATH"
 ```

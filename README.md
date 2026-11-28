@@ -42,9 +42,13 @@ You need Docker (Docker Desktop or Docker Engine) and the Rust toolchain that
 with emulation. The first start builds two images and pulls the Trento Server 3.2.0 images
 from `registry.suse.com`.
 
-1. Build the command line tool:
+1. Get the checkout and build the command line tool. The fake agents are on the branch
+   `fake-agents` of https://github.com/trento-project/barbecue until that branch merges into
+   `main`:
 
    ```text
+   git clone --branch fake-agents https://github.com/trento-project/barbecue.git
+   cd barbecue
    cargo build --release -p barbecue
    export PATH="$PWD/target/release:$PATH"
    ```
