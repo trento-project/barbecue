@@ -33,9 +33,13 @@ fn repo_root() -> PathBuf {
 }
 
 fn controller() -> Controller {
+    controller_of("single-hana-single-app")
+}
+
+fn controller_of(scenario: &str) -> Controller {
     let root = repo_root();
     Controller::load(
-        &root.join("scenarios/photofinish/single-hana-single-app"),
+        &root.join("scenarios/photofinish").join(scenario),
         &root.join("templates"),
         None,
         None,
@@ -491,4 +495,27 @@ async fn database_start_restores_the_imported_answers() {
     let seen = rounds_until(&c, DB, "00", option, GREEN, "HDB00", 4).await;
     assert!(seen.contains(&YELLOW.to_string()), "{seen:?}");
     assert_eq!(discover(&c, DB).await, original);
+}
+
+/// In a HANA system replication, each site is its own SAP system for sapstartsrv: its
+/// GetSystemInstanceList lists its own hosts. Web sends a database stop to one host per site
+/// (web 3.2.0 lib/trento/databases.ex request_operation), tier by tier; a stop of the secondary
+/// site leaves the primary running. The stopped secondary has no tier mapping, so web gives it
+/// no tier (sap_system_policy.ex parse_system_replication_tier).
+#[tokio::test]
+async fn a_database_stop_on_one_site_leaves_the_other_site_running() {
+    let c = controller_of("hana-scale-up-angi");
+    let option = "SAPControl-ALL-INSTANCES";
+    stop_system(&c, "vmangi02", "09", option).await;
+    rounds_until(&c, "vmangi02", "09", option, GRAY, "HDB09", 4).await;
+    let secondary = &discover(&c, "vmangi02").await["HDB09"];
+    assert_eq!(web_status(secondary), GRAY);
+    let srstate = &secondary["HdbnsutilSRstate"];
+    assert_eq!(srstate["online"], "false");
+    assert_eq!(srstate["mode"], "sync");
+    assert!(
+        srstate.as_object().unwrap().keys().all(|k| !k.starts_with("siteTier")),
+        "{srstate}"
+    );
+    assert_eq!(web_status(&discover(&c, "vmangi01").await["HDB09"]), GREEN);
 }

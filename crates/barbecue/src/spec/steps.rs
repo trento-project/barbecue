@@ -236,7 +236,6 @@ pub async fn max_call_seq(controller: &ControllerClient) -> anyhow::Result<u64> 
         .unwrap_or(0))
 }
 
-/// One attempt at a step.
 /// The web target of an operation. A SAP system or a database is the one with the SID that
 /// has an instance on this spec's hosts, as web lists it now.
 async fn web_target(
@@ -317,6 +316,7 @@ async fn sap_system_of(env: &Env<'_>, scope: &Scope, sid: &str) -> Result<Value,
     })
 }
 
+/// One attempt at a step.
 pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fail> {
     match step {
         Step::HostsRegistered { count, heartbeat } => {
