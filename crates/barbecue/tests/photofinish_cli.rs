@@ -298,6 +298,35 @@ async fn an_entry_twice_is_the_entry_once() {
     assert_eq!(stack.model().await, once);
 }
 
+/// The fleet reset goes back to the scenario of the stack, also after a reset to another one
+/// (a `barbecue test` of another scenario on the stack).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fleet_entry_resets_to_the_scenario_of_the_stack() {
+    let stack = Stack::start().await;
+    let response = stack
+        .http
+        .post(format!("{}/v1/reset", stack.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({ "scenario": "other-land" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let output = stack.photofinish(&["land"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let state: StateView = stack
+        .http
+        .get(format!("{}/v1/state", stack.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(state.scenario, "land");
+}
+
 /// An entry that web cannot show fails loudly with its reason and notes, and changes nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_entry_that_web_cannot_show_fails_with_its_reason() {
