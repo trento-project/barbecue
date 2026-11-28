@@ -285,3 +285,84 @@ $ docker rmi barbecue/fakehost:rpm-3.2.0-import barbecue/controller:local-import
 
 No container, network, volume or image of the project `import` is left. The disk had 21 GB
 free at the end.
+
+## After the merge of fake-agents 38d25ec: the expected differences
+
+The tree of commit `d68f593` holds the merge of `fake-agents` (the checks lane with the
+`/etc/hosts` and `/etc/os-release` rules that read `network.hosts` and `os.release`, and the
+ops lane) and the fixes of review round 1. The images were built again (`up --build`, 66 s).
+The round-trip compares all six types, as above.
+
+The FQDN, os_version and DBAddress differences are gone: the checks lane's rules write the
+entries of the import. Six folders give exit 0. What is left is exactly the list of
+"Not reproducible" notes in each scenario header, and no host makes a call without a rule:
+
+| Folder | Exit | Remaining differences (the expected differences of phase 2c) |
+|---|---|---|
+| aws-landscape | 0 | none |
+| gcp-landscape | 2 | no cloud payload of `vmhdbdev02`, `vmnwdev03` (`Metadata: null`) |
+| hana-diskless-sbd | 0 | none |
+| hana-scale-out | 1 | `vms4prdmm ha_cluster_discovery $.DC` |
+| hana-scale-up-angi | 0 | none |
+| hana-scale-up-cost-opt | 1 | `vmhdbcost01 ha_cluster_discovery $.Name`, `vmhdbcost01 host_discovery $.arch`, `vmhdbcost02 host_discovery $.arch` |
+| hana-scale-up-multi-tier | 0 | none |
+| healthy-27-node-SAP-cluster | 1 | `vmhdbprd01 ha_cluster_discovery $.SBD.Devices[1]`, `vmiscsi01-2 host_discovery $.hostname`, `vmiscsi01-3 host_discovery $.hostname` |
+| multi-tenant | 0 | none |
+| sap-system-java | 0 | none |
+| single-hana-single-app | 1 | `trento-vmnetweaver01 host_discovery $.ip_addresses[2]`, `[3]`, `[4]` |
+
+```text
+== hana-scale-up-angi: up exit 0 in 15s
+roundtrip exit 0
+barbecue: waiting for 12 payloads of 2 hosts
+12 payloads, no differences
+Scenario hana-scale-up-angi (salt hana-scale-up-angi), generation 2, unmatched calls 0
+
+== multi-tenant: up exit 0 in 10s
+roundtrip exit 0
+barbecue: waiting for 25 payloads of 5 hosts
+25 payloads, no differences
+
+== sap-system-java: up exit 0 in 9s
+roundtrip exit 0
+barbecue: waiting for 5 payloads of 1 hosts
+5 payloads, no differences
+
+== healthy-27-node-SAP-cluster: up exit 0 in 16s
+roundtrip exit 1
+barbecue: waiting for 151 payloads of 27 hosts
+vmhdbprd01 ha_cluster_discovery: 1 difference (9cd46919-5f19-59aa-993e-cf3736c71053_ha_cluster_discovery.json)
+  $.SBD.Devices[1]: fixture {"Device":"/dev/disk/by-id/scsi-SLIO-ORG_IBLOCK_8d286026-c3a6-4404-90ac-f2549b912345","Dump":{"Header":"2.1","SectorS..., collected missing
+vmiscsi01-2 host_discovery: 1 difference (9a26b6d0-6e72-597c-9fe5-152a6875f214_host_discovery.json)
+  $.hostname: fixture "vmiscsi01", collected "vmiscsi01-2"
+vmiscsi01-3 host_discovery: 1 difference (f0c808b3-d869-5192-a944-20f66a6a8449_host_discovery.json)
+  $.hostname: fixture "vmiscsi01", collected "vmiscsi01-3"
+3 differences in 3 of 151 payloads
+Scenario healthy-27-node-SAP-cluster (salt healthy-27-node-SAP-cluster), generation 2, unmatched calls 0
+```
+
+The other folders printed only the differences of the table, and `unmatched calls 0`.
+
+### Bare metal: no cloud payload from vmnwqas03 and vmnwqas04
+
+Their folder has no cloud payload, and they now answer like bare metal (systemd-detect-virt
+prints `none` and exits 1). To see that the agent sends nothing, a fixture copy held their
+host files and a dummy cloud file each; the round-trip waited for those cloud payloads in
+vain:
+
+```text
+$ barbecue roundtrip --project import --fixture /tmp/i2b/fx-metal --types cloud_discovery --wait 60s
+barbecue: waiting for 2 payloads of 2 hosts
+barbecue: no payload within 60s for: vmnwqas03 cloud_discovery, vmnwqas04 cloud_discovery
+exit 2
+```
+
+### Cleanup
+
+```text
+$ barbecue down --project import --volumes
+Stack barbecue-import is down.
+$ docker rmi barbecue/fakehost:rpm-3.2.0-import barbecue/controller:local-import
+```
+
+No container, network, volume or image of the project `import` is left. 18 GB free.
