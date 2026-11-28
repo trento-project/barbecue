@@ -1,5 +1,92 @@
 # SPDX-FileCopyrightText: SUSE LLC
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Named patches of this scenario (see scenarios/hana-scale-up/actions.yaml).
-# `barbecue import` writes none yet.
+# Written by `barbecue import --photofinish`. Import again rather than edit it by hand.
+#
+# Each photofinish entry of web 3.2.0 that runs on this landscape is a named action: the
+# model difference between the landscape and the landscape with the payloads of the entry,
+# and it starts the agents of its hosts. revert-<entry> is the difference back.
+# `barbecue photofinish <entry>` gives the payloads of the entry their base values, then
+# applies the action (scenarios/photofinish/photofinish.yaml). agent-stop-<host> stops the
+# agent of a host, so web sees its heartbeat fail and can deregister it.
+
+# The agent of vms4prdiscsi stops and stays stopped: its heartbeat fails.
+agent-stop-vms4prdiscsi:
+- set:
+    path: hosts[name=vms4prdiscsi].agent.running
+    value: false
+
+# The agent of vms4prdiscsi runs again.
+agent-start-vms4prdiscsi:
+- unset:
+    path: hosts[name=vms4prdiscsi].agent.running
+
+# The agent of vms4prdhdb04 stops and stays stopped: its heartbeat fails.
+agent-stop-vms4prdhdb04:
+- set:
+    path: hosts[name=vms4prdhdb04].agent.running
+    value: false
+
+# The agent of vms4prdhdb04 runs again.
+agent-start-vms4prdhdb04:
+- unset:
+    path: hosts[name=vms4prdhdb04].agent.running
+
+# The agent of vms4prdhdb03 stops and stays stopped: its heartbeat fails.
+agent-stop-vms4prdhdb03:
+- set:
+    path: hosts[name=vms4prdhdb03].agent.running
+    value: false
+
+# The agent of vms4prdhdb03 runs again.
+agent-start-vms4prdhdb03:
+- unset:
+    path: hosts[name=vms4prdhdb03].agent.running
+
+# The agent of vms4prdmm stops and stays stopped: its heartbeat fails.
+agent-stop-vms4prdmm:
+- set:
+    path: hosts[name=vms4prdmm].agent.running
+    value: false
+
+# The agent of vms4prdmm runs again.
+agent-start-vms4prdmm:
+- unset:
+    path: hosts[name=vms4prdmm].agent.running
+
+# The agent of vms4prdhdb02 stops and stays stopped: its heartbeat fails.
+agent-stop-vms4prdhdb02:
+- set:
+    path: hosts[name=vms4prdhdb02].agent.running
+    value: false
+
+# The agent of vms4prdhdb02 runs again.
+agent-start-vms4prdhdb02:
+- unset:
+    path: hosts[name=vms4prdhdb02].agent.running
+
+# The agent of vms4prdhdb01 stops and stays stopped: its heartbeat fails.
+agent-stop-vms4prdhdb01:
+- set:
+    path: hosts[name=vms4prdhdb01].agent.running
+    value: false
+
+# The agent of vms4prdhdb01 runs again.
+agent-start-vms4prdhdb01:
+- unset:
+    path: hosts[name=vms4prdhdb01].agent.running
+
+# Entry hana-scale-out: the landscape of hana-scale-out as imported. Every agent of it runs.
+hana-scale-out:
+- unset:
+    path: hosts[name=vms4prdiscsi].agent.running
+- unset:
+    path: hosts[name=vms4prdhdb04].agent.running
+- unset:
+    path: hosts[name=vms4prdhdb03].agent.running
+- unset:
+    path: hosts[name=vms4prdmm].agent.running
+- unset:
+    path: hosts[name=vms4prdhdb02].agent.running
+- unset:
+    path: hosts[name=vms4prdhdb01].agent.running

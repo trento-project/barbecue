@@ -43,6 +43,21 @@ async fn given_failure_is_broken_exit_2() {
     assert_eq!(statuses, ["passed", "broken", "skipped", "skipped"]);
 }
 
+/// A paused agent (the hosts of demo) never registers: the setup waits for the others.
+#[tokio::test]
+async fn setup_does_not_wait_for_a_paused_agent() {
+    let mock = Mock::start().await;
+    mock.pause_node02();
+    let text = spec(
+        "Paused",
+        "  - hosts_registered: { count: 1, within: 2s, every: 20ms }\n",
+        "",
+        "",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{:?}", report.specs[0].steps);
+}
+
 #[tokio::test]
 async fn setup_that_never_registers_is_broken() {
     let mock = Mock::start().await;

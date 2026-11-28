@@ -36,7 +36,8 @@ Nelson chose A.
 
 ## 4. Import and round-trip
 
-- `barbecue import <fixture-dir> --out scenarios/<name>` converts the discovery payloads of one fixture directory into a scenario. `scripts/import_photofinish.py --web <web checkout> --barbecue <binary>` reads `.photofinish.toml` of web 3.2.0, copies all 18 fixture folders to `crates/barbecue/tests/fixtures/photofinish/`, and imports the 11 base folders (the folders that photofinish loads whole) to `scenarios/photofinish/<folder>/`. The 7 other folders hold variants of a payload of a base host; `scenarios/photofinish/variants.yaml` lists them for phase 2c, which turns them into named actions. A stack on these scenarios needs `--templates templates`.
+- `barbecue import <fixture-dir> --out scenarios/<name>` converts the discovery payloads of one fixture directory into a scenario. `scripts/import_photofinish.py --web <web checkout> --barbecue <binary>` reads `.photofinish.toml` of web 3.2.0, copies all 18 fixture folders to `crates/barbecue/tests/fixtures/photofinish/`, writes the 82 entries to `photofinish.yaml` there, and runs `barbecue import <fixtures> --photofinish --out scenarios/photofinish`. A stack on these scenarios needs `--templates templates`.
+- Each photofinish entry becomes a scenario or a named action (section 4.1).
 - Clusters: the payloads of one cluster `Id` become one model cluster with the `cib` and `crm_mon` trees, the raw SBD config with one `sbd dump`/`list` answer per device, and the state of `crmadmin -qS`. A node that saw another CIB, crm_mon or state, or that is offline, gets its own in `per_node.<host>`. SAP systems: `sap.systems` of a host holds per system the profile, the landscape id and the databases, and per instance the three SAPControl lists and the HANA tool output. The sapcontrol file name comes from the list item with `currentInstance`.
 - Each imported scenario header lists the values that are not invertible (ignored by the round-trip) and the values that the real agent cannot send again, with the reason.
 - Collector mode: the controller answers the agent's web endpoints (`/api/v1/collect`, heartbeat) and keeps the payloads. A round-trip needs no web and no wanda. RabbitMQ stays, because the agent does not start without it.
@@ -53,6 +54,26 @@ Nelson chose A.
 - Specs can assert the round-trip. A spec with `stack: collector` runs on a stack from `barbecue up --collector`. Its setup waits for one host payload of every host instead of the Trento registration. The `then` step `payloads_match: { fixture: <dir>, types: [<discovery types>], within: <duration> }` compares the collected payloads with the fixture folder, with the same rules as `barbecue roundtrip`. A relative folder is relative to the spec file. Steps that ask Trento are not allowed in such a spec, and `barbecue test` needs no Trento login on a collector stack. A spec on the other kind of stack is broken. `barbecue roundtrip --types` limits the comparison in the same way.
 - Host names and FQDNs come from compose. IP addresses, cluster virtual IPs included, come from fakehost, which adds them inside the container network namespace (capability `NET_ADMIN`, container scope only).
 - Cloud metadata: fakehost binds `169.254.169.254` inside the container and forwards the requests to the controller.
+
+### 4.1 Photofinish entries
+
+- `scenarios/photofinish/photofinish.yaml` is the catalog of the 82 entries of `.photofinish.toml`. Each entry has `bases` (the scenarios whose stack runs it, its own landscape first), `action` and `revert` (named actions), `regions` (the payloads that it sets), `files` or `directories` (what photofinish loads), `notes`, and `not_reproducible` when it has no action.
+- A region is `<host>:<discovery type>`, `<host>:*` (every payload of a host) or `cluster:<name>`.
+- An entry that loads one fixture folder is the scenario of that folder (11 scenarios). `demo` loads eight folders and is one scenario with their 49 hosts.
+- An entry that loads files is a named action on the landscape that holds their hosts, and on `demo`. The action is the model difference between the landscape and the landscape with the entry's payloads in place, written as patches. It also starts the agents of the hosts of the files. `revert-<entry>` is the difference back. The agents keep running.
+- Every landscape also has `agent-stop-<host>` and `agent-start-<host>`.
+- One entry has no action: `sap-systems-overview-DAA`. No landscape holds the host of its agent, and a fake host would send a host payload that photofinish never sends.
+- Pre-provisioned hosts: a stack has a container for every host that an entry of its landscape can add. A landscape of one folder starts with every agent running. `demo` starts with every agent paused (`agent.running: false`), so web sees none of its hosts. A fleet entry starts the agents of its folder, and a file entry starts the agents of its hosts. A paused host sends nothing, and the spec setup does not wait for it.
+
+### 4.2 `barbecue photofinish` and `barbecue agent`
+
+- `barbecue photofinish <entry>` puts the running stack in the state of an entry. It reads the catalog beside the scenario folder of the stack (`--catalog` changes it) and the scenario with `--templates` (default `templates`, so run it from the checkout).
+- An entry is a whole fleet when `.photofinish.toml` gives it `directories`. A whole fleet on its own landscape resets the stack (`POST /v1/reset`), then starts its agents.
+- Any other entry works on top of the running stack, as photofinish does. The command gives the regions of the entry the values of the scenario after a reset, then applies the action. What an earlier entry set in another region stays. A fleet on `demo` gives only its own regions back, because a reset would also pause the other fleets.
+- The agents send the new payloads at their next discovery. The command does not wait for them.
+- photofinish's command line works too: `barbecue photofinish run --url <url> <entry> [<api key>]`. `run`, the URL and the key are ignored, so web's `photofinish_binary` can point at barbecue or at a one-line wrapper.
+- The command fails, and changes nothing, for an unknown entry, for an entry without an action (it prints the reason) and for an entry of another landscape (it names the scenario to start).
+- `barbecue agent stop <host or agent ID>...` and `barbecue agent start ...` set and unset `agent.running`. `--all` names every host. A stopped agent sends neither heartbeats nor discovery payloads, so web marks the host critical after its heartbeat timeout, and a deregistered host stays away until its agent runs again (`agent start` or an entry of that host).
 
 ## 5. Checks
 

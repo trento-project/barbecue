@@ -23,12 +23,31 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 /// The IDs of one folder, or of a folder and the variant payloads of its entries.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct IdTables {
     hosts: Vec<HostIds>,
     clusters: Vec<ClusterIds>,
     databases: Vec<DatabaseIds>,
     sap_systems: Vec<SapSystemIds>,
+}
+
+/// A fixture ID that maps to two barbecue IDs: a variant changed what the agent hashes.
+#[derive(Debug, Clone)]
+pub(crate) struct Conflict {
+    pub host: String,
+    pub discovery_type: String,
+    pub path: String,
+    pub text: String,
+}
+
+impl std::fmt::Display for Conflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} {} {}: {}",
+            self.host, self.discovery_type, self.path, self.text
+        )
+    }
 }
 
 /// One note of the import, for the expected differences.
@@ -75,8 +94,9 @@ fn model_system<'a>(host: &'a Value, sid: &str) -> Option<&'a Value> {
 
 impl IdTables {
     /// Adds the IDs of `fixtures` as the imported `model` sends them. An ID that is already
-    /// there must map to the same barbecue ID.
-    pub(crate) fn add(&mut self, fixtures: &[Fixture], model: &Value) -> Result<()> {
+    /// there and maps to another barbecue ID is a conflict: the first mapping stays, and the
+    /// conflict comes back, with the host and the payload path of the other mapping.
+    pub(crate) fn add(&mut self, fixtures: &[Fixture], model: &Value) -> Result<Vec<Conflict>> {
         let hosts: Vec<Value> = model
             .get("hosts")
             .and_then(Value::as_array)
@@ -93,11 +113,18 @@ impl IdTables {
                 self.hosts.push(HostIds { name, id });
             }
         }
-        self.add_clusters(fixtures, model, &hosts)?;
-        self.add_systems(fixtures, &hosts)
+        let mut conflicts = self.add_clusters(fixtures, model, &hosts)?;
+        conflicts.extend(self.add_systems(fixtures, &hosts)?);
+        Ok(conflicts)
     }
 
-    fn add_clusters(&mut self, fixtures: &[Fixture], model: &Value, hosts: &[Value]) -> Result<()> {
+    fn add_clusters(
+        &mut self,
+        fixtures: &[Fixture],
+        model: &Value,
+        hosts: &[Value],
+    ) -> Result<Vec<Conflict>> {
+        let mut conflicts = Vec::new();
         let clusters = model.get("clusters").and_then(Value::as_array);
         for cluster in clusters.into_iter().flatten() {
             let name = text(cluster, "name").to_string();
@@ -125,10 +152,17 @@ impl IdTables {
             let id = cluster_id(&key);
             if let Some(known) = self.clusters.iter().find(|c| c.fixture_id == fixture_id) {
                 if known.id != id {
-                    bail!(
-                        "cluster {name}: the fixture Id {fixture_id} maps to {} and to {id}",
-                        known.id
-                    );
+                    for node in &nodes {
+                        conflicts.push(Conflict {
+                            host: (*node).to_string(),
+                            discovery_type: "ha_cluster_discovery".into(),
+                            path: "$.Id".into(),
+                            text: format!(
+                                "cluster {name}: the fixture Id {fixture_id} maps to {} and to {id}",
+                                known.id
+                            ),
+                        });
+                    }
                 }
                 continue;
             }
@@ -140,10 +174,11 @@ impl IdTables {
                 id,
             });
         }
-        Ok(())
+        Ok(conflicts)
     }
 
-    fn add_systems(&mut self, fixtures: &[Fixture], hosts: &[Value]) -> Result<()> {
+    fn add_systems(&mut self, fixtures: &[Fixture], hosts: &[Value]) -> Result<Vec<Conflict>> {
+        let mut conflicts = Vec::new();
         let sap = || {
             fixtures
                 .iter()
@@ -152,7 +187,7 @@ impl IdTables {
         };
         // Databases first: the SAP systems point at them.
         for (fixture, host) in sap() {
-            for system in fixture.payload.as_array().into_iter().flatten() {
+            for (index, system) in fixture.payload.as_array().into_iter().flatten().enumerate() {
                 if system.get("Type").and_then(Value::as_i64) != Some(1) {
                     continue;
                 }
@@ -167,10 +202,15 @@ impl IdTables {
                 let id = md5_hex(landscape);
                 if let Some(known) = self.databases.iter().find(|d| d.fixture_id == fixture_id) {
                     if known.id != id {
-                        bail!(
-                            "database {sid}: the fixture Id {fixture_id} maps to {} and to {id}",
-                            known.id
-                        );
+                        conflicts.push(Conflict {
+                            host: text(host, "name").to_string(),
+                            discovery_type: "sap_system_discovery".into(),
+                            path: format!("$[{index}].Id"),
+                            text: format!(
+                                "database {sid}: the fixture Id {fixture_id} maps to {} and to {id}",
+                                known.id
+                            ),
+                        });
                     }
                     continue;
                 }
@@ -184,7 +224,7 @@ impl IdTables {
             }
         }
         for (fixture, host) in sap() {
-            for system in fixture.payload.as_array().into_iter().flatten() {
+            for (index, system) in fixture.payload.as_array().into_iter().flatten().enumerate() {
                 let kind = system.get("Type").and_then(Value::as_i64).unwrap_or(0);
                 if kind == 1 {
                     continue;
@@ -229,10 +269,15 @@ impl IdTables {
                     .find(|s| s.fixture_id == fixture_id && s.sid == sid)
                 {
                     if known.id != id {
-                        bail!(
-                            "SAP system {sid}: the fixture Id {fixture_id} maps to {} and to {id}",
-                            known.id
-                        );
+                        conflicts.push(Conflict {
+                            host: text(host, "name").to_string(),
+                            discovery_type: "sap_system_discovery".into(),
+                            path: format!("$[{index}].Id"),
+                            text: format!(
+                                "SAP system {sid}: the fixture Id {fixture_id} maps to {} and to {id}",
+                                known.id
+                            ),
+                        });
                     }
                     continue;
                 }
@@ -247,7 +292,7 @@ impl IdTables {
                 });
             }
         }
-        Ok(())
+        Ok(conflicts)
     }
 
     /// The tables with the replacements of the web IDs and the expected differences.

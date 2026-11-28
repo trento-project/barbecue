@@ -224,6 +224,17 @@ fn load(
     Ok((scenario, renderer, salt))
 }
 
+/// The model of `scenario_dir` as a controller in `subnet` holds it after a reset with
+/// `salt`: the base model that `barbecue photofinish` gives the regions of an entry back.
+pub fn reset_model(
+    scenario_dir: &Path,
+    templates: &Path,
+    salt: Option<&str>,
+    subnet: Option<Subnet>,
+) -> Result<Value> {
+    Ok(load(scenario_dir, templates, salt, subnet)?.0.model)
+}
+
 /// Moves `hosts[].ip` into the subnet of the stack, as `barbecue up` does for the containers.
 /// Other addresses of the model (`network.addresses`, a cluster IP) stay as they are.
 fn relocate_host_ips(model: &mut Value, subnet: Subnet) -> Result<()> {

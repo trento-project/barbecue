@@ -40,3 +40,5 @@ databases:
   id: 499e219d994bac96f7770fea6f38a9b8
   fixture_web_id: 3daab481-1f21-5e32-84bc-0014bda8efdf
   web_id: 9b36ce52-1659-5bfe-9e20-d3500d7755b4
+entries:
+  cluster-hana-scale-up-angi-failover: []

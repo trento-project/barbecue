@@ -99,6 +99,23 @@ impl Scope {
         self.hosts.iter().map(|h| h.agent_id.as_str()).collect()
     }
 
+    /// The hosts whose agent runs after the reset. A host with `agent.running: false` (the
+    /// paused hosts of demo) sends nothing until a step starts its agent.
+    pub fn running_hosts(&self) -> Vec<&HostInfo> {
+        let stopped = |name: &str| {
+            self.model
+                .get("hosts")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|h| {
+                    h.get("name").and_then(Value::as_str) == Some(name)
+                        && h.pointer("/agent/running") == Some(&Value::Bool(false))
+                })
+        };
+        self.hosts.iter().filter(|h| !stopped(&h.name)).collect()
+    }
+
     /// The cluster ID web stores. It derives from the authkey of the cluster with that name in
     /// `model.clusters` (pinned, or filled by the controller), or from the salt and the name
     /// when the model has no such cluster.

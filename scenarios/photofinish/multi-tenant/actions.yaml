@@ -1,5 +1,79 @@
 # SPDX-FileCopyrightText: SUSE LLC
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Named patches of this scenario (see scenarios/hana-scale-up/actions.yaml).
-# `barbecue import` writes none yet.
+# Written by `barbecue import --photofinish`. Import again rather than edit it by hand.
+#
+# Each photofinish entry of web 3.2.0 that runs on this landscape is a named action: the
+# model difference between the landscape and the landscape with the payloads of the entry,
+# and it starts the agents of its hosts. revert-<entry> is the difference back.
+# `barbecue photofinish <entry>` gives the payloads of the entry their base values, then
+# applies the action (scenarios/photofinish/photofinish.yaml). agent-stop-<host> stops the
+# agent of a host, so web sees its heartbeat fail and can deregister it.
+
+# The agent of hanadb3 stops and stays stopped: its heartbeat fails.
+agent-stop-hanadb3:
+- set:
+    path: hosts[name=hanadb3].agent.running
+    value: false
+
+# The agent of hanadb3 runs again.
+agent-start-hanadb3:
+- unset:
+    path: hosts[name=hanadb3].agent.running
+
+# The agent of vmnwhso01 stops and stays stopped: its heartbeat fails.
+agent-stop-vmnwhso01:
+- set:
+    path: hosts[name=vmnwhso01].agent.running
+    value: false
+
+# The agent of vmnwhso01 runs again.
+agent-start-vmnwhso01:
+- unset:
+    path: hosts[name=vmnwhso01].agent.running
+
+# The agent of hanadb2 stops and stays stopped: its heartbeat fails.
+agent-stop-hanadb2:
+- set:
+    path: hosts[name=hanadb2].agent.running
+    value: false
+
+# The agent of hanadb2 runs again.
+agent-start-hanadb2:
+- unset:
+    path: hosts[name=hanadb2].agent.running
+
+# The agent of vmnwhso02 stops and stays stopped: its heartbeat fails.
+agent-stop-vmnwhso02:
+- set:
+    path: hosts[name=vmnwhso02].agent.running
+    value: false
+
+# The agent of vmnwhso02 runs again.
+agent-start-vmnwhso02:
+- unset:
+    path: hosts[name=vmnwhso02].agent.running
+
+# The agent of hanadb1 stops and stays stopped: its heartbeat fails.
+agent-stop-hanadb1:
+- set:
+    path: hosts[name=hanadb1].agent.running
+    value: false
+
+# The agent of hanadb1 runs again.
+agent-start-hanadb1:
+- unset:
+    path: hosts[name=hanadb1].agent.running
+
+# Entry multi-tenant: the landscape of multi-tenant as imported. Every agent of it runs.
+multi-tenant:
+- unset:
+    path: hosts[name=hanadb3].agent.running
+- unset:
+    path: hosts[name=vmnwhso01].agent.running
+- unset:
+    path: hosts[name=hanadb2].agent.running
+- unset:
+    path: hosts[name=vmnwhso02].agent.running
+- unset:
+    path: hosts[name=hanadb1].agent.running

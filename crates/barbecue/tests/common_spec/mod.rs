@@ -65,6 +65,9 @@ struct Inner {
     /// Like web 3.2.0: `request_execution` answers 422 "No checks were selected" while the
     /// cluster reports no selection.
     start_needs_selection: bool,
+    /// The agent of node02 starts paused (`agent.running: false` in the model after a reset),
+    /// so web never sees node02.
+    paused_node02: bool,
 }
 
 #[derive(Clone)]
@@ -144,6 +147,9 @@ impl Mock {
 
     pub fn set_register(&self, on: bool) {
         self.with(|i| i.register = on);
+    }
+    pub fn pause_node02(&self) {
+        self.with(|i| i.paused_node02 = true);
     }
     pub fn add_stale(&self, salt: &str, health: &str) {
         self.with(|i| i.known.push((salt.into(), health.into())));
@@ -311,10 +317,14 @@ async fn web_hosts(State(i): Shared, headers: HeaderMap) -> Response {
         call.seq = i.calls.len() as u64 + 1;
         i.calls.push(call);
     }
+    let paused = i.paused_node02;
     let hosts: Vec<Value> = known(&i)
         .iter()
         .flat_map(|(salt, health)| {
-            hosts_of(salt).into_iter().map(move |h| {
+            hosts_of(salt)
+                .into_iter()
+                .filter(move |h| !(paused && h.name == "node02"))
+                .map(move |h| {
                 json!({
                     "id": h.agent_id,
                     "hostname": h.name,
@@ -509,7 +519,14 @@ async fn reset(State(i): Shared, Json(body): Json<Value>) -> Json<StateView> {
         salt: salt.clone(),
         generation: i.resets.len() as u64,
         model: json!({
-            "hosts": [{ "name": "node01" }, { "name": "node02" }],
+            "hosts": [
+                { "name": "node01" },
+                if i.paused_node02 {
+                    json!({ "name": "node02", "agent": { "running": false } })
+                } else {
+                    json!({ "name": "node02" })
+                },
+            ],
             "cluster": {
                 "name": "hana_cluster",
                 "authkey_hex": hex(&authkey(&salt, "hana_cluster")),

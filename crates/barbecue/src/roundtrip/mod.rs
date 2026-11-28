@@ -90,6 +90,19 @@ fn parse_fixture(file: &Path, text: &str) -> Result<(String, String, Value)> {
     Ok((agent_id, discovery_type, payload))
 }
 
+/// Reads one fixture file (see `parse_fixture`).
+pub fn load_fixture(file: &Path) -> Result<Fixture> {
+    let text =
+        std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+    let (agent_id, discovery_type, payload) = parse_fixture(file, &text)?;
+    Ok(Fixture {
+        file: file.to_path_buf(),
+        agent_id,
+        discovery_type,
+        payload,
+    })
+}
+
 /// Reads every `*.json` file of a fixture folder, sorted by name (see `parse_fixture`). Two
 /// files of one agent and type are an error: the comparison would not know which one the
 /// agent should match.
@@ -169,9 +182,10 @@ pub fn map_types_to_hosts<'a>(
 }
 
 /// Maps each fixture to a fake host. A host whose agent ID is the fixture agent ID (an
-/// imported host forces it) takes the files of that agent. Otherwise the host discovery of a
-/// fixture agent names its host. The other files of that agent (cluster, SAP system, cloud,
-/// subscription, saptune) follow their agent ID to the same host.
+/// imported host forces it) takes the files of that agent, with or without a host discovery
+/// file. Otherwise the host discovery of a fixture agent names its host. The other files of
+/// that agent (cluster, SAP system, cloud, subscription, saptune) follow their agent ID to
+/// the same host.
 pub fn map_to_hosts<'a>(
     fixtures: &'a [Fixture],
     hosts: &[HostInfo],
@@ -197,6 +211,15 @@ pub fn map_to_hosts<'a>(
             hosts.iter().map(|h| h.name.as_str()).collect::<Vec<_>>()
         );
         host_of_agent.insert(&fixture.agent_id, name.to_string());
+    }
+    // A file of an agent without host discovery beside it (a photofinish entry of single
+    // files) goes to the host that forces its agent ID.
+    for fixture in fixtures {
+        if let Some(host) = hosts.iter().find(|h| h.agent_id == fixture.agent_id) {
+            host_of_agent
+                .entry(&fixture.agent_id)
+                .or_insert_with(|| host.name.clone());
+        }
     }
     fixtures
         .iter()

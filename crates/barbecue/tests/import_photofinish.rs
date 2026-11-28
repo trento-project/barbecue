@@ -89,14 +89,18 @@ fn every_base_folder_has_a_fresh_import_under_scenarios_photofinish() {
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     folders.sort();
-    assert_eq!(folders, BASES);
+    // demo holds the hosts of eight base folders (photofinish_entries.rs checks it).
+    let mut wanted_folders: Vec<&str> = BASES.to_vec();
+    wanted_folders.push("demo");
+    wanted_folders.sort();
+    assert_eq!(folders, wanted_folders);
+    // actions.yaml and ids.yaml carry the photofinish entries of the folder: the import of
+    // every entry writes them (photofinish_entries.rs checks them).
     for dir in BASES {
         let imported = import::import_dir(&photofinish(dir), None).unwrap();
         for (file, wanted) in [
             ("scenario.yaml", &imported.scenario),
-            ("actions.yaml", &imported.actions),
             ("tui.yaml", &imported.tui),
-            ("ids.yaml", &imported.ids),
         ] {
             let shipped = std::fs::read_to_string(scenario_dir(dir).join(file)).unwrap();
             assert_eq!(

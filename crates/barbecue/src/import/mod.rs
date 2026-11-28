@@ -13,12 +13,15 @@ mod cluster;
 mod host;
 mod ids;
 mod packages;
+mod patches;
+pub mod photofinish;
 mod sap;
 
 pub use cloud::{NO_CLOUD, NO_PROVIDER, cloud_discovery};
 pub use cluster::{cib_tree, crm_mon_tree};
 pub use host::host_discovery;
 pub use packages::{saptune_discovery, subscription_discovery};
+pub use patches::model_patches;
 pub use sap::sappfpar_output;
 
 use crate::roundtrip::{self, Fixture};
@@ -138,6 +141,75 @@ pub fn import_dir(dir: &Path, name: Option<&str>) -> Result<Imported> {
 /// Imports the host-level payloads of `fixtures`, one host per agent with a host payload, in
 /// file order. `source` names the fixture folder in the header.
 pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result<Imported> {
+    let import = import_with(fixtures, source, name, &Options::default())?;
+    let mut tables = ids::IdTables::default();
+    let conflicts = tables.add(fixtures, &import.model)?;
+    if let Some(conflict) = conflicts.first() {
+        bail!("{conflict}");
+    }
+    let id_map = tables.into_ids(name, import.expected(), BTreeMap::new())?;
+    Ok(Imported {
+        scenario: import.scenario,
+        actions: format!(
+            "{SPDX}\n# Named patches of this scenario (see scenarios/hana-scale-up/actions.yaml).\n\
+             # `barbecue import` writes none yet.\n"
+        ),
+        tui: import.tui,
+        ids: ids::ids_yaml(&id_map)?,
+    })
+}
+
+/// What `import_with` changes in a plain import.
+#[derive(Debug, Default)]
+pub(crate) struct Options {
+    /// Fixture cluster `Id` to model name: a photofinish variant keeps the names of its base.
+    pub cluster_names: BTreeMap<String, String>,
+    /// Every agent starts paused (`agent.running: false`): the host has its container, and
+    /// web sees it only when an entry starts its agent.
+    pub paused: bool,
+}
+
+/// One import, before it becomes files.
+pub(crate) struct Import {
+    /// `{name, hosts, clusters}`, as `scenario.yaml` holds it.
+    pub model: Value,
+    pub scenario: String,
+    pub tui: String,
+    notes: Vec<NoteLine>,
+}
+
+impl Import {
+    /// The expected differences of all the notes.
+    pub(crate) fn expected(&self) -> Vec<crate::roundtrip::Expected> {
+        let notes: Vec<ids::HostNote> = self.notes.iter().map(NoteLine::host_note).collect();
+        ids::expected_of(&notes)
+    }
+
+    /// The expected differences of the notes of these hosts and discovery types.
+    pub(crate) fn expected_for(
+        &self,
+        pairs: &[(String, String)],
+    ) -> Vec<crate::roundtrip::Expected> {
+        let notes: Vec<ids::HostNote> = self
+            .notes
+            .iter()
+            .filter(|n| {
+                pairs
+                    .iter()
+                    .any(|(h, t)| *h == n.host && *t == n.discovery_type)
+            })
+            .map(NoteLine::host_note)
+            .collect();
+        ids::expected_of(&notes)
+    }
+}
+
+pub(crate) fn import_with(
+    fixtures: &[Fixture],
+    source: &str,
+    name: &str,
+    options: &Options,
+) -> Result<Import> {
     let mut hosts: Vec<Map<String, Value>> = Vec::new();
     let mut host_of_agent: BTreeMap<&str, (usize, String)> = BTreeMap::new();
     let mut notes: Vec<NoteLine> = Vec::new();
@@ -186,6 +258,9 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
             .as_object_mut()
             .context("agent is a map")?;
         agent.insert("force_id".into(), json!(fixture.agent_id));
+        if options.paused {
+            agent.insert("running".into(), json!(false));
+        }
         notes.extend(note_lines(
             &hostname,
             &fixture.discovery_type,
@@ -281,7 +356,7 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
             payload,
         })
         .collect();
-    let clusters = cluster::import_clusters(&nodes);
+    let clusters = cluster::import_clusters(&nodes, &options.cluster_names);
     for (host, provider) in &clusters.providers {
         if let Some(model) = hosts.iter_mut().find(|h| h["name"] == host.as_str()) {
             model.insert("cloud".into(), json!({ "provider": provider }));
@@ -327,19 +402,15 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
         header(source, &types, &skipped, &notes),
         serde_yaml_ng::to_string(&model)?
     );
-    let json_model = json!({ "name": name, "hosts": hosts, "clusters": clusters.clusters });
-    let mut tables = ids::IdTables::default();
-    tables.add(fixtures, &json_model)?;
-    let host_notes: Vec<ids::HostNote> = notes.iter().map(NoteLine::host_note).collect();
-    let id_map = tables.into_ids(name, ids::expected_of(&host_notes), BTreeMap::new())?;
-    Ok(Imported {
+    let mut json_model = json!({ "name": name, "hosts": hosts });
+    if !clusters.clusters.is_empty() {
+        json_model["clusters"] = json!(clusters.clusters);
+    }
+    Ok(Import {
+        model: json_model,
         scenario,
-        actions: format!(
-            "{SPDX}\n# Named patches of this scenario (see scenarios/hana-scale-up/actions.yaml).\n\
-             # `barbecue import` writes none yet.\n"
-        ),
         tui: tui_rows(&hosts)?,
-        ids: ids::ids_yaml(&id_map)?,
+        notes,
     })
 }
 

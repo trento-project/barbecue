@@ -536,8 +536,16 @@ pub async fn saptune_discovery(c: &Controller, host: &str) -> Value {
 
 /// The host-level payloads of every host, as the collector would hold them.
 pub async fn collect(c: &Controller) -> Vec<CollectedPayload> {
+    collect_hosts(c, None).await
+}
+
+/// `collect` for the hosts of `only`, or for every host.
+pub async fn collect_hosts(c: &Controller, only: Option<&[String]>) -> Vec<CollectedPayload> {
     let mut out = Vec::new();
     for info in c.hosts().await {
+        if only.is_some_and(|names| !names.contains(&info.name)) {
+            continue;
+        }
         let host = info.name.as_str();
         let payloads = [
             ("host_discovery", Some(host_discovery(c, host).await)),

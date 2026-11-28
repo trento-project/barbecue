@@ -235,6 +235,20 @@ async fn an_offline_node_comes_back_offline() {
     assert_eq!(report.exit_code(), 0, "{}", report.text());
 }
 
+/// No node online: the agent stops after `crm_mon -1` and reads no SBD file, and the model
+/// has no SBD values. The hosts render every file without a template error and come back.
+#[tokio::test]
+async fn a_cluster_without_an_online_node_renders_and_comes_back_offline() {
+    let dir = changed_copy("hana-scale-up-angi", |name, root| {
+        if name.contains("ha_cluster") {
+            let id = root["payload"]["Id"].clone();
+            root["payload"] = json!({"Name": "hana_angi", "Id": id, "Online": false});
+        }
+    });
+    let report = roundtrip_of(dir.path(), &["ha_cluster_discovery"]).await;
+    assert_eq!(report.exit_code(), 0, "{}", report.text());
+}
+
 /// `sbd dump` decides the device status: its exit code is 1 for an unhealthy device.
 #[tokio::test]
 async fn an_unhealthy_sbd_device_comes_back_unhealthy() {

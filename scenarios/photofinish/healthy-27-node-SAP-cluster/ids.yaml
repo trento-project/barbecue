@@ -188,3 +188,168 @@ expected:
   discovery_type: host_discovery
   path: $.hostname
   reason: another host of the folder is named vmiscsi01 too, and the stack has one container per host name
+entries:
+  cluster-1-SFAIL: []
+  cluster-1-SOK: []
+  cluster-4-SFAIL: []
+  cluster-4-SOK: []
+  cluster-hana_cluster_1-restore: []
+  cluster-kvm-provider:
+  - host: vmhdbprd02
+    discovery_type: ha_cluster_discovery
+    path: $.Crmmon.Nodes[0].DC
+    reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
+  - host: vmhdbprd02
+    discovery_type: ha_cluster_discovery
+    path: $.Crmmon.Nodes[1].DC
+    reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
+  cluster-nutanix-provider:
+  - host: vmhdbprd02
+    discovery_type: ha_cluster_discovery
+    path: $.Crmmon.Nodes[0].DC
+    reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
+  - host: vmhdbprd02
+    discovery_type: ha_cluster_discovery
+    path: $.Crmmon.Nodes[1].DC
+    reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
+  cluster-sbd-healthy:
+  - host: vmhdbprd01
+    discovery_type: ha_cluster_discovery
+    path: $.SBD.Devices[1]
+    reason: device /dev/disk/by-id/scsi-SLIO-ORG_IBLOCK_8d286026-c3a6-4404-90ac-f2549b912345 is not in SBD_DEVICE, and the agent asks only for the devices of SBD_DEVICE (internal/core/cluster/sbd.go)
+  cluster-sbd-unhealthy:
+  - host: vmhdbprd01
+    discovery_type: ha_cluster_discovery
+    path: $.SBD.Devices[1]
+    reason: device /dev/disk/by-id/scsi-SLIO-ORG_IBLOCK_8d286026-c3a6-4404-90ac-f2549b912345 is not in SBD_DEVICE, and the agent asks only for the devices of SBD_DEVICE (internal/core/cluster/sbd.go)
+  cluster-state-idle:
+  - host: vmhdbprd01
+    discovery_type: ha_cluster_discovery
+    path: $.SBD.Devices[1]
+    reason: device /dev/disk/by-id/scsi-SLIO-ORG_IBLOCK_8d286026-c3a6-4404-90ac-f2549b912345 is not in SBD_DEVICE, and the agent asks only for the devices of SBD_DEVICE (internal/core/cluster/sbd.go)
+  cluster-state-policy-engine:
+  - host: vmhdbprd02
+    discovery_type: ha_cluster_discovery
+    path: $.Crmmon.Nodes[0].DC
+    reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
+  - host: vmhdbprd02
+    discovery_type: ha_cluster_discovery
+    path: $.Crmmon.Nodes[1].DC
+    reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
+  cluster-state-stopped: []
+  cluster-state-transition-engine:
+  - host: vmhdbprd02
+    discovery_type: ha_cluster_discovery
+    path: $.Crmmon.Nodes[0].DC
+    reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
+  - host: vmhdbprd02
+    discovery_type: ha_cluster_discovery
+    path: $.Crmmon.Nodes[1].DC
+    reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
+  cluster-unknown-provider:
+  - host: vmhdbprd02
+    discovery_type: ha_cluster_discovery
+    path: $.Crmmon.Nodes[0].DC
+    reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
+  - host: vmhdbprd02
+    discovery_type: ha_cluster_discovery
+    path: $.Crmmon.Nodes[1].DC
+    reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
+  - host: vmhdbprd02
+    discovery_type: ha_cluster_discovery
+    path: $.Provider
+    reason: the agent runs the cloud probes again (cluster.go), and they find "azure" on this host
+  cluster-unnamed: []
+  cluster-vmware-provider:
+  - host: vmhdbprd02
+    discovery_type: ha_cluster_discovery
+    path: $.Crmmon.Nodes[0].DC
+    reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
+  - host: vmhdbprd02
+    discovery_type: ha_cluster_discovery
+    path: $.Crmmon.Nodes[1].DC
+    reason: the file says DC true while its crm_mon names another DC; the fake cluster makes vmhdbprd02 the DC, so crm_mon names it
+  hana-database-detail-GRAY: []
+  hana-database-detail-GREEN: []
+  hana-database-detail-NEW: []
+  hana-database-detail-RED: []
+  hana-database-detail-YELLOW: []
+  hana-database-detail-all-stopped: []
+  hana-database-detail-secondary-stopped: []
+  host-details-aws: []
+  host-details-aws-no-metadata: []
+  host-details-azure: []
+  host-details-gcp: []
+  host-details-kvm: []
+  host-details-nutanix: []
+  host-details-unknown:
+  - host: vmhdbprd01
+    discovery_type: cloud_discovery
+    path: $.Provider
+    reason: agent 3.2.0 reports Provider "" when no probe matches (metadata.go IdentifyCloudProvider), never "unknown"
+  host-details-vmhdbprd01: []
+  host-details-vmware: []
+  host-vmdrbddev01-saptune-not-tuned: []
+  host-vmdrbddev01-saptune-uninstalled: []
+  host-vmhdbdev01-restore: []
+  host-vmhdbdev02-restore: []
+  host-vmhdbprd01-saptune-compliant: []
+  host-vmhdbprd01-saptune-not-compliant: []
+  host-vmhdbprd01-saptune-not-tuned: []
+  host-vmhdbprd01-saptune-service-status-passing: []
+  host-vmhdbprd01-saptune-uninstalled: []
+  host-vmhdbprd01-saptune-unsupported: []
+  host-vmhdbprd02-restore: []
+  host-vmhdbqas01-restore: []
+  host-vmnwdev02-restore: []
+  sap-system-detail-GRAY: []
+  sap-system-detail-GREEN: []
+  sap-system-detail-NEW:
+  - host: vmnwdev04
+    discovery_type: sap_system_discovery
+    path: $[0].Instances[0].Host
+    reason: the agent reports the container hostname (sapinstance.go)
+  sap-system-detail-RED: []
+  sap-system-detail-YELLOW: []
+  sap-systems-overview-GRAY: []
+  sap-systems-overview-GREEN: []
+  sap-systems-overview-HDD-10-absent: []
+  sap-systems-overview-HDD-10-present: []
+  sap-systems-overview-HDP-10-present: []
+  sap-systems-overview-NWD-00-absent: []
+  sap-systems-overview-NWD-00-present: []
+  sap-systems-overview-NWD-01-absent: []
+  sap-systems-overview-NWD-01-present: []
+  sap-systems-overview-RED: []
+  sap-systems-overview-YELLOW: []
+  sap-systems-overview-hana-RED: []
+  sap-systems-overview-moved:
+  - host: vmnwdev02
+    discovery_type: sap_system_discovery
+    path: $[0].Instances
+    reason: the file lists NWD twice; the agent finds one folder per SID (sapsystem.go FindSystems), so it sends one NWD with the instances of both, which web registers the same way
+  - host: vmnwdev02
+    discovery_type: sap_system_discovery
+    path: $[0].Instances[0].Host
+    reason: the agent reports the container hostname (sapinstance.go)
+  - host: vmnwdev02
+    discovery_type: sap_system_discovery
+    path: $[1]
+    reason: the file lists NWD twice; the agent finds one folder per SID (sapsystem.go FindSystems), so it sends one NWD with the instances of both, which web registers the same way
+  sap-systems-overview-not-moved:
+  - host: vmnwdev03
+    discovery_type: sap_system_discovery
+    path: $[0].Instances
+    reason: the file lists NWD twice; the agent finds one folder per SID (sapsystem.go FindSystems), so it sends one NWD with the instances of both, which web registers the same way
+  - host: vmnwdev03
+    discovery_type: sap_system_discovery
+    path: $[1]
+    reason: the file lists NWD twice; the agent finds one folder per SID (sapsystem.go FindSystems), so it sends one NWD with the instances of both, which web registers the same way
+  sap-systems-overview-revert-moved: []
+  sap-systems-overview-revert-not-moved: []
+  sapsystem-NWD-restore: []
+  sapsystem-NWP-restore:
+  - host: vmhdbprd01
+    discovery_type: ha_cluster_discovery
+    path: $.SBD.Devices[1]
+    reason: device /dev/disk/by-id/scsi-SLIO-ORG_IBLOCK_8d286026-c3a6-4404-90ac-f2549b912345 is not in SBD_DEVICE, and the agent asks only for the devices of SBD_DEVICE (internal/core/cluster/sbd.go)

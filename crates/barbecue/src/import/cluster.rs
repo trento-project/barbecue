@@ -13,6 +13,7 @@
 
 use super::Note;
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 
 /// A tree element `{tag, attrs, children}` without empty parts.
 fn element(tag: &str, attrs: Map<String, Value>, children: Vec<Value>) -> Value {
@@ -636,7 +637,10 @@ pub fn authkey_hex(fixture_id: &str) -> String {
 /// The trees, the state and SBD come from the first online node. Another node gets its own
 /// CIB, crm_mon or state in `per_node` when its payload differs there, and `per_node.<host>
 /// .online: false` when `crm_mon -1` failed on it (Online false).
-pub fn import_clusters(nodes: &[NodePayload]) -> Clusters {
+///
+/// The cluster of a fixture `Id` in `names` takes that model name: a photofinish variant keeps
+/// the names of its base, so its patches find the cluster.
+pub fn import_clusters(nodes: &[NodePayload], names: &BTreeMap<String, String>) -> Clusters {
     let mut out = Clusters::default();
     let mut groups: Vec<(String, Vec<&NodePayload>)> = Vec::new();
     for node in nodes.iter().filter(|n| n.payload.is_object()) {
@@ -651,7 +655,14 @@ pub fn import_clusters(nodes: &[NodePayload]) -> Clusters {
         let online =
             |n: &NodePayload| n.payload.get("Online").and_then(Value::as_bool) != Some(false);
         let reference = members.iter().find(|m| online(m)).copied();
-        let fixture_name = reference
+        // Web takes the cluster details from the DC (clusters/cluster.ex), so the name comes
+        // from the payload of the DC when one says it is the DC.
+        let dc = members
+            .iter()
+            .find(|m| online(m) && m.payload.get("DC").and_then(Value::as_bool) == Some(true))
+            .copied();
+        let fixture_name = dc
+            .or(reference)
             .or(members.first().copied())
             .and_then(|n| str_of(n.payload, "Name"))
             .unwrap_or_default()
@@ -661,12 +672,18 @@ pub fn import_clusters(nodes: &[NodePayload]) -> Clusters {
         } else {
             fixture_name.clone()
         };
-        let mut name = base.clone();
-        let mut n = 2;
-        while taken.contains(&name) {
-            name = format!("{base}_{n}");
-            n += 1;
-        }
+        let name = match names.get(&id) {
+            Some(name) => name.clone(),
+            None => {
+                let mut name = base.clone();
+                let mut n = 2;
+                while taken.contains(&name) {
+                    name = format!("{base}_{n}");
+                    n += 1;
+                }
+                name
+            }
+        };
         taken.push(name.clone());
 
         let provider = members
@@ -699,6 +716,10 @@ pub fn import_clusters(nodes: &[NodePayload]) -> Clusters {
             if let Some(sbd) = reference.payload.get("SBD").filter(|s| s.is_object()) {
                 cluster.insert("sbd".into(), sbd_model(sbd, &mut sbd_notes));
             }
+        } else {
+            // No node online: the agent reads no SBD file after `crm_mon -1` fails, and no
+            // payload has SBD values. `config: null` is no /etc/sysconfig/sbd.
+            cluster.insert("sbd".into(), json!({ "config": null }));
         }
         for note in sbd_notes {
             out.notes

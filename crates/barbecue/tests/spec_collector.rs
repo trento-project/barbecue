@@ -49,10 +49,23 @@ struct Collector {
 
 impl Collector {
     async fn start() -> Collector {
+        Collector::start_with(false).await
+    }
+
+    /// `paused`: the agent of the host starts paused (`agent.running: false`), as the hosts
+    /// of demo do.
+    async fn start_with(paused: bool) -> Collector {
         let workdir = tempfile::tempdir().unwrap();
         let scenario = workdir.path().join("scenarios/java");
-        let imported =
+        let mut imported =
             barbecue::import::import_dir(&photofinish("sap-system-java"), Some("java")).unwrap();
+        if paused {
+            imported.scenario =
+                imported
+                    .scenario
+                    .replacen("  agent:\n", "  agent:\n    running: false\n", 1);
+            assert!(imported.scenario.contains("running: false"));
+        }
         barbecue::import::write(&scenario, &imported).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -110,8 +123,24 @@ impl Collector {
                     Ok(r) => r.json().await.unwrap_or_default(),
                     Err(_) => Vec::new(),
                 };
+                // A stopped agent sends nothing.
+                let model: Value = match http
+                    .get(format!("{base}/v1/state"))
+                    .bearer_auth(TOKEN)
+                    .send()
+                    .await
+                {
+                    Ok(r) => r.json::<Value>().await.unwrap_or_default()["model"].clone(),
+                    Err(_) => Value::Null,
+                };
+                let stopped =
+                    |name: &str| {
+                        model["hosts"].as_array().into_iter().flatten().any(|h| {
+                            h["name"] == name && h["agent"]["running"] == Value::Bool(false)
+                        })
+                    };
                 let current = payloads.lock().unwrap().clone();
-                for host in &hosts {
+                for host in hosts.iter().filter(|h| !stopped(&h.name)) {
                     for (discovery_type, payload) in &current {
                         let _ = http
                             .post(format!("{base}/api/v1/collect"))
@@ -303,6 +332,23 @@ async fn a_host_that_never_sends_its_host_payload_breaks_the_setup() {
     assert!(
         message.contains("no host payload yet from vmnwjava01"),
         "{message}"
+    );
+}
+
+/// A paused agent sends nothing until an entry starts it: the setup does not wait for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_setup_does_not_wait_for_a_paused_agent() {
+    let collector = Collector::start_with(true).await;
+    let report = collector
+        .run(
+            "name: paused\nscenario: java\nstack: collector\nthen:\n  - no_unmatched_calls: true\n",
+        )
+        .await;
+    assert_eq!(
+        report.specs[0].status,
+        Status::Passed,
+        "{:?}",
+        report.specs[0].steps
     );
 }
 

@@ -298,7 +298,8 @@ impl<'a> Runner<'a> {
 
     /// Resets the controller with the spec's salt, then waits until every host of the model
     /// is registered in Trento with a passing heartbeat, or on a collector stack until every
-    /// host has sent its host payload. Part of `given`.
+    /// host has sent its host payload. A host whose agent starts paused is not waited for.
+    /// Part of `given`.
     async fn setup(&self, env: &Env<'_>, spec: &Spec, salt: &str) -> Result<Scope, String> {
         match (spec.stack, self.stack()) {
             (StackKind::Collector, StackKind::Server) => {
@@ -332,18 +333,29 @@ impl<'a> Runner<'a> {
             self.wait_for_host_payloads(&scope).await?;
             return Ok(scope);
         }
+        // A paused agent (agent.running: false) never registers: wait for the others.
+        let running: Vec<&str> = scope
+            .running_hosts()
+            .iter()
+            .map(|h| h.agent_id.as_str())
+            .collect();
         eventually(self.options.setup_timeout, self.options.setup_every, || async {
             let found = steps::registered_hosts(env, &scope).await?;
             let passing = found
                 .iter()
                 .filter(|h| h.get("heartbeat").and_then(Value::as_str) == Some("passing"))
+                .filter(|h| {
+                    h.get("id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| running.contains(&id))
+                })
                 .count();
-            if passing == scope.hosts.len() {
+            if passing == running.len() {
                 Ok(())
             } else {
                 Err(Fail::Retry(format!(
                     "{passing} of {} hosts are registered with a passing heartbeat ({} registered)",
-                    scope.hosts.len(),
+                    running.len(),
                     found.len()
                 )))
             }
@@ -354,7 +366,7 @@ impl<'a> Runner<'a> {
     }
 
     /// The reset empties the payloads of the controller: waits until every host of the scope
-    /// has sent its host payload again.
+    /// whose agent runs has sent its host payload again.
     async fn wait_for_host_payloads(&self, scope: &Scope) -> Result<(), String> {
         eventually(
             self.options.setup_timeout,
@@ -364,8 +376,8 @@ impl<'a> Runner<'a> {
                     Fail::Infra(format!("reading the payloads from the controller: {e:#}"))
                 })?;
                 let waiting: Vec<&str> = scope
-                    .hosts
-                    .iter()
+                    .running_hosts()
+                    .into_iter()
                     .filter(|h| {
                         !collected.iter().any(|c| {
                             c.host.as_deref() == Some(h.name.as_str())

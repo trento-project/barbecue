@@ -104,6 +104,22 @@ fn a_fixture_host_without_a_stack_host_is_a_setup_error() {
     assert!(error.contains("vmangi01"), "{error}");
 }
 
+/// A single file of a photofinish entry has no host discovery beside it: a host that forces
+/// its agent ID takes it.
+#[test]
+fn a_file_without_host_discovery_maps_to_the_host_of_its_forced_agent_id() {
+    let mut fixtures = fixtures();
+    fixtures.retain(|f| f.agent_id == VMANGI02 && f.discovery_type == "ha_cluster_discovery");
+    let mut hosts = stack_hosts();
+    hosts[1].agent_id = VMANGI02.to_string();
+    let mapping = roundtrip::map_to_hosts(&fixtures, &hosts).unwrap();
+    let pairs: Vec<(&str, &str)> = mapping
+        .iter()
+        .map(|(host, f)| (host.as_str(), f.discovery_type.as_str()))
+        .collect();
+    assert_eq!(pairs, [("vmangi02", "ha_cluster_discovery")]);
+}
+
 #[test]
 fn a_fixture_agent_without_host_discovery_is_a_setup_error() {
     let mut fixtures = fixtures();
