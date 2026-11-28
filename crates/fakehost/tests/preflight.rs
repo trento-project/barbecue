@@ -178,3 +178,22 @@ fn preflight_only_connects_to_the_broker() {
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert!(accepted.join().unwrap().is_empty());
 }
+
+/// A name with more than one address: each address gets its own reason. Docker Desktop gives
+/// host.docker.internal an IPv4 and an IPv6 address, and the last error alone hid the
+/// "connection refused" of IPv4 behind "network is unreachable" of IPv6.
+#[test]
+fn preflight_names_the_reason_of_every_address_of_the_broker() {
+    let port = closed_port();
+    let addresses: Vec<String> = std::net::ToSocketAddrs::to_socket_addrs(&("localhost", port))
+        .unwrap()
+        .map(|a| a.ip().to_string())
+        .collect();
+    let url = web(200);
+    let output = preflight(&["--http", &url, "--tcp", &format!("localhost:{port}")]);
+    let stderr = text(&output.stderr);
+    assert!(!output.status.success());
+    for ip in &addresses {
+        assert!(stderr.contains(&format!("{ip}: ")), "{ip}: {stderr}");
+    }
+}

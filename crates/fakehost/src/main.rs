@@ -10,6 +10,7 @@
 
 mod ctl;
 mod dbus;
+mod docker_hosts;
 mod install;
 mod launch;
 mod mask;

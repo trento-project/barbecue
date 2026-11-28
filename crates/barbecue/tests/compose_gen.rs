@@ -543,7 +543,21 @@ fn an_external_stack_maps_the_server_names_to_the_docker_host() {
                 host.name
             );
         }
+        // fakehost writes the /etc/hosts of the model: it keeps docker's lines for these.
+        assert_eq!(
+            service(&compose, &host.name).pointer("/environment/BARBECUE_KEEP_HOSTS"),
+            Some(&Value::from(
+                "host.docker.internal,trento.127.0.0.1.sslip.io"
+            )),
+            "{}",
+            host.name
+        );
     }
+    let plain = generate(&spec(false, false));
+    assert_eq!(
+        service(&plain, "node01").pointer("/environment/BARBECUE_KEEP_HOSTS"),
+        None
+    );
 }
 
 /// The CA goes read-only into every fake host, and fakehost puts it in the trust store

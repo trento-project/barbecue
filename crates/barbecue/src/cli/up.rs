@@ -425,7 +425,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if args.with_server {
         first.extend(["postgres", "rabbitmq", "checks", "wanda", "web"]);
     }
-    progress("starting the controller and the server");
+    progress(if args.with_server {
+        "starting the controller and the server"
+    } else {
+        "starting the controller"
+    });
     docker_compose(&file, &first)?;
 
     let controller = stack.controller()?;
@@ -434,7 +438,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
 
     progress(format!("waiting for Trento at {cli_server_url}"));
     let mut trento = Trento::with_ca(&cli_server_url, ca_file.as_deref())?;
-    wait_ready(&trento, timeout, Duration::from_secs(3)).await?;
+    let hint = args
+        .with_server
+        .then_some("see `docker compose logs web` of the stack");
+    wait_ready(&trento, timeout, Duration::from_secs(3), hint).await?;
     let password = read_secret(&password_file)?
         .with_context(|| format!("{} is empty", password_file.display()))?;
     trento.login(&args.admin_user, &password).await?;
@@ -658,7 +665,12 @@ async fn wait_collected(
 
 /// Polls `GET /api/readyz`. At the deadline the error names the last reason, such as a
 /// certificate error.
-async fn wait_ready(trento: &Trento, timeout: Duration, every: Duration) -> Result<()> {
+async fn wait_ready(
+    trento: &Trento,
+    timeout: Duration,
+    every: Duration,
+    hint: Option<&str>,
+) -> Result<()> {
     let deadline = Instant::now() + timeout;
     loop {
         let reason = match trento.readiness().await {
@@ -666,8 +678,9 @@ async fn wait_ready(trento: &Trento, timeout: Duration, every: Duration) -> Resu
             Err(e) => e,
         };
         if Instant::now() >= deadline {
+            let hint = hint.map(|h| format!("; {h}")).unwrap_or_default();
             bail!(
-                "Trento at {} was not ready within {}s (last error: {reason:#}); see `docker compose logs web`",
+                "Trento at {} was not ready within {}s (last error: {reason:#}){hint}",
                 trento.base(),
                 timeout.as_secs()
             );
@@ -953,13 +966,16 @@ mod tests {
             wait_ready(
                 &trento,
                 Duration::from_millis(200),
-                Duration::from_millis(50)
+                Duration::from_millis(50),
+                None
             )
             .await
             .unwrap_err()
         );
         assert!(error.contains("503"), "{error}");
         assert!(error.contains("starting"), "{error}");
+        // A server outside the stack has no `docker compose logs web`.
+        assert!(!error.contains("docker compose"), "{error}");
     }
 
     #[test]

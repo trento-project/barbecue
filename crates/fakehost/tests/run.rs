@@ -402,7 +402,7 @@ fn without_the_proc_files_the_agent_keeps_the_real_proc() {
 
 /// Starts `fakehost run` with `BARBECUE_CA_FILE`. The fake agent logs whether the anchor
 /// was there when it started.
-fn start_with_ca(stub: &Stub, ca_content: &str) -> (Child, tempfile::TempDir) {
+fn start_with_ca(stub: &Stub, ca_content: &str) -> Run {
     let root = tempfile::tempdir().unwrap();
     let ca = root.path().join("ca.pem");
     std::fs::write(&ca, ca_content).unwrap();
@@ -429,7 +429,7 @@ fn start_with_ca(stub: &Stub, ca_content: &str) -> (Child, tempfile::TempDir) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    (child, root)
+    Run { child, root }
 }
 
 /// Agent 3.2.0 cannot skip certificate checks: the CA of `up --ca-file` must be in the
@@ -438,12 +438,10 @@ fn start_with_ca(stub: &Stub, ca_content: &str) -> (Child, tempfile::TempDir) {
 fn the_ca_is_in_the_trust_anchors_before_the_agent_starts() {
     let stub = Stub::start();
     let pem = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUY2E=\n-----END CERTIFICATE-----\n";
-    let (mut child, root) = start_with_ca(&stub, pem);
-    wait_for("the agent start", || starts(root.path()) == 1);
-    let _ = child.kill();
-    let _ = child.wait();
+    let run = start_with_ca(&stub, pem);
+    wait_for("the agent start", || starts(run.root.path()) == 1);
     assert_eq!(
-        std::fs::read_to_string(root.path().join("agent.log")).unwrap(),
+        std::fs::read_to_string(run.root.path().join("agent.log")).unwrap(),
         "ca-present\n"
     );
 }
@@ -452,21 +450,83 @@ fn the_ca_is_in_the_trust_anchors_before_the_agent_starts() {
 #[test]
 fn a_bad_ca_stops_the_host_before_the_agent_runs() {
     let stub = Stub::start();
-    let (mut child, root) = start_with_ca(&stub, "not a certificate\n");
+    let mut run = start_with_ca(&stub, "not a certificate\n");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
+        if let Some(status) = run.child.try_wait().unwrap() {
             break status;
         }
-        if std::time::Instant::now() > deadline {
-            let _ = child.kill();
-            panic!("fakehost kept running with a bad CA");
-        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "fakehost kept running with a bad CA"
+        );
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
     let mut stderr = String::new();
-    std::io::Read::read_to_string(child.stderr.as_mut().unwrap(), &mut stderr).unwrap();
+    std::io::Read::read_to_string(run.child.stderr.as_mut().unwrap(), &mut stderr).unwrap();
     assert!(!status.success());
     assert!(stderr.contains("ca.pem"), "{stderr}");
-    assert_eq!(starts(root.path()), 0, "the agent ran");
+    assert_eq!(starts(run.root.path()), 0, "the agent ran");
+}
+
+/// fakehost writes the /etc/hosts of the model over the one docker wrote. The lines of the
+/// names that compose maps to the docker host (`extra_hosts <name>:host-gateway`) must stay,
+/// or the agent resolves a name such as trento.127.0.0.1.sslip.io to 127.0.0.1 again.
+#[test]
+fn the_names_of_the_docker_host_stay_in_the_hosts_file_of_the_model() {
+    let stub = Stub::start();
+    stub.set_files(
+        1,
+        1,
+        vec![(
+            "/etc/hosts",
+            "127.0.0.1\tlocalhost\n172.31.0.11\tnode01\n",
+            0o644,
+        )],
+    );
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("etc")).unwrap();
+    std::fs::write(
+        root.path().join("etc/hosts"),
+        "127.0.0.1\tlocalhost\n172.31.0.11\tnode01\n192.168.65.254\ttrento.example.test\n192.168.65.254\thost.docker.internal\n10.0.0.9\tother.example.test\n",
+    )
+    .unwrap();
+    let agent = root.path().join("fake-agent.sh");
+    std::fs::write(&agent, "#!/bin/sh\nexec sleep 600\n").unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_fakehost"))
+        .arg("run")
+        .env("BARBECUE_CONTROLLER", &stub.url)
+        .env("BARBECUE_HOST", "node01")
+        .env("BARBECUE_ROOT", root.path())
+        .env("BARBECUE_AGENT_BIN", &agent)
+        .env(
+            "BARBECUE_KEEP_HOSTS",
+            "trento.example.test,host.docker.internal",
+        )
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Killed on drop, also when an assertion fails.
+    let run = Run { child, root };
+    let hosts = run.root.path().join("etc/hosts");
+    let want = "127.0.0.1\tlocalhost\n172.31.0.11\tnode01\n192.168.65.254\ttrento.example.test\n192.168.65.254\thost.docker.internal\n";
+    wait_for("the hosts file of the model", || {
+        std::fs::read_to_string(&hosts).is_ok_and(|t| t == want)
+    });
+    // A later model change keeps them too.
+    stub.set_files(
+        2,
+        1,
+        vec![(
+            "/etc/hosts",
+            "127.0.0.1\tlocalhost\n172.31.0.12\tnode02\n",
+            0o644,
+        )],
+    );
+    wait_for("the next hosts file of the model", || {
+        std::fs::read_to_string(&hosts).is_ok_and(|t| {
+            t == "127.0.0.1\tlocalhost\n172.31.0.12\tnode02\n192.168.65.254\ttrento.example.test\n192.168.65.254\thost.docker.internal\n"
+        })
+    });
 }

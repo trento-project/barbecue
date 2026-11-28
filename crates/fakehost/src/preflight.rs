@@ -106,7 +106,8 @@ fn check_broker(address: &str) -> Result<String> {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     let targets = resolve(host, port).with_context(|| format!("AMQP {address}"))?;
     let addresses = shown(&targets);
-    let mut last = None;
+    // Each address gets its own reason: the IPv6 one may fail for another reason than IPv4.
+    let mut reasons: Vec<String> = Vec::new();
     for target in &targets {
         match TcpStream::connect_timeout(target, CONNECT_TIMEOUT) {
             Ok(_) => {
@@ -114,11 +115,18 @@ fn check_broker(address: &str) -> Result<String> {
                     "AMQP {address} takes connections ({host} is {addresses})"
                 ));
             }
-            Err(e) => last = Some(e),
+            Err(e) => {
+                let reason = format!("{}: {e}", target.ip());
+                if !reasons.contains(&reason) {
+                    reasons.push(reason);
+                }
+            }
         }
     }
-    let cause = last.map_or_else(|| "no address".to_string(), |e| e.to_string());
-    bail!("AMQP {address} takes no connection ({host} is {addresses}): {cause}")
+    bail!(
+        "AMQP {address} takes no connection ({})",
+        reasons.join("; ")
+    )
 }
 
 /// The addresses of `host`. An error when it does not resolve.

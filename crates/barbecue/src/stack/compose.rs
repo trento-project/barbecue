@@ -626,6 +626,16 @@ fn fake_host(spec: &ComposeSpec, host: &FakeHost) -> Service {
         ("BARBECUE_HOST".to_string(), host.name.clone()),
     ]);
     let volumes = ca_mount(spec, &mut environment);
+    // fakehost writes the /etc/hosts of the model over docker's. It keeps docker's lines for
+    // the names of a server on this machine.
+    if let Some(external) = spec.external.as_ref().filter(|e| !e.extra_hosts.is_empty()) {
+        let names: Vec<&str> = external
+            .extra_hosts
+            .iter()
+            .filter_map(|entry| entry.split_once(':').map(|(name, _)| name))
+            .collect();
+        environment.insert("BARBECUE_KEEP_HOSTS".into(), names.join(","));
+    }
     Service {
         image,
         build: Some(build),
