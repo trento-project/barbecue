@@ -203,3 +203,23 @@ fn a_stack_with_other_identities_resets_first() {
     other_key["clusters"][0]["authkey_hex"] = json!("00");
     assert!(c.plan("e", "land", &base(), &other_key).unwrap().reset);
 }
+
+/// An entry whose change web cannot show fails with the reason, so a web e2e test that loads
+/// it fails at the load, not at a later check.
+#[test]
+fn an_entry_that_web_cannot_show_fails_with_its_reason() {
+    let hidden = Entry {
+        not_visible: Some("agent 3.2.0 does not report the device".into()),
+        notes: vec!["it is not in SBD_DEVICE".into()],
+        ..entry(&["a:*"])
+    };
+    let c = catalog(&[("hidden", hidden)]);
+    let error = format!(
+        "{:#}",
+        c.plan("hidden", "land", &base(), &base()).unwrap_err()
+    );
+    assert!(
+        error.contains("does not report the device") && error.contains("SBD_DEVICE"),
+        "{error}"
+    );
+}

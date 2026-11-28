@@ -94,6 +94,10 @@ pub struct Entry {
     /// Why the entry has no action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_reproducible: Option<String>,
+    /// Why web shows no change for the entry although it has an action: agent 3.2.0 does
+    /// not report what it changes. `barbecue photofinish` refuses it with this reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_visible: Option<String>,
 }
 
 /// What `barbecue photofinish <entry>` does on a stack (see [`Catalog::plan`]).
@@ -127,15 +131,23 @@ impl Catalog {
             .entries
             .get(entry)
             .with_context(|| format!("the catalog has no photofinish entry {entry:?}"))?;
+        let notes = if found.notes.is_empty() {
+            String::new()
+        } else {
+            format!(" (notes: {})", found.notes.join("; "))
+        };
         let Some(action) = &found.action else {
             bail!(
-                "entry {entry} has no action: {}",
+                "entry {entry} is not reproduced, it has no action: {}{notes}",
                 found
                     .not_reproducible
                     .as_deref()
                     .unwrap_or("the catalog gives no reason")
             );
         };
+        if let Some(reason) = &found.not_visible {
+            bail!("entry {entry} is not reproduced, web shows no change: {reason}{notes}");
+        }
         if !found.bases.iter().any(|b| b == scenario) {
             bail!(
                 "entry {entry} runs on {}, and the stack runs {scenario}: start a stack with \
@@ -572,6 +584,7 @@ pub fn generate(
             .get_mut(hidden.entry)
             .with_context(|| format!("no entry {}", hidden.entry))?;
         entry.notes.push(hidden.reason.to_string());
+        entry.not_visible = Some(hidden.reason.to_string());
         // ids.yaml lists the difference of the entry with this reason.
         for base_name in &entry.bases {
             let base = bases.get_mut(base_name).context("a base")?;
@@ -1252,6 +1265,8 @@ fn catalog_yaml(catalog: &Catalog) -> Result<String> {
 #   crates/barbecue/tests/fixtures/photofinish/.
 # - notes: what the fake hosts do besides the payloads of the entry.
 # - not_reproducible: why the entry has no action.
+# - not_visible: why web shows no change although the entry has an action. barbecue
+#   photofinish refuses such an entry, and one without action, with the reason.
 
 {}",
         serde_yaml_ng::to_string(catalog)?

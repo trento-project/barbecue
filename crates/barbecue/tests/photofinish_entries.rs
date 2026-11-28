@@ -375,6 +375,12 @@ async fn cluster_sbd_unhealthy_sends_the_payloads_of_the_landscape() {
     let base = "healthy-27-node-SAP-cluster";
     let unhealthy = entry(&catalog, "cluster-sbd-unhealthy");
     assert!(unhealthy.notes.iter().any(|n| n.contains("SBD_DEVICE")));
+    assert!(
+        unhealthy
+            .not_visible
+            .as_deref()
+            .is_some_and(|r| r.contains("SBD_DEVICE"))
+    );
     let controller = Controller::load(
         &scenarios_root().join(base),
         &templates(),

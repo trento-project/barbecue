@@ -40,6 +40,8 @@ b-not-tuned:
   - set: { path: "hosts[name=b].saptune.status.tuning", value: not-tuned }
 agent-stop-a:
   - set: { path: "hosts[name=a].agent.running", value: false }
+hidden:
+  - set: { path: "hosts[name=a].saptune.status.extra", value: 2 }
 land:
   - unset: { path: "hosts[name=a].agent.running" }
   - unset: { path: "hosts[name=b].agent.running" }
@@ -47,6 +49,12 @@ land:
 
 const CATALOG: &str = r#"
 entries:
+  hidden:
+    bases: [land]
+    action: hidden
+    regions: ["a:saptune_discovery"]
+    not_visible: agent 3.2.0 does not report this change
+    notes: ["the device is not in SBD_DEVICE"]
   a-extra:
     bases: [land]
     action: a-extra
@@ -254,6 +262,21 @@ async fn a_fleet_entry_resets_to_the_scenario_of_the_stack() {
         .await
         .unwrap();
     assert_eq!(state.scenario, "land");
+}
+
+/// An entry that web cannot show fails loudly with its reason and notes, and changes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_entry_that_web_cannot_show_fails_with_its_reason() {
+    let stack = Stack::start().await;
+    let before = stack.model().await;
+    let output = stack.photofinish(&["hidden"]).await;
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    let message = text(&output);
+    assert!(
+        message.contains("does not report this change") && message.contains("SBD_DEVICE"),
+        "{message}"
+    );
+    assert_eq!(stack.model().await, before);
 }
 
 /// An entry of another landscape fails and names the scenario to start.
