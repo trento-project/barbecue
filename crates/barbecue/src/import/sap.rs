@@ -14,11 +14,6 @@ use serde_json::{Map, Value, json};
 use std::net::IpAddr;
 use std::sync::LazyLock;
 
-/// The file rules of templates/rules/sap.yaml hold this many systems per host and instances
-/// per system. They become one rule each once file rules can repeat over a list.
-pub const MAX_SYSTEMS: usize = 2;
-pub const MAX_INSTANCES: usize = 2;
-
 /// The profile parameters that the agent passes to `sappfpar` (sapsystem.go sappfparCmd).
 const SAPPFPAR_PARAMETERS: &[&str] = &[
     "SAPSYSTEMNAME",
@@ -283,12 +278,6 @@ pub fn sap_system_discovery(
     if systems.is_empty() {
         return Ok(out);
     }
-    if systems.len() > MAX_SYSTEMS {
-        bail!(
-            "host {hostname} has {} SAP systems; the file rules of templates/rules/sap.yaml hold {MAX_SYSTEMS}",
-            systems.len()
-        );
-    }
     if !sorted(
         systems
             .iter()
@@ -319,12 +308,6 @@ pub fn sap_system_discovery(
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        if instances.len() > MAX_INSTANCES {
-            bail!(
-                "{hostname} {sid} has {} instances; the file rules of templates/rules/sap.yaml hold {MAX_INSTANCES} per system",
-                instances.len()
-            );
-        }
         if !sorted(
             instances
                 .iter()

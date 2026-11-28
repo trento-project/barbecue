@@ -204,30 +204,71 @@ async fn the_sapcontrol_file_follows_the_dispstatus() {
     );
 }
 
-#[test]
-fn a_host_with_more_systems_than_the_rules_hold_is_an_error() {
+/// A copy of an instance payload with another number: its folder name, the properties that
+/// name it, and the list item of the current instance.
+fn renumbered(instance: &Value, sid: &str, number: u32) -> Value {
+    let mut out = instance.clone();
+    let name = format!("HDB{number:02}");
+    out["Name"] = json!(name);
+    for property in out["SAPControl"]["Properties"].as_array_mut().unwrap() {
+        match property["property"].as_str().unwrap() {
+            "SAPSYSTEM" => property["value"] = json!(format!("{number:02}")),
+            "INSTANCE_NAME" => property["value"] = json!(name),
+            "SAPSYSTEMNAME" => property["value"] = json!(sid),
+            _ => {}
+        }
+    }
+    for item in out["SAPControl"]["Instances"].as_array_mut().unwrap() {
+        if item["currentInstance"] == true {
+            item["instanceNr"] = json!(number);
+        }
+    }
+    out
+}
+
+/// The file rules repeat over the systems and their instances: a host with three systems,
+/// one of them with three instances, comes back.
+#[tokio::test]
+async fn a_host_with_many_systems_and_instances_comes_back() {
     let dir = tempfile::tempdir().unwrap();
     let source = photofinish("hana-scale-up-angi");
-    for name in [
-        "4b67842f-ccf7-46a4-a344-9e918648b117_host_discovery.json",
-        "4b67842f-ccf7-46a4-a344-9e918648b117_sap_system_discovery.json",
-    ] {
+    let agent = "4b67842f-ccf7-46a4-a344-9e918648b117";
+    for kind in ["host_discovery", "sap_system_discovery"] {
+        let name = format!("{agent}_{kind}.json");
         let mut root: Value =
-            serde_json::from_str(&std::fs::read_to_string(source.join(name)).unwrap()).unwrap();
-        if name.contains("sap_system") {
-            let system = root["payload"][0].clone();
-            root["payload"] = json!([system.clone(), system.clone(), system]);
-            for (i, sid) in ["HA1", "HA2", "HA3"].iter().enumerate() {
-                root["payload"][i]["SID"] = json!(sid);
+            serde_json::from_str(&std::fs::read_to_string(source.join(&name)).unwrap()).unwrap();
+        if kind == "sap_system_discovery" {
+            let hn9 = root["payload"][0].clone();
+            let instance = hn9["Instances"][0].clone();
+            let mut systems = Vec::new();
+            for (sid, number) in [("HA2", 21), ("HA3", 31)] {
+                let mut system = hn9.clone();
+                system["SID"] = json!(sid);
+                system["Instances"] = json!([renumbered(&instance, sid, number)]);
+                systems.push(system);
             }
+            let mut many = hn9.clone();
+            many["Instances"] = json!([
+                instance,
+                renumbered(&hn9["Instances"][0], "HN9", 11),
+                renumbered(&hn9["Instances"][0], "HN9", 12)
+            ]);
+            systems.push(many);
+            root["payload"] = Value::Array(systems);
         }
-        std::fs::write(dir.path().join(name), serde_json::to_string(&root).unwrap()).unwrap();
+        std::fs::write(
+            dir.path().join(&name),
+            serde_json::to_string(&root).unwrap(),
+        )
+        .unwrap();
     }
-    let error = format!(
-        "{:#}",
-        import::import_dir(dir.path(), Some("x")).unwrap_err()
+    let model = model_of(dir.path());
+    assert_eq!(
+        host(&model, "vmangi02")["sap_instances"],
+        json!(["09", "11", "12", "21", "31"])
     );
-    assert!(error.contains("3 SAP systems"), "{error}");
+    let report = roundtrip_of(dir.path()).await;
+    assert_eq!(report.exit_code(), 0, "{}", report.text());
 }
 
 /// The round-trip ignores the Ids, so this checks the sappfpar answer itself: agent 3.2.0

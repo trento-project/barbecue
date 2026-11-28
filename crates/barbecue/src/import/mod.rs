@@ -18,7 +18,7 @@ pub use cloud::{NO_PROVIDER, cloud_discovery};
 pub use cluster::{cib_tree, crm_mon_tree};
 pub use host::host_discovery;
 pub use packages::{saptune_discovery, subscription_discovery};
-pub use sap::{MAX_INSTANCES, MAX_SYSTEMS, sappfpar_output};
+pub use sap::sappfpar_output;
 
 use crate::roundtrip::{self, Fixture};
 use anyhow::{Context, Result, bail, ensure};

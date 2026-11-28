@@ -49,73 +49,41 @@ commands:
     template: sap/system_replication_status.j2
 
 files:
-  # The SAP folders of an imported host. FindSystems and FindInstances (agent v3.2.0
-  # internal/core/sapsystem/sapsystem.go) list the folders under /usr/sap, so each instance
-  # gets a file in its folder. The sapcontrol file of an instance is named after the list
-  # item with currentInstance (see sap-sapcontrol-instance below for the name); without one,
-  # a file that matches no item keeps the sapcontrol folder, which the agent needs. One rule
-  # per slot: MAX_SYSTEMS systems with MAX_INSTANCES instances each
-  # (crates/barbecue/src/import/sap.rs), until file rules can repeat over a list.
-  - id: sap-imported-profile-0
-    path: "/usr/sap/{{ host.sap.systems[0].sid }}/SYS/profile/DEFAULT.PFL"
-    template: sap/imported_profile_0.j2
-    when: host.sap is defined and host.sap.systems is defined and host.sap.systems | length > 0
-  - id: sap-imported-nameserver-0
-    path: "/usr/sap/{{ host.sap.systems[0].sid }}/SYS/global/hdb/custom/config/nameserver.ini"
-    template: sap/imported_nameserver_0.j2
-    when: host.sap is defined and host.sap.systems is defined and host.sap.systems | length > 0 and host.sap.systems[0].landscape_id is defined
-  - id: sap-imported-databases-0
-    path: "/usr/sap/{{ host.sap.systems[0].sid }}/SYS/global/hdb/mdc/databases.lst"
-    template: sap/imported_databases_0.j2
-    when: host.sap is defined and host.sap.systems is defined and host.sap.systems | length > 0 and host.sap.systems[0].databases is defined and host.sap.systems[0].databases is not none
-  - id: sap-imported-instance-0-0
-    path: "/usr/sap/{{ host.sap.systems[0].sid }}/{{ host.sap.systems[0].instances[0].name }}/.barbecue-instance"
-    template: sap/imported_instance_marker.j2
-    when: host.sap is defined and host.sap.systems is defined and host.sap.systems | length > 0 and host.sap.systems[0].instances | length > 0
-  - id: sap-imported-sapcontrol-0-0
+  # The SAP folders of an imported host (`host.sap.systems`). FindSystems and FindInstances
+  # (agent v3.2.0 internal/core/sapsystem/sapsystem.go) list the folders under /usr/sap, so
+  # each instance gets a file in its folder. The sapcontrol file of an instance is named after
+  # the list item with currentInstance (see sap-sapcontrol-instance below for the name);
+  # without one, a file that matches no item keeps the sapcontrol folder, which the agent
+  # needs. The instance rules repeat over the instances of every system; the path finds the
+  # SID of an instance by its folder name, which is unique on a host (one SAPControl socket
+  # per instance number).
+  - id: sap-imported-profile
+    when: &imported_systems host.sap is defined and host.sap.systems is defined
+    each: host.sap.systems
+    path: "/usr/sap/{{ extra.item.sid }}/SYS/profile/DEFAULT.PFL"
+    template: sap/imported_profile.j2
+  - id: sap-imported-nameserver
+    when: *imported_systems
+    each: host.sap.systems | selectattr("landscape_id", "defined") | list
+    path: "/usr/sap/{{ extra.item.sid }}/SYS/global/hdb/custom/config/nameserver.ini"
+    template: sap/imported_nameserver.j2
+  - id: sap-imported-databases
+    when: *imported_systems
+    each: host.sap.systems | selectattr("databases", "defined") | rejectattr("databases", "none") | list
+    path: "/usr/sap/{{ extra.item.sid }}/SYS/global/hdb/mdc/databases.lst"
+    template: sap/imported_databases.j2
+  - id: sap-imported-instance
+    when: *imported_systems
+    each: &imported_instances host.sap.systems | sum(attribute="instances", start=[])
     path: >-
-      {% set i = host.sap.systems[0].instances[0] %}{% set ns = namespace(c=none) %}{% for x in i.system_instances if x.currentInstance is defined and x.currentInstance and ns.c is none %}{% set ns.c = x %}{% endfor %}/usr/sap/{{ host.sap.systems[0].sid }}/SYS/global/sapcontrol/{% if ns.c is not none %}{% set c = ns.c %}{{ c.startPriority | default("") }}_{{ c.httpPort | default(0) }}_{{ c.httpsPort | default(0) }}_{{ c.features | default("") }}_{{ {"SAPControl-GRAY": 1, "SAPControl-GREEN": 2, "SAPControl-YELLOW": 3, "SAPControl-RED": 4}[c.dispstatus | default("")] | default(0) }}_{{ ("0" ~ c.instanceNr | default(0))[-2:] }}_{{ c.hostname | default("") }}{% else %}.barbecue-{{ i.name }}{% endif %}
-    template: files/sapcontrol_instance.j2
-    when: host.sap is defined and host.sap.systems is defined and host.sap.systems | length > 0 and host.sap.systems[0].instances | length > 0
-  - id: sap-imported-instance-0-1
-    path: "/usr/sap/{{ host.sap.systems[0].sid }}/{{ host.sap.systems[0].instances[1].name }}/.barbecue-instance"
+      {% set ns = namespace(sid="") %}{% for s in host.sap.systems %}{% for i in s.instances if i.name == extra.item.name %}{% set ns.sid = s.sid %}{% endfor %}{% endfor %}/usr/sap/{{ ns.sid }}/{{ extra.item.name }}/.barbecue-instance
     template: sap/imported_instance_marker.j2
-    when: host.sap is defined and host.sap.systems is defined and host.sap.systems | length > 0 and host.sap.systems[0].instances | length > 1
-  - id: sap-imported-sapcontrol-0-1
+  - id: sap-imported-sapcontrol
+    when: *imported_systems
+    each: *imported_instances
     path: >-
-      {% set i = host.sap.systems[0].instances[1] %}{% set ns = namespace(c=none) %}{% for x in i.system_instances if x.currentInstance is defined and x.currentInstance and ns.c is none %}{% set ns.c = x %}{% endfor %}/usr/sap/{{ host.sap.systems[0].sid }}/SYS/global/sapcontrol/{% if ns.c is not none %}{% set c = ns.c %}{{ c.startPriority | default("") }}_{{ c.httpPort | default(0) }}_{{ c.httpsPort | default(0) }}_{{ c.features | default("") }}_{{ {"SAPControl-GRAY": 1, "SAPControl-GREEN": 2, "SAPControl-YELLOW": 3, "SAPControl-RED": 4}[c.dispstatus | default("")] | default(0) }}_{{ ("0" ~ c.instanceNr | default(0))[-2:] }}_{{ c.hostname | default("") }}{% else %}.barbecue-{{ i.name }}{% endif %}
+      {% set ns = namespace(sid="", c=none) %}{% for s in host.sap.systems %}{% for i in s.instances if i.name == extra.item.name %}{% set ns.sid = s.sid %}{% endfor %}{% endfor %}{% for x in extra.item.system_instances if x.currentInstance is defined and x.currentInstance and ns.c is none %}{% set ns.c = x %}{% endfor %}/usr/sap/{{ ns.sid }}/SYS/global/sapcontrol/{% if ns.c is not none %}{% set c = ns.c %}{{ c.startPriority | default("") }}_{{ c.httpPort | default(0) }}_{{ c.httpsPort | default(0) }}_{{ c.features | default("") }}_{{ {"SAPControl-GRAY": 1, "SAPControl-GREEN": 2, "SAPControl-YELLOW": 3, "SAPControl-RED": 4}[c.dispstatus | default("")] | default(0) }}_{{ ("0" ~ c.instanceNr | default(0))[-2:] }}_{{ c.hostname | default("") }}{% else %}.barbecue-{{ extra.item.name }}{% endif %}
     template: files/sapcontrol_instance.j2
-    when: host.sap is defined and host.sap.systems is defined and host.sap.systems | length > 0 and host.sap.systems[0].instances | length > 1
-  - id: sap-imported-profile-1
-    path: "/usr/sap/{{ host.sap.systems[1].sid }}/SYS/profile/DEFAULT.PFL"
-    template: sap/imported_profile_1.j2
-    when: host.sap is defined and host.sap.systems is defined and host.sap.systems | length > 1
-  - id: sap-imported-nameserver-1
-    path: "/usr/sap/{{ host.sap.systems[1].sid }}/SYS/global/hdb/custom/config/nameserver.ini"
-    template: sap/imported_nameserver_1.j2
-    when: host.sap is defined and host.sap.systems is defined and host.sap.systems | length > 1 and host.sap.systems[1].landscape_id is defined
-  - id: sap-imported-databases-1
-    path: "/usr/sap/{{ host.sap.systems[1].sid }}/SYS/global/hdb/mdc/databases.lst"
-    template: sap/imported_databases_1.j2
-    when: host.sap is defined and host.sap.systems is defined and host.sap.systems | length > 1 and host.sap.systems[1].databases is defined and host.sap.systems[1].databases is not none
-  - id: sap-imported-instance-1-0
-    path: "/usr/sap/{{ host.sap.systems[1].sid }}/{{ host.sap.systems[1].instances[0].name }}/.barbecue-instance"
-    template: sap/imported_instance_marker.j2
-    when: host.sap is defined and host.sap.systems is defined and host.sap.systems | length > 1 and host.sap.systems[1].instances | length > 0
-  - id: sap-imported-sapcontrol-1-0
-    path: >-
-      {% set i = host.sap.systems[1].instances[0] %}{% set ns = namespace(c=none) %}{% for x in i.system_instances if x.currentInstance is defined and x.currentInstance and ns.c is none %}{% set ns.c = x %}{% endfor %}/usr/sap/{{ host.sap.systems[1].sid }}/SYS/global/sapcontrol/{% if ns.c is not none %}{% set c = ns.c %}{{ c.startPriority | default("") }}_{{ c.httpPort | default(0) }}_{{ c.httpsPort | default(0) }}_{{ c.features | default("") }}_{{ {"SAPControl-GRAY": 1, "SAPControl-GREEN": 2, "SAPControl-YELLOW": 3, "SAPControl-RED": 4}[c.dispstatus | default("")] | default(0) }}_{{ ("0" ~ c.instanceNr | default(0))[-2:] }}_{{ c.hostname | default("") }}{% else %}.barbecue-{{ i.name }}{% endif %}
-    template: files/sapcontrol_instance.j2
-    when: host.sap is defined and host.sap.systems is defined and host.sap.systems | length > 1 and host.sap.systems[1].instances | length > 0
-  - id: sap-imported-instance-1-1
-    path: "/usr/sap/{{ host.sap.systems[1].sid }}/{{ host.sap.systems[1].instances[1].name }}/.barbecue-instance"
-    template: sap/imported_instance_marker.j2
-    when: host.sap is defined and host.sap.systems is defined and host.sap.systems | length > 1 and host.sap.systems[1].instances | length > 1
-  - id: sap-imported-sapcontrol-1-1
-    path: >-
-      {% set i = host.sap.systems[1].instances[1] %}{% set ns = namespace(c=none) %}{% for x in i.system_instances if x.currentInstance is defined and x.currentInstance and ns.c is none %}{% set ns.c = x %}{% endfor %}/usr/sap/{{ host.sap.systems[1].sid }}/SYS/global/sapcontrol/{% if ns.c is not none %}{% set c = ns.c %}{{ c.startPriority | default("") }}_{{ c.httpPort | default(0) }}_{{ c.httpsPort | default(0) }}_{{ c.features | default("") }}_{{ {"SAPControl-GRAY": 1, "SAPControl-GREEN": 2, "SAPControl-YELLOW": 3, "SAPControl-RED": 4}[c.dispstatus | default("")] | default(0) }}_{{ ("0" ~ c.instanceNr | default(0))[-2:] }}_{{ c.hostname | default("") }}{% else %}.barbecue-{{ i.name }}{% endif %}
-    template: files/sapcontrol_instance.j2
-    when: host.sap is defined and host.sap.systems is defined and host.sap.systems | length > 1 and host.sap.systems[1].instances | length > 1
   - id: sap-default-profile
     path: "/usr/sap/{{ host.sap.hana.sid }}/SYS/profile/DEFAULT.PFL"
     template: files/default_pfl.j2
