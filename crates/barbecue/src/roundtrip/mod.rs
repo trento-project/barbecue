@@ -375,6 +375,16 @@ fn path_text(path: &[Segment]) -> String {
     out
 }
 
+/// The path of `key` below `base`, written like the report: `$.a.b`, or `$.a["b c"]` for a
+/// key that is not a plain name.
+pub fn key_path(base: &str, key: &str) -> String {
+    if plain_name(key) {
+        format!("{base}.{key}")
+    } else {
+        format!("{base}[{}]", serde_json::to_string(key).unwrap_or_default())
+    }
+}
+
 fn plain_name(key: &str) -> bool {
     key.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')

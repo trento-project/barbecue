@@ -463,7 +463,7 @@ pub fn sbd_model(sbd: &Value, notes: &mut Vec<Note>) -> Value {
             let text = value.as_str().unwrap_or_default();
             if text.contains(['$', '`', '\n']) {
                 notes.push(Note {
-                    path: format!("$.SBD.Config.{key}"),
+                    path: crate::roundtrip::key_path("$.SBD.Config", key),
                     reason: "the value holds a character that envparse reads in another way".into(),
                 });
             }

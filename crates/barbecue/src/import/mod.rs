@@ -442,10 +442,24 @@ fn note_lines(host: &str, discovery_type: &str, notes: &[Note]) -> Vec<NoteLine>
 /// Comment lines of at most about 96 columns: `first` starts the first line, `rest` the
 /// others.
 fn comment(text: &str, first: &str, rest: &str) -> String {
+    comment_keeping(text, first, rest, 0)
+}
+
+/// A note of the header: its host, discovery type and path stay on the first line, so a
+/// reader (and the photofinish tests) find them there.
+fn note_comment(text: &str) -> String {
+    comment_keeping(text, "# -", "#  ", 3)
+}
+
+/// `comment`, where the first `keep` words never wrap.
+fn comment_keeping(text: &str, first: &str, rest: &str, keep: usize) -> String {
     let mut out = String::new();
     let mut line = first.to_string();
-    for word in text.split_whitespace() {
-        if line.len() + word.len() + 1 > 96 && line.trim_end().len() > rest.trim_end().len() {
+    for (index, word) in text.split_whitespace().enumerate() {
+        if index >= keep
+            && line.len() + word.len() + 1 > 96
+            && line.trim_end().len() > rest.trim_end().len()
+        {
             out.push_str(line.trim_end());
             out.push('\n');
             line = rest.to_string();
@@ -498,13 +512,13 @@ fn header(source: &str, types: &[&str], skipped: &[Skipped], notes: &[NoteLine])
     if !derived.is_empty() {
         out.push_str("#\n# Not invertible, so the round-trip ignores them (ignore.yaml):\n");
         for line in &derived {
-            out.push_str(&comment(line, "# -", "#  "));
+            out.push_str(&note_comment(line));
         }
     }
     if !differences.is_empty() {
         out.push_str("#\n# Not reproducible, so the round-trip shows these differences:\n");
         for note in differences {
-            out.push_str(&comment(&note.text, "# -", "#  "));
+            out.push_str(&note_comment(&note.text));
         }
     }
     out.push('\n');

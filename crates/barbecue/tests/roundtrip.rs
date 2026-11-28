@@ -519,3 +519,19 @@ fn rules_tell_whether_they_ignore_a_report_path() {
     assert!(!rules.ignores("host_discovery", "$.Id"));
     assert!(!rules.ignores("host_discovery", "not a path"));
 }
+
+#[test]
+fn key_paths_quote_keys_that_are_not_plain_names() {
+    assert_eq!(
+        roundtrip::key_path("$.SBD.Config", "SBD_OPTS"),
+        "$.SBD.Config.SBD_OPTS"
+    );
+    assert_eq!(
+        roundtrip::key_path("$[0].SystemReplication", "site/1/SITE_NAME"),
+        r#"$[0].SystemReplication["site/1/SITE_NAME"]"#
+    );
+    assert_eq!(
+        roundtrip::key_path("$.status", "publish time"),
+        r#"$.status["publish time"]"#
+    );
+}

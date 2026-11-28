@@ -383,3 +383,45 @@ async fn sapcontrol_on_a_number_without_an_instance_has_no_rule() {
         }
     }
 }
+
+/// A note on a key that is not a plain name quotes it like a report path, so it names the
+/// difference that the round-trip shows and parses as a pattern of ignore.yaml.
+#[tokio::test]
+async fn a_note_on_a_key_with_a_slash_quotes_it_like_the_report() {
+    let source = photofinish("hana-scale-up-angi");
+    let dir = tempfile::tempdir().unwrap();
+    for entry in std::fs::read_dir(&source).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !name.ends_with(".json") {
+            continue;
+        }
+        let mut root: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        if name.starts_with("4b67842f") && name.contains("sap_system") {
+            // A value with `=` cannot come back: the greedy pattern of FindMatches splits at
+            // the last `=` of the first word.
+            root["payload"][0]["Instances"][0]["SystemReplication"]["site/2/REPLICATION_MODE"] =
+                json!("SYNC=x");
+        }
+        std::fs::write(
+            dir.path().join(&name),
+            serde_json::to_string(&root).unwrap(),
+        )
+        .unwrap();
+    }
+    let path = r#"$[0].Instances[0].SystemReplication["site/2/REPLICATION_MODE"]"#;
+    let scenario = imported(dir.path()).scenario;
+    assert!(
+        scenario.contains(&format!("# - vmangi02 sap_system_discovery {path}:")),
+        "{scenario}"
+    );
+    assert!(path.parse::<roundtrip::Pattern>().is_ok());
+    let report = roundtrip_of(dir.path()).await;
+    let differences: Vec<&str> = report
+        .payloads
+        .iter()
+        .flat_map(|p| p.differences.iter().map(|d| d.path.as_str()))
+        .collect();
+    assert_eq!(differences, [path], "{}", report.text());
+}

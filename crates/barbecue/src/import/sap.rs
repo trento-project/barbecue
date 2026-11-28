@@ -116,7 +116,7 @@ fn check_tool_output(map: &Value, pattern: &Regex, path: &str, notes: &mut Vec<N
         if parsed.get(key) != Some(value) {
             note(
                 notes,
-                format!("{path}.{key}"),
+                crate::roundtrip::key_path(path, key),
                 "the agent parses `key=value` lines with a greedy pattern \
                  (pkg/utils FindMatches), so this value cannot come back",
             );
