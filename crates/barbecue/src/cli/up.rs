@@ -7,6 +7,7 @@ use super::{ProjectArg, print_json, progress};
 use crate::stack::compose::{
     self, AgentSource, CONTROLLER_URL, ComposeSpec, DEFAULT_SUBNET, Ports, Subnet, WEB_URL,
 };
+use crate::stack::images;
 use crate::stack::secrets::{self, Secrets};
 use crate::stack::trento::Trento;
 use crate::stack::{StackDir, StackInfo, compose as docker_compose, docker_is_arm64, read_secret};
@@ -66,6 +67,15 @@ pub struct UpArgs {
     /// Build the images even when they exist.
     #[arg(long)]
     pub build: bool,
+    /// Pull prebuilt images from this registry instead of building them, for example
+    /// ghcr.io/trento-project. The stack then needs no checkout, only the scenarios and the
+    /// templates.
+    #[arg(long, env = "BARBECUE_IMAGES")]
+    pub images: Option<String>,
+    /// The tag of the prebuilt images, for example 0.1.0 or main. A released barbecue
+    /// defaults to its own version.
+    #[arg(long, env = "BARBECUE_IMAGES_TAG")]
+    pub images_tag: Option<String>,
     /// The agent log level.
     #[arg(long, default_value = "info")]
     pub log_level: String,
@@ -105,7 +115,8 @@ struct Paths {
     repo: PathBuf,
 }
 
-fn resolve_paths(scenario: &Path, templates: Option<&Path>) -> Result<Paths> {
+/// `checkout`: the stack builds its images, so the templates must sit in a barbecue checkout.
+fn resolve_paths(scenario: &Path, templates: Option<&Path>, checkout: bool) -> Result<Paths> {
     let scenario = scenario
         .canonicalize()
         .with_context(|| format!("scenario folder {}", scenario.display()))?;
@@ -131,7 +142,7 @@ fn resolve_paths(scenario: &Path, templates: Option<&Path>) -> Result<Paths> {
         .context("the template folder has no parent")?
         .to_path_buf();
     ensure!(
-        repo.join("images/fakehost/Dockerfile").is_file(),
+        !checkout || repo.join("images/fakehost/Dockerfile").is_file(),
         "{} is not a barbecue checkout (images/fakehost/Dockerfile is missing); pass --templates from one",
         repo.display()
     );
@@ -171,8 +182,15 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if !args.with_server && !args.collector && args.server_url.is_none() {
         bail!("pass --with-server, --collector, or --server-url with --admin-password-file");
     }
+    let images = images::resolve(
+        args.images.as_deref(),
+        args.images_tag.as_deref(),
+        crate::release::VERSION,
+        args.build,
+        &args.agent_source,
+    )?;
     let stack = StackDir::open(&args.project.project)?;
-    let paths = resolve_paths(&args.scenario, args.templates.as_deref())?;
+    let paths = resolve_paths(&args.scenario, args.templates.as_deref(), images.build())?;
     let scenario = Scenario::load(&paths.scenario, &paths.templates, None)?;
     let hosts = compose::relocate_hosts(args.subnet, &compose::fake_hosts(&scenario.model)?);
     let arm64 = docker_is_arm64()?;
@@ -192,6 +210,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         templates: paths.templates.clone(),
         state_dir: stack.dir().to_path_buf(),
         agent_source: args.agent_source.clone(),
+        images: images.clone(),
         with_server: args.with_server,
         collector: args.collector,
         arm64,
@@ -199,6 +218,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let file = stack.compose_file();
     crate::stack::write_private(&file, compose::render(&spec)?.as_bytes())?;
     progress(format!("wrote {}", file.display()));
+    if let (Some(fakehost), Some(controller)) = (images.fakehost(), images.controller()) {
+        progress(format!(
+            "using the prebuilt images {fakehost} and {controller}"
+        ));
+    }
 
     if args.collector {
         let info = StackInfo {
@@ -676,6 +700,23 @@ mod tests {
         .to_string();
         assert!(error.contains("a1"), "{error}");
         assert!(error.contains("502"), "{error}");
+    }
+
+    /// Prebuilt images need the scenarios and the templates, not a checkout to build from.
+    #[test]
+    fn prebuilt_images_need_no_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let scenario = tmp.path().join("scenarios/s");
+        fs::create_dir_all(&scenario).unwrap();
+        fs::create_dir_all(tmp.path().join("templates")).unwrap();
+
+        let error = resolve_paths(&scenario, None, true)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("not a barbecue checkout"), "{error}");
+        let paths = resolve_paths(&scenario, None, false).unwrap();
+        assert_eq!(paths.scenario_name, "s");
     }
 
     #[test]

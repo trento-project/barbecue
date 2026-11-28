@@ -4,6 +4,7 @@
 //! The docker compose stack: compose generation, secrets, docker and the HTTP clients.
 
 pub mod compose;
+pub mod images;
 pub mod secrets;
 pub use crate::trento;
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use barbecue::stack::compose::{self, AgentSource, ComposeSpec, FakeHost, Ports, Subnet};
+use barbecue::stack::images::Images;
 use barbecue_core::model::Scenario;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -31,6 +32,7 @@ fn spec(with_server: bool, arm64: bool) -> ComposeSpec {
         templates: PathBuf::from("/src/barbecue/templates"),
         state_dir: PathBuf::from("/src/barbecue/.barbecue/demo"),
         agent_source: AgentSource::Rpm,
+        images: Images::Build,
         with_server,
         collector: false,
         arm64,
@@ -463,6 +465,33 @@ fn a_second_project_builds_its_own_images() {
             Some(&Value::from("barbecue-target-amd64-collect")),
             "{name}"
         );
+    }
+}
+
+/// Prebuilt images: compose pulls the published names and builds nothing, whatever the
+/// project is called.
+#[test]
+fn prebuilt_images_are_pulled_and_not_built() {
+    let mut s = second_stack();
+    s.images = Images::Prebuilt {
+        registry: "ghcr.io/trento-project".into(),
+        tag: "0.1.0".into(),
+    };
+    let compose = generate(&s);
+    let controller = service(&compose, "controller");
+    assert_eq!(
+        controller["image"],
+        "ghcr.io/trento-project/barbecue-controller:0.1.0"
+    );
+    assert!(controller.get("build").is_none(), "{controller}");
+    for host in hosts() {
+        let node = service(&compose, &host.name);
+        assert_eq!(
+            node["image"],
+            "ghcr.io/trento-project/barbecue-fakehost:0.1.0-agent-3.2.0"
+        );
+        assert!(node.get("build").is_none(), "{node}");
+        assert_eq!(node["platform"], "linux/amd64");
     }
 }
 

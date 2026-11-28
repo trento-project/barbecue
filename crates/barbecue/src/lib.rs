@@ -6,6 +6,7 @@
 pub mod cli;
 pub mod controller;
 pub mod import;
+pub mod release;
 pub mod render_cmd;
 pub mod roundtrip;
 pub mod spec;

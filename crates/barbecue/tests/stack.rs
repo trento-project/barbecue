@@ -8,6 +8,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use barbecue::controller::{self, Config};
 use barbecue::stack::compose::{self, AgentSource, ComposeSpec, Ports};
+use barbecue::stack::images::Images;
 use barbecue::stack::secrets::{self, Secrets};
 use barbecue::stack::trento::Trento;
 use barbecue::stack::{ControllerClient, StackDir};
@@ -109,6 +110,7 @@ fn compose_spec(stack: &StackDir) -> ComposeSpec {
         templates: PathBuf::from("/src/templates"),
         state_dir: stack.dir().to_path_buf(),
         agent_source: AgentSource::Rpm,
+        images: Images::Build,
         with_server: true,
         collector: false,
         arm64: false,

@@ -6,6 +6,7 @@
 //! The file holds no secrets: passwords and tokens live in env files next to it, in the
 //! state folder `.barbecue/<project>/`, which `stack::secrets` writes with mode 0600.
 
+use super::images::Images;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use serde_json::Value;
@@ -339,6 +340,8 @@ pub struct ComposeSpec {
     /// `.barbecue/<project>/`: env files, the postgres init script, the agent build context.
     pub state_dir: PathBuf,
     pub agent_source: AgentSource,
+    /// Build the images from `repo`, or pull prebuilt ones.
+    pub images: Images,
     pub with_server: bool,
     /// Collector mode: no Trento server, the controller takes the agent payloads. RabbitMQ
     /// still runs, because the agent does not start without it.
@@ -497,8 +500,11 @@ fn controller(spec: &ComposeSpec) -> Service {
         format!("0.0.0.0:{CONTROLLER_PORT}"),
     ];
     Service {
-        image: controller_image(&spec.project),
-        build: Some(Build {
+        image: spec
+            .images
+            .controller()
+            .unwrap_or_else(|| controller_image(&spec.project)),
+        build: spec.images.build().then(|| Build {
             context: path_text(&spec.repo),
             dockerfile: "images/controller/Dockerfile".into(),
             args: spec.build_args(),
@@ -533,8 +539,11 @@ fn fake_host(spec: &ComposeSpec, host: &FakeHost) -> Service {
         AgentSource::File(_) => {}
     }
     Service {
-        image: source.image(&spec.project),
-        build: Some(Build {
+        image: spec
+            .images
+            .fakehost()
+            .unwrap_or_else(|| source.image(&spec.project)),
+        build: spec.images.build().then(|| Build {
             context: path_text(&spec.repo),
             dockerfile: "images/fakehost/Dockerfile".into(),
             args,
