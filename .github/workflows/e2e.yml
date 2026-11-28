@@ -60,7 +60,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       suites: ${{ steps.suites.outputs.suites }}
-      spec_dirs: ${{ steps.lists.outputs.spec_dirs }}
+      specs: ${{ steps.lists.outputs.specs }}
       photofinish: ${{ steps.lists.outputs.photofinish }}
       coverage: ${{ steps.lists.outputs.coverage }}
     steps:
@@ -87,11 +87,11 @@ jobs:
         id: lists
         run: |
           # Plain assignments, so a failing script fails the step.
-          spec_dirs=$(scripts/ci_matrix.sh spec-dirs)
+          specs=$(scripts/ci_matrix.sh specs)
           photofinish=$(scripts/ci_matrix.sh photofinish)
           coverage=$(scripts/ci_matrix.sh coverage)
           {
-            echo "spec_dirs=$spec_dirs"
+            echo "specs=$specs"
             echo "photofinish=$photofinish"
             echo "coverage=$coverage"
           } | tee -a "$GITHUB_OUTPUT"
@@ -172,11 +172,17 @@ jobs:
           compression-level: 0
 
   specs:
-    name: Specs
+    name: Specs ${{ matrix.group.name }}
     needs: [plan, images]
-    if: contains(needs.plan.outputs.suites, ',specs,')
+    if: contains(needs.plan.outputs.suites, ',specs,') && needs.plan.outputs.specs != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # A stack has the hosts of one scenario, so each scenario that specs name gets its own
+    # job and stack, with only the spec files of that scenario.
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.specs) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -194,18 +200,22 @@ jobs:
           echo "$PWD/handoff" >> "$GITHUB_PATH"
 
       - name: Start the stack with Trento Server 3.2.0
-        run: barbecue up --project "$PROJECT" --with-server
+        env:
+          SCENARIO: ${{ matrix.group.scenario }}
+        run: |
+          barbecue up --project "$PROJECT" --with-server \
+            --scenario "$SCENARIO" --templates templates
 
       - name: Check that the stack runs natively
         run: scripts/ci_assert_native.sh "$PROJECT"
 
       - name: Run the specs
         env:
-          SPEC_DIRS: ${{ needs.plan.outputs.spec_dirs }}
+          SPEC_FILES: ${{ matrix.group.files }}
         run: |
           mkdir -p reports
           # shellcheck disable=SC2086
-          barbecue test --project "$PROJECT" $SPEC_DIRS --junit reports/specs.xml
+          barbecue test --project "$PROJECT" $SPEC_FILES --junit reports/specs.xml
 
       - name: Save the controller call log
         if: failure()
@@ -218,7 +228,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: specs-reports
+          name: specs-${{ matrix.group.name }}
           path: reports
           if-no-files-found: ignore
 

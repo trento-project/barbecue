@@ -1005,3 +1005,22 @@ async fn start_checks_does_not_retry_another_422() {
     );
     assert_eq!(mock.starts(), 1);
 }
+
+#[tokio::test]
+async fn a_scenario_the_stack_does_not_serve_tells_how_to_start_one() {
+    let mock = Mock::start().await;
+    mock.reject_resets_as_unknown_scenario();
+    let text = spec("Other scenario", TWO_HOSTS_UP, "", "").replace(
+        "hana-scale-up",
+        "scenarios/photofinish/single-hana-single-app",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 2);
+    let setup = &report.specs[0].steps[0];
+    assert_eq!(setup.status_name(), "broken");
+    let message = setup.message.as_deref().unwrap();
+    assert!(
+        message.contains("single-hana-single-app") && message.contains("barbecue up --scenario"),
+        "{message}"
+    );
+}

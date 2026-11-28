@@ -28,6 +28,8 @@ const TOKEN: &str = "mock-access-token";
 #[derive(Default)]
 struct Inner {
     resets: Vec<Value>,
+    /// Answer every reset with the 400 of a scenario folder the controller cannot find.
+    reset_unknown_scenario: bool,
     /// (salt, cluster health) of every spec the server knows, stale ones included.
     known: Vec<(String, String)>,
     register: bool,
@@ -153,6 +155,10 @@ impl Mock {
 
     fn with<T>(&self, f: impl FnOnce(&mut Inner) -> T) -> T {
         f(&mut self.inner.lock().unwrap())
+    }
+
+    pub fn reject_resets_as_unknown_scenario(&self) {
+        self.with(|i| i.reset_unknown_scenario = true);
     }
 
     pub fn set_register(&self, on: bool) {
@@ -540,9 +546,19 @@ async fn operation(State(i): Shared, headers: HeaderMap, Path(id): Path<String>)
     }
 }
 
-async fn reset(State(i): Shared, Json(body): Json<Value>) -> Json<StateView> {
+async fn reset(State(i): Shared, Json(body): Json<Value>) -> Response {
     let salt = body["salt"].as_str().unwrap().to_string();
     let mut i = i.lock().unwrap();
+    if i.reset_unknown_scenario {
+        let scenario = body["scenario"].as_str().unwrap_or_default();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!(format!(
+                "scenario {scenario}: No such file or directory (os error 2)"
+            ))),
+        )
+            .into_response();
+    }
     i.resets.push(body.clone());
     if i.register && !i.known.iter().any(|(s, _)| *s == salt) {
         i.known.push((salt.clone(), "passing".into()));
@@ -561,6 +577,7 @@ async fn reset(State(i): Shared, Json(body): Json<Value>) -> Json<StateView> {
         pending: Vec::new(),
         effect_failures: Vec::new(),
     })
+    .into_response()
 }
 
 async fn controller_hosts(State(i): Shared) -> Json<Vec<HostInfo>> {

@@ -5,13 +5,13 @@
 # Lists the scenario and spec folders of the checkout for the end-to-end workflow, so a
 # new folder joins the matrix without a workflow edit. Run it from the repository root.
 #
-#   scripts/ci_matrix.sh spec-dirs     the spec folders, one line, separated by spaces
+#   scripts/ci_matrix.sh specs         JSON matrix: the spec files grouped by the scenario they name
 #   scripts/ci_matrix.sh photofinish   JSON matrix: the base photofinish landscapes
 #   scripts/ci_matrix.sh coverage      JSON matrix: hana-scale-up and every photofinish landscape
 #
 # A photofinish landscape needs a scenario.yaml and a fixture folder for the round-trip.
-# `specs/import` is left out of the spec folders: it needs the imported landscape, not the
-# stack of the specs job.
+# A stack has the hosts of one scenario, so the spec files of one scenario share one stack.
+# `specs/import` is left out: it needs the imported landscape on a collector stack.
 set -eu
 
 fixtures=crates/barbecue/tests/fixtures/photofinish
@@ -24,6 +24,18 @@ check_name() {
       exit 1
       ;;
   esac
+}
+
+# The scenario folder of a name: scenarios/<name> or scenarios/photofinish/<name>.
+scenario_path() {
+  for path in "scenarios/$1" "scenarios/photofinish/$1"; do
+    if [ -f "$path/scenario.yaml" ]; then
+      echo "$path"
+      return
+    fi
+  done
+  echo "ci_matrix.sh: no scenario folder for $1" >&2
+  exit 1
 }
 
 json_entry() {
@@ -53,15 +65,33 @@ photofinish() {
 }
 
 case "${1:-}" in
-  spec-dirs)
+  specs)
+    list=$(mktemp)
+    trap 'rm -f "$list"' EXIT
     for dir in specs/*/; do
       dir=${dir%/}
       [ "$dir" = specs/import ] && continue
-      check_name "$(basename "$dir")"
-      ls "$dir"/*.yaml >/dev/null 2>&1 || continue
-      printf '%s ' "$dir"
+      for file in "$dir"/*.yaml; do
+        [ -f "$file" ] || continue
+        name=$(sed -n 's/^scenario:[[:space:]]*//p' "$file" | head -n 1 | tr -d "\"'")
+        name=$(basename "${name:-hana-scale-up}")
+        check_name "$name"
+        check_name "$(basename "$file")"
+        echo "$name $file" >> "$list"
+      done
     done
-    echo
+    first=1
+    printf '['
+    # check_name allowed plain characters only, so splitting on words is safe.
+    # shellcheck disable=SC2013
+    for name in $(cut -d' ' -f1 "$list" | sort -u); do
+      path=$(scenario_path "$name")
+      files=$(grep "^$name " "$list" | cut -d' ' -f2 | sort | tr '\n' ' ')
+      [ "$first" = 1 ] || printf ','
+      first=0
+      printf '{"name":"%s","scenario":"%s","files":"%s"}' "$name" "$path" "${files% }"
+    done
+    printf ']\n'
     ;;
   photofinish)
     photofinish | join_json
@@ -70,7 +100,7 @@ case "${1:-}" in
     { echo scenarios/hana-scale-up; photofinish; } | join_json
     ;;
   *)
-    echo "usage: $0 spec-dirs|photofinish|coverage" >&2
+    echo "usage: $0 specs|photofinish|coverage" >&2
     exit 2
     ;;
 esac
