@@ -64,7 +64,7 @@ Nelson chose A.
 - An entry that loads one fixture folder is the scenario of that folder (11 scenarios). `demo` loads eight folders and is one scenario with their 49 hosts.
 - An entry that loads files is a named action on the landscape that holds their hosts, and on `demo`. The action is the model difference between the landscape and the landscape with the entry's payloads in place, written as patches. It also starts the agents of the hosts of the files. `revert-<entry>` is the difference back. The agents keep running.
 - Every landscape also has `agent-stop-<host>` and `agent-start-<host>`.
-- One entry has no action: `sap-systems-overview-DAA`. No landscape holds the host of its agent, and a fake host would send a host payload that photofinish never sends.
+- One entry has no action: `sap-systems-overview-DAA`. No landscape holds the host of its agent. A fake host for it sends a host payload, and photofinish never sends one.
 - Pre-provisioned hosts: a stack has a container for every host that an entry of its landscape can add. A landscape of one folder starts with every agent running. `demo` starts with every agent paused (`agent.running: false`), so web sees none of its hosts. A fleet entry starts the agents of its folder, and a file entry starts the agents of its hosts. A paused host sends nothing, and the spec setup and `barbecue up` do not wait for it.
 - Pre-provisioned SAPControl sockets: fakehost opens the sockets of `sap_instances` when the container starts. So a landscape lists in `sap_instances` every instance number that its entries can give a host, and no action changes `sap_instances`. A call on a number without an instance gets a SOAP fault from a rule (`get-*-no-instance`), as from a host where no sapstartsrv runs. The agent asks such a number when a moved instance leaves its empty folder.
 
@@ -82,7 +82,7 @@ Nelson chose A.
 
 - `barbecue photofinish <entry>` puts the running stack in the state of an entry. It reads the catalog beside the scenario folder of the stack (`--catalog` changes it) and the scenario with `--templates` (default `templates`, so run it from the checkout).
 - An entry is a whole fleet when `.photofinish.toml` gives it `directories`. A whole fleet on its own landscape resets the stack (`POST /v1/reset`), then starts its agents.
-- Any other entry works on top of the running stack, as photofinish does. The command gives the regions of the entry the values of the scenario after a reset, then applies the action. What an earlier entry set in another region stays. A fleet on `demo` gives only its own regions back, because a reset would also pause the other fleets.
+- Any other entry works on top of the running stack, as photofinish does. The command gives the regions of the entry the values of the scenario after a reset, then applies the action. What an earlier entry set in another region stays. A fleet on `demo` gives only its own regions back, because a reset also pauses the other fleets.
 - The agents send the new payloads at their next discovery. The command does not wait for them.
 - photofinish's command line works too: `barbecue photofinish run --url <url> <entry> [<api key>]`. `run`, the URL and the key are ignored, so web's `photofinish_binary` can point at barbecue or at a one-line wrapper.
 - The command fails, and changes nothing, for an unknown entry, for an entry without an action (it prints the reason) and for an entry of another landscape (it names the scenario to start).
