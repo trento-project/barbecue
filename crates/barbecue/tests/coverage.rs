@@ -434,8 +434,11 @@ fn the_scratch_folder_is_private_unique_and_removed_on_drop() {
 // Where a check applies: the environment that web 3.2.0 sends to wanda 2.2.0 for each target,
 // with `target_type`, and wanda's metadata match (`Wanda.Catalog.match_metadata`).
 
-use barbecue::cli::coverage::{Env, Report, applies, host_envs, matrix_where, union};
+use barbecue::cli::coverage::{
+    Env, Report, applies, host_envs, load_allowlist, matrix_where, missing_envs, union,
+};
 use serde_json::json;
+use std::collections::BTreeSet;
 
 fn env(pairs: &[(&str, &str)]) -> Env {
     pairs
@@ -617,7 +620,7 @@ fn scale_up_envs() -> BTreeMap<String, Vec<Env>> {
 }
 
 /// A check counts as covered only on a host where it applies. A check that applies to no host
-/// of the landscape is listed apart and does not fail the run.
+/// of the landscape is listed apart. It fails the run unless the allowlist names it.
 #[test]
 fn the_matrix_counts_a_check_only_where_it_applies() {
     let mut classic = check("AAA111", &[("a", "sbd_dump@v1", None)]);
@@ -666,8 +669,13 @@ fn the_matrix_counts_a_check_only_where_it_applies() {
         "{}",
         report.summary()
     );
-    let fixed = matrix_where(&checks, &hosts(), Some(&scale_up_envs()), &Fake::default()).unwrap();
-    assert_eq!(fixed.exit_code(), 0, "BBB222 does not fail the run");
+    let mut fixed =
+        matrix_where(&checks, &hosts(), Some(&scale_up_envs()), &Fake::default()).unwrap();
+    assert_eq!(fixed.exit_code(), 1, "BBB222 applies to no host");
+    assert_eq!(fixed.unexpected_not_applicable(), ["BBB222"]);
+    assert!(fixed.summary().contains("BBB222"), "{}", fixed.summary());
+    fixed.allow_not_applicable(&BTreeSet::from(["BBB222".to_string()]));
+    assert_eq!(fixed.exit_code(), 0, "the allowlist names BBB222");
     // Without envs every row may count, as before.
     let unknown = matrix_where(&checks, &hosts(), None, &fake).unwrap();
     assert!(unknown.rows.iter().all(|r| r.applies.is_none()));
@@ -712,7 +720,7 @@ fn the_union_covers_a_check_clean_on_one_landscape_where_it_applies() {
             ("DDD444", "vmangi01", false, 0),
         ],
     );
-    let all = union(&[aws, angi]).unwrap();
+    let all = union(&[aws, angi], &BTreeSet::new()).unwrap();
     let rows: Vec<(&str, Vec<&str>, Vec<&str>)> = all
         .checks
         .iter()
@@ -744,6 +752,7 @@ fn the_union_covers_a_check_clean_on_one_landscape_where_it_applies() {
     assert_eq!(all.covered, ["AAA111", "CCC333"]);
     assert_eq!(all.uncovered, ["BBB222"]);
     assert_eq!(all.not_applicable, ["DDD444"]);
+    assert_eq!(all.unexpected_not_applicable, ["DDD444"]);
     assert_eq!(all.exit_code(), 1);
     let text = all.text();
     assert!(text.contains("aws-landscape, hana-scale-up-angi"), "{text}");
@@ -754,7 +763,7 @@ fn the_union_covers_a_check_clean_on_one_landscape_where_it_applies() {
     // A report without envs cannot say where a check applies.
     let mut blind = report("x", &[("AAA111", "h", true, 0)]);
     blind.rows[0].applies = None;
-    assert!(union(&[blind]).is_err());
+    assert!(union(&[blind], &BTreeSet::new()).is_err());
 }
 
 /// `barbecue coverage --merge <report.json>...` prints the union of saved `--json` reports
@@ -772,9 +781,14 @@ fn the_cli_merges_saved_reports() {
             path
         })
         .collect();
+    let allow = dir.path().join("allow.yaml");
+    std::fs::write(&allow, "not_applicable: []\n").unwrap();
     let run = |files: &[&std::path::Path], json: bool| {
         let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_barbecue"));
-        cmd.arg("coverage").arg("--merge").args(files);
+        cmd.arg("coverage")
+            .arg("--allow-not-applicable")
+            .arg(&allow);
+        cmd.arg("--merge").args(files);
         if json {
             cmd.arg("--json");
         }
@@ -792,4 +806,99 @@ fn the_cli_merges_saved_reports() {
     std::fs::write(dir.path().join("bad.json"), "{}").unwrap();
     let bad = run(&[&dir.path().join("bad.json")], false);
     assert_eq!(bad.status.code(), Some(2));
+}
+
+/// A host of a cluster in the model that web gives no cluster env, or a host that web does not
+/// know, would make every cluster check "apply to no host". Such hosts are listed and fail the
+/// run.
+#[test]
+fn a_clustered_host_without_a_cluster_env_is_listed() {
+    let envs = scale_up_envs();
+    let hosts = vec![
+        "node01".to_string(),
+        "node02".to_string(),
+        "node03".to_string(),
+    ];
+    let clustered = BTreeSet::from(["node01".to_string(), "node02".to_string()]);
+    let missing = missing_envs(&hosts, &clustered, &envs);
+    assert_eq!(missing.len(), 2, "{missing:?}");
+    assert!(
+        missing[0].starts_with("node02: ") && missing[0].contains("cluster"),
+        "{missing:?}"
+    );
+    assert!(
+        missing[1].starts_with("node03: ") && missing[1].contains("web"),
+        "{missing:?}"
+    );
+    // A host outside every cluster needs its host env only.
+    let lone = BTreeSet::from(["node01".to_string()]);
+    assert!(missing_envs(&hosts[..2], &lone, &envs).is_empty());
+
+    let checks = [check("AAA111", &[("a", "sysctl@v1", None)])];
+    let mut report = matrix_where(&checks, &hosts[..2], Some(&envs), &Fake::default()).unwrap();
+    assert_eq!(report.exit_code(), 0);
+    report.missing_envs = missing;
+    assert_eq!(report.exit_code(), 1);
+    assert!(report.summary().contains("node02"), "{}", report.summary());
+}
+
+/// The allowlist of checks that may apply to no landscape: each entry has an id and a reason.
+#[test]
+fn the_allowlist_needs_a_reason_for_each_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("allow.yaml");
+    std::fs::write(
+        &path,
+        "not_applicable:\n  - { id: 0D636F, reason: needs ENSA2 }\n  - { id: \"1E91FF\", reason: needs simple mounts }\n",
+    )
+    .unwrap();
+    let allow = load_allowlist(&path).unwrap();
+    assert_eq!(
+        allow.ids(),
+        BTreeSet::from(["0D636F".to_string(), "1E91FF".to_string()])
+    );
+    std::fs::write(&path, "not_applicable: []\n").unwrap();
+    assert!(load_allowlist(&path).unwrap().ids().is_empty());
+    for bad in [
+        "not_applicable:\n  - { id: 0D636F, reason: \"\" }\n",
+        "not_applicable:\n  - { id: 0D636F }\n",
+        "not_applicable:\n  - { id: 0D636F, reason: a }\n  - { id: 0D636F, reason: b }\n",
+        "allowed: []\n",
+    ] {
+        std::fs::write(&path, bad).unwrap();
+        assert!(load_allowlist(&path).is_err(), "{bad}");
+    }
+    assert!(load_allowlist(&dir.path().join("missing.yaml")).is_err());
+}
+
+/// The union fails on a check that applies to no landscape unless the allowlist names it, and
+/// on an allowlist entry that applies after all: the list must stay true.
+#[test]
+fn the_union_checks_the_allowlist_both_ways() {
+    let aws = report(
+        "aws-landscape",
+        &[
+            ("AAA111", "vmhdb01", true, 0),
+            ("DDD444", "vmhdb01", false, 0),
+        ],
+    );
+    let none = BTreeSet::new();
+    let strict = union(std::slice::from_ref(&aws), &none).unwrap();
+    assert_eq!(strict.unexpected_not_applicable, ["DDD444"]);
+    assert_eq!(strict.exit_code(), 1);
+    assert!(strict.summary().contains("DDD444"), "{}", strict.summary());
+    let allowed = BTreeSet::from(["DDD444".to_string()]);
+    let ok = union(std::slice::from_ref(&aws), &allowed).unwrap();
+    assert!(ok.unexpected_not_applicable.is_empty());
+    assert_eq!(ok.exit_code(), 0, "{}", ok.summary());
+    let stale = BTreeSet::from(["DDD444".to_string(), "AAA111".to_string()]);
+    let stale = union(std::slice::from_ref(&aws), &stale).unwrap();
+    assert_eq!(stale.stale_allowed, ["AAA111"]);
+    assert_eq!(stale.exit_code(), 1);
+    assert!(stale.summary().contains("AAA111"), "{}", stale.summary());
+    // A report with hosts that had no envs cannot count.
+    let mut half = aws;
+    half.missing_envs = vec!["vmhdb02: no cluster env".into()];
+    let error = union(&[half], &allowed).unwrap_err();
+    assert!(format!("{error:#}").contains("vmhdb02"), "{error:#}");
 }
