@@ -3,15 +3,16 @@ SPDX-FileCopyrightText: SUSE LLC
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# Check coverage of the hana-scale-up cluster
+# Check coverage
 
-This document lists the checks of `trento-checks` 1.4.0 that barbecue can run on the cluster
-of the `hana-scale-up` scenario. For each check, it names the facts the agent gathers, where
-barbecue gets the answer, and the result that the scenario model gives.
+This document describes how barbecue answers the checks of `trento-checks` 1.4.0. It covers
+the hand-made `hana-scale-up` scenario and the imported landscapes in `scenarios/photofinish/`.
+For each check, it names the facts that the agent gathers and where barbecue gets the answer.
+The section "Coverage across the landscapes" has the matrix of all checks.
 
-The specs in `specs/increment-b/` prove these results on a live stack. The library tests in
-`crates/barbecue-core/tests/library.rs` evaluate the same expectations offline, without a
-stack.
+The specs in `specs/increment-b/` and `specs/checks/` prove results on a live stack. The
+library tests in `crates/barbecue-core/tests/library.rs` evaluate expectations offline, without
+a stack.
 
 ## How a check gets its result
 
@@ -180,12 +181,10 @@ method gets the SOAP fault.
   would need a new container for each change, so a spec could not patch them. No check of the
   1.4.0 catalog uses this gatherer.
 - `dir_scan`: `host.files` writes files, not empty folders. A folder that a file rule creates
-  belongs to root. The ASCS/ERS checks that scan folders (`B3BD54`) need folder entries,
-  phase 2b.
-- `products`: the file sync never deletes a file, so the product files of the image stay
-  next to the model files.
-- The file sync never deletes a file. A spec that removes a model value changes the file
-  content instead.
+  belongs to root. So `B3BD54` (ASCS and ERS folders owned by `<sid>adm`) gathers its facts,
+  but fails at evaluation.
+- `products`: the sync removes only the files that it wrote, so the product files of the image
+  stay next to the model files.
 
 ## Checks and gatherers left out
 
@@ -200,11 +199,275 @@ method gets the SOAP fault.
 - `sysctl`, `os-release`, `products`, `mount_info` and `fs_usage`: no check in the 1.4.0
   catalog uses these gatherers.
 
+## Coverage across the landscapes
+
+`barbecue coverage` runs the fact gathering of the agent (`trento-agent facts gather`) for each
+fact of the catalog on each host of the stack. On a stack with a Trento server, it also finds
+where each check applies:
+
+- Web 3.2.0 gives wanda an environment for each cluster: cluster type, provider, and the
+  architecture and the HANA scenario (HANA scale-up), or the ENSA version and the file system
+  type (ASCS/ERS). barbecue reads the same values from the web API, with `target_type`.
+- Each host also has a host environment, for the checks with `target_type: host`.
+- A check applies when its metadata matches the environment, like wanda 2.2.0 matches it.
+
+A check is covered when one host where it applies gathers all its facts with no error and no
+fact without value. `barbecue coverage --merge` joins the saved `--json` reports of several
+landscapes. A check that applies to no landscape is listed apart.
+
+The gate is about gathering. A covered check can still fail at evaluation, because the values
+of an imported fixture win over the baselines.
+
+### The landscapes that ran live
+
+The metadata of the catalog asks for these environments:
+
+- HANA scale-up, classic and angi, `performance_optimized`. No check needs scale-out or
+  `cost_optimized` only.
+- ASCS/ERS with ENSA1 or ENSA2, and with file systems that the cluster manages
+  (`resource_managed`) or simple mounts.
+- The provider `azure`, `kvm`, `vmware` or `nutanix` for the SBD checks, and `azure` for
+  `610C10`, `6E0DEC` and `DE74B2`.
+- Any host for the five saptune checks with `target_type: host`.
+
+Three landscapes cover each environment that a landscape can give:
+
+| Landscape | Clusters, as web 3.2.0 sees them | Why it ran |
+|---|---|---|
+| `hana-scale-up` (hand-made) | `hana_cluster`: kvm, HANA scale-up, classic, performance optimized | `B3DA7E` reads `rsc_defaults` of the CIB. No imported CIB has it |
+| `aws-landscape` | `hana_cluster_1`: aws, HANA scale-up, classic, performance optimized. `netweaver_cluster`: aws, ASCS/ERS, ENSA1, resource managed | the ASCS/ERS checks and the flip specs |
+| `hana-scale-up-angi` | `hana_angi`: azure, HANA scale-up, angi, performance optimized | angi, the azure checks, SBD, saptune on imported hosts |
+
+The other imported landscapes add no environment. `healthy-27-node-SAP-cluster` has azure
+classic HANA scale-up clusters, azure ENSA1 ASCS/ERS clusters with managed file systems, and
+DRBD clusters. `gcp-landscape` has the same cluster types as `aws-landscape`.
+`hana-diskless-sbd` and `hana-scale-up-cost-opt` are classic HANA scale-up.
+`hana-scale-up-multi-tier` is angi. `hana-scale-out` is scale-out. `multi-tenant`,
+`sap-system-java` and `single-hana-single-app` have no cluster. Offline tests cover them (see
+"Offline tests").
+
+### Results
+
+| Landscape | Hosts | Checks that apply | Covered | Not covered |
+|---|---|---|---|---|
+| `hana-scale-up` | 2 | 84 | 84 | none |
+| `aws-landscape` | 6 | 117 | 107 | the 9 saptune checks (the fixture has no saptune, and imported values win), `B3DA7E` |
+| `hana-scale-up-angi` | 2 | 76 | 75 | `B3DA7E` |
+| All three | | 136 | 136 | none |
+
+The catalog of the image has 148 checks. 12 checks apply to no landscape:
+
+- `0D636F`, `AFDA1E`, `F0337F` and `F55857` need ENSA2 (`ensa_version` is `ensa2` or
+  `mixed_versions`). Every imported ASCS/ERS cluster runs ENSA1: its processes are `enserver`
+  and `enrepserver`.
+- `1E91FF`, `3AA324`, `3EB4C0`, `62A0E0`, `801E6A`, `805CA4`, `83952D` and `DAD58C` need simple
+  mounts (`filesystem_type` is `simple_mount` or `mixed_fs_types`). Every imported ASCS/ERS
+  cluster has two `Filesystem` resources for its SID, which web reads as `resource_managed`.
+
+`B3DA7E` is covered only on `hana-scale-up`. Agent 3.2.0 sends no `rsc_defaults` in its
+cluster payload, so no photofinish fixture has them. A baseline cannot add them: the CIB tree
+is a value of the fixture.
+
+The known limits of phase 2a gather their facts without errors. They fail at evaluation:
+
+- `DA114A` and `32CFC6` want two corosync rings. The templates write one ring.
+- `61451E` wants three SBD devices. The landscapes that ran have one.
+- `B3BD54` wants the ASCS and ERS folders owned by `<sid>adm`. The folders belong to root.
+- `mount_info` is a limit (see "Limits"). No check uses it.
+
+### Calls without a rule
+
+`hana-scale-up` and `hana-scale-up-angi` have no call without a rule after the coverage run.
+`aws-landscape` has some, because coverage gathers every fact on every host, also where no
+check applies:
+
+- On `vmnwdev03` and `vmnwdev04`, which are in no cluster: `cibadmin`, `corosync-cmapctl`,
+  `saphostctrl -function Ping` and `sudo -l -U nwdadm`. A check execution never asks these
+  hosts. barbecue does not invent answers for them.
+- `sudo -l -U nwdadm` on the ASCS/ERS nodes and the HA web methods of the application servers
+  D01 and D02 had no rule. Now the `ascs-ers` baseline has empty sudoers, and the rules
+  `ha-check-config-no-ha` and `ha-get-failover-config-no-ha` answer with a SOAP fault.
+
+### Offline tests
+
+These tests run without a stack and cover every imported landscape:
+
+- `crates/barbecue-core/tests/gatherers.rs`: the baselines of each imported cluster
+  (`every_imported_cluster_gets_the_baselines_of_its_environment`), no baseline hides a value
+  of a fixture (`no_baseline_hides_a_value_of_an_imported_scenario`), and the gatherer inputs
+  of imported HANA and ASCS/ERS hosts.
+- `crates/barbecue/tests/import_photofinish.rs`: every rule renders for every host of every
+  imported landscape, with its baselines, and each base folder still sends the payloads of its
+  fixture.
+- `crates/barbecue/tests/coverage.rs`: where a check applies, the environments from web, the
+  matrix and the union.
+- `crates/barbecue/tests/checks_specs.rs`: each flip patch changes what the agent reads.
+
+### The matrix
+
+`barbecue coverage --merge` of the three reports. `CLEAN ON` names the first clean host where
+the check applies, and the number of the other clean hosts.
+
+```text
+CHECK   APPLIES ON                                        CLEAN ON
+00081D  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+0AA227  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+0B0F87  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+0B2F82  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
+0B6DB2  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
+0D636F  -                                                 -
+156F64  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+15F7A8  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+1E91FF  -                                                 -
+1F877F  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+205AF7  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+21FCA6  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+222A57  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
+24ABCB  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+2A4BEE  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
+2A4BEF  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
+2A4BF0  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
+2B37D1  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+31ADCA  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
+31BDCB  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+32CFC6  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+33403D  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+33B87B  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+373DB8  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+3A361F  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
+3A59DC  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
+3A8663  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
+3A9890  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
+3AA324  -                                                 -
+3AA381  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
+3AD734  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
+3ADBCB  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
+3ADE17  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
+3AF270  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
+3D8598  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
+3D8599  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
+3EB4C0  -                                                 -
+438525  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+442182  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+481552  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
+48EEDC  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+49591F  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
+4DD3B5  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+53D035  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+53D33E  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
+553B84  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+553B85  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+553B86  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+553B87  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+553B88  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+553B89  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+553B8A  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
+57C663  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+58002B  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+5B7C59  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+610C10  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
+61451E  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
+62A0E0  -                                                 -
+68626E  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
+6B1B58  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+6E0DEC  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
+6E6395  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+6E9B82  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+733ED3  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+73BB51  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+790926  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+7E0221  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+7E7F18  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+801E6A  -                                                 -
+802D5D  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+805CA4  -                                                 -
+810D2E  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+816815  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
+822E47  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+82A031  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+83952D  -                                                 -
+845CC9  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+87EE50  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+8D5080  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+8E6110  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+8F6362  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
+8F6363  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
+95B405  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+972BE0  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+979BF8  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+9C304A  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+9C7296  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+9CFD28  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
+9CFD29  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
+9CFD2A  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
+9FAAD0  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+9FEFB0  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+A1244C  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+A8196A  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+ABA3CA  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+AC9724  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+AE0C5F  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+AE0C60  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+AE0C61  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+AE0C62  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+AE0C63  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+AE0C64  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+AE0C65  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+AE0C67  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+AE0C68  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
+AE0C69  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
+AE0C6A  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+AE0C6B  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
+AE0C6C  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
+AF7D5C  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+AFDA1E  -                                                 -
+B089BE  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
+B3BD54  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+B3DA7E  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+1)
+BA215C  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+BC9DF9  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+BE3C0E  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+C15B2C  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+C3166E  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
+C620DC  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+C74B02  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+C835E0  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+CAEFF1  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+CCEF3B  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+D028B9  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+D78671  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+DA114A  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+DAD58C  -                                                 -
+DC5429  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+DE74B2  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
+DF8328  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+DFDB82  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+E090D8  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+E1F2C3  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
+E215A6  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
+E4D1B4  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
+EA12BC  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
+EB24D1  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
+EE4EF9  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+F0337F  -                                                 -
+F306C2  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+F50AF5  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+F55857  -                                                 -
+F6CFDB  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+F98557  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+FA37C7  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+FB0E0D  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
+FB95CD  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
+136 of 136 checks that apply to a landscape have a clean host there. 12 apply to no landscape: 0D636F 1E91FF 3AA324 3EB4C0 62A0E0 801E6A 805CA4 83952D AFDA1E DAD58C F0337F F55857
+```
+
 ## Flip specs
 
-Each gatherer has one spec in `specs/checks/`. A flip spec starts from the baselines, where
-one check passes, patches the value that the gatherer reads, and expects the same check to
-fail:
+Each gatherer has one spec in `specs/checks/`. A flip spec starts from the baselines, patches
+the value that the gatherer reads, and expects the result of one check to change.
+
+On `hana-scale-up` (kvm, classic HANA scale-up), the check passes first and fails after the
+patch:
 
 | Spec | Check | Patch | Result |
 |---|---|---|---|
@@ -214,19 +477,52 @@ fail:
 | `ini_files.yaml` | `2A4BEE` | the SAPHanaSR hook of node01 moves to execution order 2 | critical |
 | `sudoers.yaml` | `8F6362` | prdadm loses its sudoers entries on node01 | critical |
 
-The other gatherers have a pending spec in `specs/checks/pending/`, with the reason: their
-checks are for ASCS/ERS clusters (phase 2b brings an ASCS/ERS scenario), or no check uses
-them. `crates/barbecue/tests/checks_specs.rs` checks offline that every spec parses and that
-each flip patch sets a model value that changes what the agent reads.
+On the imported `aws-landscape`, the specs use the ASCS/ERS cluster `netweaver_cluster`: SID
+NWD, ENSA1, file systems that the cluster manages, ASCS00 on vmnwdev01 and ERS10 on vmnwdev02.
+The loader gives it the `aws` and `ascs-ers` baselines.
+
+| Spec | Check | Patch on vmnwdev01 | Result |
+|---|---|---|---|
+| `ascsers_cluster.yaml` | `0AA227` | the CIB gets `priority-fencing-delay=30` | warning, then passing |
+| `sap_profiles.yaml` | `810D2E` | the ASCS profile loses `service/halib` | critical |
+| `sapcontrol.yaml` | `A8196A` | an item of HACheckConfig turns `SAPControl-HA-ERROR` | critical |
+| `sapservices.yaml` | `979BF8` | a systemd line joins the sapstartsrv line | warning |
+| `groups.yaml` | `73BB51` | nwdadm leaves the group `sapsys` | critical |
+| `dir_scan.yaml` | `972BE0` | the unit `SAPNWD_00.service` is enabled in `multi-user.target.wants` | critical |
+| `fstab.yaml` | `E090D8` | `/usr/sap` moves to NFS | warning |
+| `passwd.yaml` | `1F877F` | the user `sapadm` goes away | critical |
+| `disp-work.yaml` | `9C7296` | the kernel release becomes 720 | warning |
+
+Two specs differ from the others:
+
+- `0AA227` starts as a warning. The CIB of the fixture has no `priority-fencing-delay`, and
+  imported values win. So the patch adds the property, and the check passes.
+- `9C7296` reads the kernel only for an instance that systemd starts. The sapservices line of
+  the fixture starts sapstartsrv. So the given part first changes the line of ASCS00 to
+  systemd.
+
+The gatherers `sysctl`, `os-release`, `products`, `mount_info` and `fs_usage` have a pending
+spec in `specs/checks/pending/`: no check of the catalog 1.4.0 uses them.
+`crates/barbecue/tests/checks_specs.rs` checks offline that every spec parses, and that each
+flip patch changes what the agent reads: a file, a command (sudo, saphostctrl, cibadmin,
+disp+work) or an HA web method.
 
 ## Run the checks
 
-Start the stack, then run the specs:
+A stack runs one landscape. Start it, then run the specs of that landscape:
 
 ```text
 barbecue up --with-server
-barbecue test specs/increment-b
-barbecue test specs/checks
+barbecue test specs/increment-b \
+  specs/checks/{hosts,verify_password,saphostctrl,ini_files,sudoers}.yaml
+```
+
+The ASCS/ERS specs need a stack of the imported `aws-landscape`:
+
+```text
+barbecue up --with-server --scenario scenarios/photofinish/aws-landscape --templates templates
+barbecue test specs/checks/{ascsers_cluster,sap_profiles,sapcontrol,sapservices}.yaml \
+  specs/checks/{groups,dir_scan,fstab,passwd,disp-work}.yaml
 ```
 
 To see one answer without a stack, render it:

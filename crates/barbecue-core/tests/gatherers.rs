@@ -1098,8 +1098,9 @@ const RPM_QF: &str = "VERSION=%{VERSION}\nINSTALLTIME=%{INSTALLTIME}\n---\n";
 /// A cluster name and the names of its baselines.
 type ClusterBaselines = (&'static str, &'static [&'static str]);
 
-/// The cluster names and their detected baselines, for every imported landscape: what web
-/// 3.2.0 reports for them (provider, type, architecture) is in docs/evidence/checks-phase2b.md.
+/// The cluster names and their detected baselines, for every imported landscape. For the
+/// live landscapes (aws-landscape, hana-scale-up-angi), web 3.2.0 reports the same provider,
+/// type and architecture: docs/evidence/checks-phase2b.md.
 #[test]
 fn every_imported_cluster_gets_the_baselines_of_its_environment() {
     let expected: &[(&str, &[ClusterBaselines])] = &[
