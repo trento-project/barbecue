@@ -1,0 +1,21 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{# `df -k -P -- [path]` of the fs_usage gatherer. With a path, the row of the longest mount
+   point that holds the path. #}
+{% set rows = host.os.filesystems %}
+{% if args | length > 3 %}
+{% set path = args[3] %}
+{% set ns = namespace(best=none) %}
+{% for r in rows %}
+{% if r.mountpoint == "/" or path == r.mountpoint or path is startingwith(r.mountpoint ~ "/") %}
+{% if ns.best is none or r.mountpoint | length > ns.best.mountpoint | length %}
+{% set ns.best = r %}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% set rows = [ns.best] if ns.best is not none else [] %}
+{% endif %}
+Filesystem     1024-blocks      Used Available Capacity Mounted on
+{% for r in rows %}
+{{ r.filesystem }} {{ r.blocks }} {{ r.used }} {{ r.available }} {{ r.capacity }}% {{ r.mountpoint }}
+{% endfor %}

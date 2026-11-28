@@ -314,3 +314,29 @@ fn the_cluster_variable_is_the_cluster_of_the_host() {
     assert_eq!(render(json!({"name": "node01"})), "first");
     assert_eq!(render(json!({"name": "lonely"})), "no cluster");
 }
+
+/// `sha512_crypt(salt)` is crypt(3) SHA-512 with the default 5000 rounds. The vectors are
+/// from the SHA-crypt specification, and `openssl passwd -6 -salt <salt>` gives the same.
+#[test]
+fn the_sha512_crypt_filter_matches_crypt3() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let model = json!({});
+    let host = json!({});
+    let counters = BTreeMap::new();
+    let ctx = context(&model, &host, &[], &counters);
+    for (source, expected) in [
+        (
+            r#"{{ "Hello world!" | sha512_crypt("saltstring") }}"#,
+            "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1",
+        ),
+        // A salt longer than 16 characters is cut to 16.
+        (
+            r#"{{ "This is just a test" | sha512_crypt("toolongsaltstring") }}"#,
+            "$6$toolongsaltstrin$lQ8jolhgVRVhY4b5pZKaysCLi0QBxGoNeKQzQ3glMhwllF7oGDZxUhx1yxdYcz/e1JSbq3y6JMxxl8audkUEm0",
+        ),
+    ] {
+        assert_eq!(renderer.render_str(source, &ctx).unwrap(), expected);
+    }
+    let bad = renderer.render_str(r#"{{ "x" | sha512_crypt("no$salt") }}"#, &ctx);
+    assert!(bad.is_err(), "a salt with `$` cannot be read back");
+}

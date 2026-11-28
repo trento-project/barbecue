@@ -12,7 +12,7 @@ SBD_PACEMAKER=yes
 #
 # Specify the start mode for sbd.
 #
-SBD_STARTMODE=always
+SBD_STARTMODE={{ cluster.sbd.startmode | default("always") }}
 
 ## Type: yesno / integer
 ## Default: no

@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The specs of the repository load offline, and every `act` step names an action of the
-//! spec's scenario. A live run is slow, so a typo should fail here first.
+//! spec's scenario. A live run is slow, so a typo should fail here first. As `barbecue test
+//! specs/<folder>` does, it reads the `*.yaml` files of each folder under `specs/`, not the
+//! folders inside them: `specs/checks/pending/` holds specs for scenarios that do not exist
+//! yet.
 
 use barbecue::spec::model::{Spec, Step};
 use barbecue_core::model::Scenario;
@@ -12,11 +15,14 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn spec_files(dir: &Path, found: &mut Vec<PathBuf>) {
+/// The `*.yaml` files in `dir` and in the folders right under it.
+fn spec_files(dir: &Path, found: &mut Vec<PathBuf>, depth: usize) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            spec_files(&path, found);
+            if depth == 0 {
+                spec_files(&path, found, 1);
+            }
         } else if path.extension().is_some_and(|e| e == "yaml") {
             found.push(path);
         }
@@ -26,7 +32,7 @@ fn spec_files(dir: &Path, found: &mut Vec<PathBuf>) {
 #[test]
 fn every_spec_loads_and_acts_on_actions_of_its_scenario() {
     let mut files = Vec::new();
-    spec_files(&root().join("specs"), &mut files);
+    spec_files(&root().join("specs"), &mut files, 0);
     assert!(
         files
             .iter()

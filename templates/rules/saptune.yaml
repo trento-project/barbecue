@@ -22,3 +22,12 @@ commands:
     command: saptune
     args: { exact: ["--format", "json", "solution", "applied"] }
     template: host/saptune_solution_applied.json.j2
+  # saptune@v1 with the argument note-verify (agent v3.2.0 gatherers/saptune.go, check
+  # 3A9890). `host.saptune.verifications` lists the parameters of the enabled notes. The agent
+  # reads the JSON whatever the exit code, which is 1 when the system is not compliant.
+  - id: saptune-note-verify
+    when: host.saptune is defined
+    command: saptune
+    args: { exact: ["--format", "json", "note", "verify"] }
+    template: host/saptune_note_verify.json.j2
+    exit_code_expr: "0 if host.saptune.compliant else 1"

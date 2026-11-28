@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Best practice for a HANA scale-out cluster with SAPHanaSR-angi: the values that the checks
+# catalog 1.4.0 expects for hana_scale_out clusters, in the gatherers that read the host. A
+# scenario lists the baselines it uses, and its own values win.
+host:
+  # 9FEFB0, 9FAAD0, 82A031 (pacemaker), DC5429, DF8328 (corosync), 31ADCA, 0B2F82
+  # (SAPHanaSR-angi), F50AF5, BC9DF9 (python3), CAEFF1, D028B9 (SLES_SAP-release).
+  packages:
+    pacemaker: { version: "2.1.10+20250718.fdf796ebc8", installtime: 1767225600 }
+    corosync: { version: "3.1.9", installtime: 1767225600 }
+    SAPHanaSR-angi: { version: "1.2.10", installtime: 1767225600 }
+    python3: { version: "3.13.5", installtime: 1767225600 }
+    SLES_SAP-release: { version: "16.0", installtime: 1767225600 }
+    saptune: { version: "3.1.2" }
+  units:
+    pacemaker.service: { description: Pacemaker High Availability Cluster Manager, load_state: loaded, unit_file_state: enabled, active_state: active }
+    saptune.service: { unit_file_state: enabled, active_state: active }
+  saptune:
+    solution: HANA
+    compliant: true
+    notes: ["941735", "1771258", "2684254", "1680803"]
+    # `saptune note verify`: compliant, the same on every node, no override (3A9890).
+    verifications:
+      - { note_id: "1771258", note_version: "6", parameter: LIMIT_@sapsys_hard_nofile, compliant: true, expected_value: "@sapsys hard nofile 1048576", actual_value: "@sapsys hard nofile 1048576" }
+      - { note_id: "2684254", note_version: "26", parameter: kernel.numa_balancing, compliant: true, expected_value: "0", actual_value: "0" }
+  os:
+    # A test-only password, never a real one (790926).
+    users:
+      hacluster: { uid: 90, gid: 90, description: heartbeat processes, home: /var/lib/heartbeat/cores/hacluster, shell: /bin/bash, password: barbecue-test-only }
+    groups:
+      haclient: { gid: 90, users: [hacluster] }
+  # 438525: /etc/hosts names every cluster node, the same on each node.
+  network:
+    hosts: []
+  sap:
+    # ABA3CA: the SAP host agent answers Ping.
+    hostctrl: { ping: SUCCESS, elapsed_usec: 543 }

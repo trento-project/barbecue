@@ -6,7 +6,9 @@
 use crate::actions::{self, ActionDef, ActionLibrary, Staged};
 use crate::identity::{authkey, landscape_id, machine_id};
 use crate::model::{After, Change, Patch, Rules, Scenario};
+use crate::render::{self, RenderContext};
 use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -19,7 +21,8 @@ impl Scenario {
     /// followed by `templates_dir/rules/*.yaml` in file name order; two rules with the same
     /// id there are an error. Library actions (`templates_dir/actions/library/*.yaml`) used
     /// by `actions.yaml` are expanded here. The salt for the generated identities defaults
-    /// to the scenario name.
+    /// to the scenario name. The baselines that `scenario.yaml` lists (`baselines: [kvm]`)
+    /// merge under the scenario's own values, see [`apply_baselines`].
     pub fn load(scenario_dir: &Path, templates_dir: &Path, salt: Option<&str>) -> Result<Scenario> {
         let mut model: Value = read_yaml(&scenario_dir.join("scenario.yaml"))?
             .context("scenario.yaml is missing or empty")?;
@@ -43,6 +46,7 @@ impl Scenario {
         let rules = merge_rules(library, own);
         rules.validate()?;
 
+        apply_baselines(&mut model, templates_dir)?;
         validate_sap_instances(&model)?;
         crate::agent::validate(&model)?;
         fill_identities(&mut model, salt.unwrap_or(&name))?;
@@ -236,6 +240,135 @@ fn merge_rules(library: Rules, own: Rules) -> Rules {
         files: merge_list(library.files, own.files, |r| &r.id),
         soap: merge_list(library.soap, own.soap, |r| &r.id),
         metadata: merge_list(library.metadata, own.metadata, |r| &r.id),
+    }
+}
+
+/// A model fragment with the best-practice values of one environment, in
+/// `templates_dir/baselines/<name>.yaml`: `host` merges into every host of the scenario,
+/// `cluster` into every cluster.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Baseline {
+    host: Option<Value>,
+    cluster: Option<Value>,
+}
+
+/// Merges the baselines that the model lists under `baselines`, then removes that list.
+///
+/// A baseline describes a cluster type or the provider of a cluster: its `host` fragment
+/// goes to each host that is a node of a cluster, its `cluster` fragment to each cluster.
+/// For each of them, the fragments merge in list order, a later one wins, and the scenario
+/// wins over all of them. Maps merge deeply, any other value replaces. Text values are
+/// templates, rendered for each host with `host` (the host as the scenario writes it),
+/// `cluster` and `model`, and for each cluster with `cluster` and `model`. A text that is a
+/// single expression keeps the type of its value.
+fn apply_baselines(model: &mut Value, templates_dir: &Path) -> Result<()> {
+    let Some(list) = model.as_object_mut().and_then(|m| m.remove("baselines")) else {
+        return Ok(());
+    };
+    let names: Vec<String> =
+        serde_json::from_value(list).context("`baselines` must be a list of names")?;
+    let mut baselines = Vec::new();
+    for name in names {
+        let safe = !name.starts_with('.')
+            && !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+        if !safe {
+            bail!("baseline {name:?}: a name has only letters, digits, `.`, `_` and `-`");
+        }
+        let path = templates_dir.join("baselines").join(format!("{name}.yaml"));
+        let baseline: Baseline = read_yaml(&path)
+            .with_context(|| format!("baseline {name:?}"))?
+            .with_context(|| format!("unknown baseline {name:?}: {} is missing", path.display()))?;
+        baselines.push((name, baseline));
+    }
+    if baselines.is_empty() {
+        return Ok(());
+    }
+    let env = render::environment()?;
+    let scenario = model.clone();
+    let counters = BTreeMap::new();
+    let nodes: Vec<&str> = scenario
+        .get("clusters")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c.get("nodes").and_then(Value::as_array))
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if let Some(hosts) = model.get_mut("hosts").and_then(Value::as_array_mut) {
+        for host in hosts.iter_mut() {
+            let label = host
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+                .to_string();
+            if !nodes.contains(&label.as_str()) {
+                continue;
+            }
+            let ctx = render::template_context(&RenderContext {
+                model: &scenario,
+                host,
+                args: &[],
+                counters: &counters,
+                extra: Value::Null,
+            });
+            let fragments = baselines.iter().filter_map(|(name, b)| {
+                b.host.as_ref().map(|fragment| {
+                    actions::render_tree(&env, fragment, &ctx)
+                        .with_context(|| format!("baseline {name:?}, host {label:?}"))
+                })
+            });
+            *host = layered(fragments, host.clone())?;
+        }
+    }
+    if let Some(clusters) = model.get_mut("clusters").and_then(Value::as_array_mut) {
+        for cluster in clusters.iter_mut() {
+            let label = cluster
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+                .to_string();
+            let ctx = render::cluster_context(&scenario, cluster);
+            let fragments = baselines.iter().filter_map(|(name, b)| {
+                b.cluster.as_ref().map(|fragment| {
+                    actions::render_tree(&env, fragment, &ctx)
+                        .with_context(|| format!("baseline {name:?}, cluster {label:?}"))
+                })
+            });
+            *cluster = layered(fragments, cluster.clone())?;
+        }
+    }
+    Ok(())
+}
+
+/// The fragments merged in order, then `top` merged over them.
+fn layered(fragments: impl Iterator<Item = Result<Value>>, top: Value) -> Result<Value> {
+    let mut merged = Value::Object(serde_json::Map::new());
+    for fragment in fragments {
+        merge_into(&mut merged, fragment?);
+    }
+    merge_into(&mut merged, top);
+    Ok(merged)
+}
+
+/// Deep merge: maps merge key by key, anything else replaces.
+fn merge_into(base: &mut Value, over: Value) {
+    match (base, over) {
+        (Value::Object(base), Value::Object(over)) => {
+            for (key, value) in over {
+                match base.get_mut(&key) {
+                    Some(slot) => merge_into(slot, value),
+                    None => {
+                        base.insert(key, value);
+                    }
+                }
+            }
+        }
+        (slot, over) => *slot = over,
     }
 }
 

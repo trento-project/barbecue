@@ -98,6 +98,8 @@ impl Stub {
                 path: path.into(),
                 content_b64: base64::engine::general_purpose::STANDARD.encode(content),
                 mode,
+                owner: None,
+                group: None,
             })
             .collect();
         let mut inner = self.inner.lock().unwrap();

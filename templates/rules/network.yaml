@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Name resolution of the host (`host.network`). `network.addresses` belongs to fakehost,
+# which adds the addresses inside the container.
+files:
+  # hosts@v1 (agent v3.2.0 gatherers/hostsfile.go) and the FQDN of host discovery
+  # (go-fqdn) read /etc/hosts. `host.network.hosts` is a list of {ip, names}, written first.
+  # The file also names every host of the model and the GCP metadata address, like the file
+  # that compose writes. Without `network.hosts`, the container keeps that compose file.
+  - id: etc-hosts
+    path: /etc/hosts
+    template: files/hosts.j2
+    when: host.network is defined and host.network.hosts is defined

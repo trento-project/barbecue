@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Flip of the saphostctrl gatherer (agent v3.2.0 gatherers/saphostctrl.go runs
+# `saphostctrl -function Ping`). The SAP host agent of node01 stops answering, and check
+# ABA3CA turns critical (the default severity).
+# Given the kvm and hana-scale-up baselines, the check passes. The patch changes the gathered
+# value, and the next execution reads it. Check IDs are quoted: YAML reads some as numbers.
+name: Checks flip saphostctrl
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  - cluster: { name: hana_cluster, type: hana_scale_up, provider: kvm, within: 120s }
+  - select_checks: { cluster: hana_cluster, checks: ["ABA3CA"] }
+  - start_checks: { cluster: hana_cluster }
+  - check_result: { cluster: hana_cluster, check: "ABA3CA", result: passing, within: 120s }
+when:
+  - patch:
+      - set: { path: "hosts[name=node01].sap.hostctrl.ping", value: FAILED }
+  - start_checks: { cluster: hana_cluster }
+then:
+  - check_result: { cluster: hana_cluster, check: "ABA3CA", result: critical, within: 120s }
+  - no_unmatched_calls: true

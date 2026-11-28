@@ -1,0 +1,15 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{% set i = host.sap.instances | selectattr("number", "equalto", extra.instance) | first %}
+<HACheckConfigResponse xmlns="urn:SAPControl">
+  <check>
+{% for c in i.ha_check_config %}
+    <item>
+      <state>{{ c.state }}</state>
+      <category>{{ c.category }}</category>
+      <description>{{ c.description | e }}</description>
+      <comment>{{ c.comment | default("") | e }}</comment>
+    </item>
+{% endfor %}
+  </check>
+</HACheckConfigResponse>

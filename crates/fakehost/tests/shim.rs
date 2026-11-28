@@ -213,6 +213,26 @@ fn install_shims_puts_rpm_at_usr_bin() {
     );
 }
 
+/// The sudoers, sysctl and fs_usage gatherers of agent v3.2.0 run these paths.
+#[test]
+fn install_shims_covers_the_sudo_sysctl_and_df_paths_of_the_gatherers() {
+    let root = tempfile::tempdir().unwrap();
+    let st = Command::new(env!("CARGO_BIN_EXE_fakehost"))
+        .args(["install-shims", "--dir"])
+        .arg(root.path())
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let me = std::path::Path::new(env!("CARGO_BIN_EXE_fakehost"))
+        .canonicalize()
+        .unwrap();
+    for path in ["usr/bin/sudo", "sbin/sysctl", "usr/bin/df"] {
+        let target =
+            std::fs::read_link(root.path().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert_eq!(target.canonicalize().unwrap(), me, "{path}");
+    }
+}
+
 #[test]
 fn install_shims_is_idempotent_and_keeps_real_binaries() {
     let root = tempfile::tempdir().unwrap();
