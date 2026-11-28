@@ -2,7 +2,7 @@
 {#- SPDX-License-Identifier: GPL-3.0-or-later -#}
 {# `sbd -d <device> list` of an imported cluster: one `<id>\t<name>\t<status>` line per slot of
    `sbd.devices[device=<device>].list`. #}
-{% set found = (cluster.sbd.devices or []) | selectattr("device", "equalto", args[1]) | list %}
+{% set found = ((cluster.sbd.devices | default([])) or []) | selectattr("device", "equalto", args[1]) | list %}
 {% if found %}
 {% for slot in found[0].list %}
 {{ slot.id }}	{{ slot.name }}	{{ slot.status }}

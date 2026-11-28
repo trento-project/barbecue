@@ -36,7 +36,7 @@ commands:
     args: { regex: '^-d \S+ dump$' }
     template: cluster/sbd_dump_imported.j2
     # internal/core/cluster/sbd.go: a device is healthy when `dump` exits 0.
-    exit_code_expr: '0 if (cluster.sbd.devices or []) | selectattr("device", "equalto", args[1]) | selectattr("status", "equalto", "healthy") | list | length > 0 else 1'
+    exit_code_expr: '0 if ((cluster.sbd.devices | default([])) or []) | selectattr("device", "equalto", args[1]) | selectattr("status", "equalto", "healthy") | list | length > 0 else 1'
   - id: sbd-list-imported
     when: *imported_sbd
     command: sbd

@@ -4,7 +4,7 @@
    parses, from `sbd.devices[device=<device>].dump`. A value that the dump lacks prints no
    line, and the agent reads "" or 0. #}
 {% set dev = args[1] %}
-{% set found = (cluster.sbd.devices or []) | selectattr("device", "equalto", dev) | list %}
+{% set found = ((cluster.sbd.devices | default([])) or []) | selectattr("device", "equalto", dev) | list %}
 {% if found %}
 {% set d = found[0].dump %}
 ==Dumping header on disk {{ dev }}

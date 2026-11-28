@@ -106,10 +106,157 @@ fn every_base_folder_has_a_fresh_import_under_scenarios_photofinish() {
     }
 }
 
+/// Calls for the command rules whose arguments are a prefix, a pattern or anything: each such
+/// rule without effects matches one of them (`every_rule_has_a_sample_call`). The user is the
+/// one that su gives for the SAP tools.
+const SAMPLE_CALLS: &[(&[&str], Option<&str>)] = &[
+    (&["dmidecode", "-s", "chassis-asset-tag"], None),
+    (&["systemd-detect-virt"], None),
+    (&["crm_mon", "-1"], None),
+    (&["crmadmin", "-qS", "node01"], None),
+    (&["sbd", "-d", "/dev/sdb", "dump"], None),
+    (&["sbd", "-d", "/dev/sdb", "list"], None),
+    (
+        &[
+            "rpm",
+            "-q",
+            "--qf",
+            "VERSION=%{VERSION}\nINSTALLTIME=%{INSTALLTIME}\n---\n",
+            "corosync",
+        ],
+        None,
+    ),
+    (&["crm", "resource", "refresh"], None),
+    (&["crm", "resource", "refresh", "rsc_ip_HN9_HDB09"], None),
+    (
+        &[
+            "crm",
+            "resource",
+            "meta",
+            "rsc_ip_HN9_HDB09",
+            "show",
+            "maintenance",
+        ],
+        None,
+    ),
+    (
+        &[
+            "crm",
+            "node",
+            "attribute",
+            "vmangi01",
+            "show",
+            "maintenance",
+        ],
+        None,
+    ),
+    (
+        &[
+            "sappfpar",
+            "SAPSYSTEMNAME",
+            "SAPGLOBALHOST",
+            "SAPFQDN",
+            "SAPDBHOST",
+            "dbs/hdb/dbname",
+            "dbs/hdb/schema",
+            "rdisp/msp/msserv",
+            "rdisp/msserv_internal",
+            "name=HA1",
+        ],
+        Some("ha1adm"),
+    ),
+    (
+        &[
+            "rpm",
+            "-q",
+            "--qf",
+            "VERSION=%{VERSION}\nINSTALLTIME=%{INSTALLTIME}\n---\n",
+            "saptune",
+        ],
+        None,
+    ),
+    (&["sudo", "-l", "-U", "hacluster"], None),
+    (&["df", "-k", "-P", "--"], None),
+    (&["df", "-k", "-P", "--", "/hana/data"], None),
+    (&["@systemd", "GetAll", "pacemaker.service"], None),
+    (&["saptune", "--format", "json", "status"], None),
+    (
+        &[
+            "saptune",
+            "--format",
+            "json",
+            "status",
+            "--non-compliance-check",
+        ],
+        None,
+    ),
+    (
+        &[
+            "python",
+            "/usr/sap/HN9/HDB09/exe/python_support/systemReplicationStatus.py",
+            "--sapcontrol=1",
+        ],
+        Some("hn9adm"),
+    ),
+    (
+        &[
+            "python",
+            "/usr/sap/HN9/HDB09/exe/python_support/landscapeHostConfiguration.py",
+            "--sapcontrol=1",
+        ],
+        Some("hn9adm"),
+    ),
+];
+
+fn matches_sample(rule: &barbecue_core::model::CommandRule, argv: &[&str]) -> bool {
+    let Some((command, args)) = argv.split_first() else {
+        return false;
+    };
+    let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+    rule.command == *command
+        && match &rule.args {
+            ArgMatch::Exact(exact) => *exact == args,
+            ArgMatch::Prefix(prefix) => args.starts_with(prefix),
+            ArgMatch::Regex(pattern) => regex::Regex::new(pattern)
+                .unwrap()
+                .is_match(&args.join(" ")),
+            ArgMatch::Any => true,
+        }
+}
+
+#[test]
+fn every_rule_has_a_sample_call() {
+    let scenario = barbecue_core::model::Scenario::load(
+        &scenario_dir("hana-scale-up-angi"),
+        &repo_root().join("templates"),
+        None,
+    )
+    .unwrap();
+    for rule in scenario
+        .rules
+        .commands
+        .iter()
+        .filter(|r| r.effects.is_empty())
+    {
+        if matches!(rule.args, ArgMatch::Exact(_)) {
+            continue;
+        }
+        assert!(
+            SAMPLE_CALLS
+                .iter()
+                .any(|(argv, _)| matches_sample(rule, argv)),
+            "rule {} ({}) has no sample call in SAMPLE_CALLS",
+            rule.id,
+            rule.command
+        );
+    }
+}
+
 /// Each scenario loads, and every rule renders for every host: the files, every command rule
-/// with exact arguments, every SOAP operation on every SAP instance, and the commands of the
-/// six discoveries (through the agent stand-in, which fails on any error). Rules with effects
-/// are operations, which change the model, and stay out.
+/// with exact arguments, the sample calls of the other command rules, every SOAP operation on
+/// every SAP instance, and the commands of the six discoveries (through the agent stand-in,
+/// which fails on any error). Rules with effects are operations, which change the model, and
+/// stay out.
 #[tokio::test]
 async fn every_scenario_renders_every_rule_for_every_host() {
     for dir in BASES {
@@ -152,6 +299,16 @@ async fn every_scenario_renders_every_rule_for_every_host() {
                 };
                 if let Err(e) = controller.exec(name, request).await {
                     panic!("{dir} {name} {argv:?} ({}): {e:?}", rule.id);
+                }
+            }
+            for (argv, user) in SAMPLE_CALLS {
+                let request = ExecRequest {
+                    argv: argv.iter().map(ToString::to_string).collect(),
+                    user: user.map(str::to_string),
+                    stdin: None,
+                };
+                if let Err(e) = controller.exec(name, request).await {
+                    panic!("{dir} {name} {argv:?}: {e:?}");
                 }
             }
             for number in &host.sap_instances {
