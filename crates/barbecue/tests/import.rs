@@ -720,3 +720,25 @@ async fn an_imported_host_answers_solution_applied_from_its_raw_status() {
         json!([{"Solution ID": "NETWEAVER", "applied partially": false}])
     );
 }
+
+/// fakehost puts every model address on eth0. The kernel lists a second address of a subnet
+/// (a secondary) after the primary addresses, so the fixture order of trento-vmnetweaver01
+/// (192.168.1.30 and .31 on one interface, then docker0) cannot come back.
+#[test]
+fn an_address_order_that_the_kernel_changes_is_listed() {
+    let imported = import::import_dir(&photofinish("single-hana-single-app"), None).unwrap();
+    assert!(
+        imported
+            .scenario
+            .contains("# - trento-vmnetweaver01 host_discovery $.ip_addresses:"),
+        "{}",
+        imported.scenario
+    );
+    assert!(
+        !imported
+            .scenario
+            .contains("trento-hana01 host_discovery $.ip_addresses"),
+        "{}",
+        imported.scenario
+    );
+}

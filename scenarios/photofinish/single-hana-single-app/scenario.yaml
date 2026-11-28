@@ -15,6 +15,11 @@
 # - sap_system_discovery $[*].Id of an application: the MD5 of the sappfpar output. sappfpar
 #  prints the eight profile values of DEFAULT.PFL; the Ids that it does not give are listed
 #  below.
+#
+# Not reproducible, so the round-trip shows these differences:
+# - trento-vmnetweaver01 host_discovery $.ip_addresses: fakehost puts every address on eth0,
+#  where the kernel lists an address of a subnet that has one already (a secondary) after the
+#  others, and the IPv6 addresses after the IPv4 ones; the fixture host had more interfaces
 
 name: single-hana-single-app
 hosts:

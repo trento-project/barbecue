@@ -117,20 +117,42 @@ fn btime(stat: &str) -> i64 {
         .unwrap()
 }
 
-/// internal/discovery/host.go getNetworksData, over the assumed kernel order.
+/// The IPv4 network of an address, for the secondary rule of the kernel.
+fn network_of(ip: &str, prefix: u8) -> u32 {
+    let bits = u32::from(ip.parse::<std::net::Ipv4Addr>().unwrap());
+    if prefix == 0 {
+        0
+    } else {
+        bits & (u32::MAX << (32 - u32::from(prefix)))
+    }
+}
+
+/// internal/discovery/host.go getNetworksData over the kernel order of one interface (seen
+/// live in docs/evidence/import-phase2b.md): `lo`, then eth0 with the compose address and
+/// the model addresses in model order, where an IPv4 address whose subnet and prefix length
+/// an earlier one has (a secondary) comes after the others, then the IPv6 addresses.
 fn addresses(stack_ip: &str, model: &[String]) -> (Vec<String>, Vec<u8>) {
     let mut v4 = vec![(stack_ip.to_string(), 24u8)];
+    let mut secondaries = Vec::new();
     let mut v6 = Vec::new();
     for entry in model {
         let (ip, prefix) = entry.split_once('/').unwrap();
         let parsed: IpAddr = ip.parse().unwrap();
-        let item = (parsed.to_string(), prefix.parse().unwrap());
+        let item: (String, u8) = (parsed.to_string(), prefix.parse().unwrap());
         if parsed.is_ipv4() {
-            v4.push(item);
+            let secondary = v4.iter().any(|(p, len)| {
+                *len == item.1 && network_of(p, *len) == network_of(&item.0, item.1)
+            });
+            if secondary {
+                secondaries.push(item);
+            } else {
+                v4.push(item);
+            }
         } else {
             v6.push(item);
         }
     }
+    v4.extend(secondaries);
     let all: Vec<(String, u8)> = [("127.0.0.1".to_string(), 8), ("::1".to_string(), 128)]
         .into_iter()
         .chain(v4)

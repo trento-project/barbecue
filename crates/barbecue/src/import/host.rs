@@ -50,6 +50,16 @@ pub fn host_discovery(payload: &Value) -> Result<Mapped> {
         host.insert("os".into(), json!({ "release": os_release(version) }));
     }
     host.insert("network".into(), network(payload, hostname));
+    let addresses = kept_addresses(payload);
+    if kernel_order(&addresses) != addresses {
+        notes.push(Note {
+            path: "$.ip_addresses".into(),
+            reason: "fakehost puts every address on eth0, where the kernel lists an address \
+                     of a subnet that has one already (a secondary) after the others, and the \
+                     IPv6 addresses after the IPv4 ones; the fixture host had more interfaces"
+                .into(),
+        });
+    }
     if let Some(arch) = payload.get("arch").and_then(Value::as_str)
         && arch != STACK_ARCH
     {
@@ -153,7 +163,9 @@ pub(crate) fn dropped(ip: Option<IpAddr>) -> bool {
     }
 }
 
-fn network(payload: &Value, hostname: &str) -> Value {
+/// The addresses of the payload that the round-trip compares, with their prefix lengths, in
+/// payload order: no loopback, link-local or invalid entry (see `dropped`).
+fn kept_addresses(payload: &Value) -> Vec<(IpAddr, u8)> {
     let ips = payload.get("ip_addresses").and_then(Value::as_array);
     let netmasks = payload.get("netmasks").and_then(Value::as_array);
     let mut addresses: Vec<(IpAddr, u8)> = Vec::new();
@@ -175,6 +187,45 @@ fn network(payload: &Value, hostname: &str) -> Value {
             .unwrap_or(max);
         addresses.push((ip, prefix));
     }
+    addresses
+}
+
+/// The order in which the agent lists addresses that fakehost adds to one interface in this
+/// order: the kernel lists an IPv4 address whose subnet and prefix length an earlier one has
+/// (a secondary) after the others, and Go lists the IPv4 addresses before the IPv6 ones.
+pub(crate) fn kernel_order(addresses: &[(IpAddr, u8)]) -> Vec<(IpAddr, u8)> {
+    let network = |ip: &IpAddr, prefix: u8| match ip {
+        IpAddr::V4(v4) => {
+            let bits = u32::from(*v4);
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u32::MAX << (32 - u32::from(prefix))
+            };
+            Some(bits & mask)
+        }
+        IpAddr::V6(_) => None,
+    };
+    let mut primaries: Vec<(IpAddr, u8)> = Vec::new();
+    let mut secondaries = Vec::new();
+    let mut v6 = Vec::new();
+    for (ip, prefix) in addresses {
+        if ip.is_ipv6() {
+            v6.push((*ip, *prefix));
+        } else if primaries
+            .iter()
+            .any(|(p, len)| len == prefix && network(p, *len) == network(ip, *prefix))
+        {
+            secondaries.push((*ip, *prefix));
+        } else {
+            primaries.push((*ip, *prefix));
+        }
+    }
+    primaries.into_iter().chain(secondaries).chain(v6).collect()
+}
+
+fn network(payload: &Value, hostname: &str) -> Value {
+    let addresses = kept_addresses(payload);
     let entry_ip = addresses
         .iter()
         .find(|(ip, _)| ip.is_ipv4())
