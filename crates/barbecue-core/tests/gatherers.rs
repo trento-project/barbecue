@@ -1482,3 +1482,45 @@ fn a_hana_instance_answers_the_ha_web_methods_with_a_fault() {
         }
     }
 }
+
+/// An application server instance without an HA connector (no `service/halib`) answers the
+/// HA web methods like a HANA instance: with a SOAP fault. vmnwdev03 (D01) and vmnwdev04
+/// (D02) of aws-landscape are in no cluster, so no baseline gives them HA data.
+#[test]
+fn an_imported_instance_without_ha_data_answers_the_ha_web_methods_with_a_fault() {
+    let f = Fixture::imported("aws-landscape");
+    for (host, instance) in [("vmnwdev03", "01"), ("vmnwdev04", "02")] {
+        for (operation, id) in [
+            ("HACheckConfig", "ha-check-config-no-ha"),
+            ("HAGetFailoverConfig", "ha-get-failover-config-no-ha"),
+        ] {
+            let (rule, text) = f
+                .soap_fault(host, instance, operation)
+                .unwrap_or_else(|| panic!("{host} {operation}: no fault rule"));
+            assert_eq!(rule, id, "{host} {operation}");
+            assert!(text.contains(instance), "{text}");
+        }
+    }
+    // The ASCS instance of a cluster node still answers with the HA data of its baseline.
+    assert!(f.soap("vmnwdev01", "00", "HACheckConfig").is_some());
+    // A number without an instance stays without a rule: no socket answers there.
+    assert!(f.soap_fault("vmnwdev03", "77", "HACheckConfig").is_none());
+}
+
+/// sudo on an ASCS/ERS node: the sudoers gatherer asks for each <sid>adm, and the node has no
+/// sudoers entries for it, so sudo says that the user may not run sudo.
+#[test]
+fn an_imported_ascs_node_answers_sudo_for_its_sid_user() {
+    let f = Fixture::imported("aws-landscape");
+    for host in ["vmnwdev01", "vmnwdev02"] {
+        let answer = f.run(host, &["/usr/bin/sudo", "-l", "-U", "nwdadm"]);
+        assert_eq!(answer.rule, "sudo-list", "{host}");
+        assert!(
+            answer
+                .stdout
+                .contains("User nwdadm is not allowed to run sudo"),
+            "{host}: {}",
+            answer.stdout
+        );
+    }
+}

@@ -97,3 +97,14 @@ soap:
     when: *hana_instance
     operation: HAGetFailoverConfig
     fault: "barbecue: the HANA instance {{ extra.instance }} has no HA interface (no service/halib)"
+  # Any other imported instance without HA data, for example an application server outside
+  # every cluster: like a HANA instance, its sapstartsrv has no HA connector and answers the
+  # HA web methods with a SOAP fault. The rules above answer the instances with HA data.
+  - id: ha-check-config-no-ha
+    when: &imported_instance 'host.sap is defined and host.sap.systems is defined and host.sap.systems | sum(attribute="instances", start=[]) | selectattr("name", "endingwith", extra.instance) | list | length > 0'
+    operation: HACheckConfig
+    fault: "barbecue: the instance {{ extra.instance }} has no HA interface (no service/halib)"
+  - id: ha-get-failover-config-no-ha
+    when: *imported_instance
+    operation: HAGetFailoverConfig
+    fault: "barbecue: the instance {{ extra.instance }} has no HA interface (no service/halib)"

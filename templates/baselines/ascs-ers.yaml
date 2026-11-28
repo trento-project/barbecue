@@ -37,6 +37,8 @@ host:
       sapsys: { gid: 79, users: [] }
       sapinst: { gid: 1001, users: [root] }
       haclient: { gid: 90, users: [hacluster] }
+    # No sudoers entries: sudo says that <sid>adm may not run sudo (sudoers@v1 asks for it).
+    sudoers: {}
     # E090D8: /usr/sap is local, /sapmnt is the shared NFS file system.
     fstab:
       - { device: /dev/vda2, mount_point: /, fs_type: btrfs, options: [defaults], backup: 0, check_order: 0 }
