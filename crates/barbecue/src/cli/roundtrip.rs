@@ -90,7 +90,13 @@ pub async fn run(args: RoundtripArgs) -> Result<i32> {
     };
     let controller = stack.controller()?;
     let hosts = controller.hosts().await?;
-    let mapping = roundtrip::map_types_to_hosts(&fixtures, &hosts, &args.types)?;
+    // An agent that no fake host runs: ids.yaml lists its payloads as absent by agent ID.
+    let present = expectations.present(&fixtures);
+    let mapping = if present.is_empty() {
+        Vec::new()
+    } else {
+        roundtrip::map_types_to_hosts(&present, &hosts, &args.types)?
+    };
     let wanted = roundtrip::wanted_expecting(&mapping, &expectations);
 
     progress(format!(

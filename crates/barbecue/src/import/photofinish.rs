@@ -566,13 +566,31 @@ pub fn generate(
         ));
     }
 
-    for (name, reason) in NOT_VISIBLE {
-        catalog
+    for hidden in NOT_VISIBLE {
+        let entry = catalog
             .entries
-            .get_mut(*name)
-            .with_context(|| format!("no entry {name}"))?
-            .notes
-            .push((*reason).to_string());
+            .get_mut(hidden.entry)
+            .with_context(|| format!("no entry {}", hidden.entry))?;
+        entry.notes.push(hidden.reason.to_string());
+        // ids.yaml lists the difference of the entry with this reason.
+        for base_name in &entry.bases {
+            let base = bases.get_mut(base_name).context("a base")?;
+            let list = base.entries.entry(hidden.entry.to_string()).or_default();
+            list.retain(|e| {
+                !(e.host == hidden.host
+                    && e.discovery_type == hidden.discovery_type
+                    && e.path.as_deref() == Some(hidden.path))
+            });
+            list.push(Expected {
+                host: hidden.host.to_string(),
+                discovery_type: hidden.discovery_type.to_string(),
+                path: Some(hidden.path.to_string()),
+                absent: false,
+                value: None,
+                reason: format!("not reproduced: {}", hidden.reason),
+            });
+            list.sort();
+        }
     }
 
     // Agent stop and start for every host, before the entries.
@@ -748,12 +766,33 @@ fn file_entry(
     let primary = primary_base(&files, bases);
     let Some(primary) = primary else {
         let agents: BTreeSet<&str> = files.iter().map(|(_, f)| f.agent_id.as_str()).collect();
-        entry.not_reproducible = Some(format!(
+        let reason = format!(
             "no landscape holds a host of agent {}: a fake host needs the host payload of its \
              agent, and the real agent would send it, so web would show a host that photofinish \
              never registers",
             agents.into_iter().collect::<Vec<_>>().join(", ")
-        ));
+        );
+        // The landscapes that web's e2e tests load it on list its payloads as absent, by
+        // agent ID, so the round-trip of the entry passes with the reason.
+        let mut on = vec![PREFERRED_BASE.to_string()];
+        on.extend(containers.get(PREFERRED_BASE).cloned().unwrap_or_default());
+        for base_name in on {
+            if let Some(base) = bases.get_mut(&base_name) {
+                let absent = files
+                    .iter()
+                    .map(|(_, f)| Expected {
+                        host: f.agent_id.clone(),
+                        discovery_type: f.discovery_type.clone(),
+                        path: None,
+                        absent: true,
+                        value: None,
+                        reason: format!("not reproduced: {reason}"),
+                    })
+                    .collect();
+                base.entries.insert(name.to_string(), absent);
+            }
+        }
+        entry.not_reproducible = Some(reason);
         entry.notes = notes;
         return Ok(entry);
     };
@@ -1511,14 +1550,26 @@ const TRANSITIONS: &[(&str, &str)] = &[
 
 /// Entries whose action changes a value that agent 3.2.0 does not report, so web shows no
 /// change: no transition spec proves them. The catalog gives the reason in `notes`.
-const NOT_VISIBLE: &[(&str, &str)] = &[(
-    "cluster-sbd-unhealthy",
-    "agent 3.2.0 does not report the change: the unhealthy device \
+const NOT_VISIBLE: &[NotVisible] = &[NotVisible {
+    entry: "cluster-sbd-unhealthy",
+    host: "vmhdbprd01",
+    discovery_type: "ha_cluster_discovery",
+    path: "$.SBD.Devices[1]",
+    reason: "agent 3.2.0 does not report the change: the unhealthy device \
      /dev/disk/by-id/scsi-SLIO-ORG_IBLOCK_8d286026-c3a6-4404-90ac-f2549b912345 is a device that \
      the fixtures add by hand, it is not in SBD_DEVICE, and the agent asks sbd only for the \
      devices of SBD_DEVICE (internal/core/cluster/sbd.go). Web keeps the SBD of the cluster \
      healthy, so cluster-sbd-unhealthy to cluster-sbd-healthy is no transition here",
-)];
+}];
+
+/// An entry whose change agent 3.2.0 does not report, and the payload path where it shows.
+struct NotVisible {
+    entry: &'static str,
+    host: &'static str,
+    discovery_type: &'static str,
+    path: &'static str,
+    reason: &'static str,
+}
 
 /// Writes the scenario folders, the catalog and the specs. The specs folders lose the spec
 /// files that the import does not write any more.

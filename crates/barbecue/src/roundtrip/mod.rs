@@ -701,7 +701,13 @@ pub fn compare_expecting(
     collected: &[CollectedPayload],
     expectations: &Expectations,
 ) -> Result<Report> {
-    let mapping = map_types_to_hosts(fixtures, hosts, types)?;
+    // The payloads of an agent that no fake host runs are absent by agent ID.
+    let present = expectations.present(fixtures);
+    let mapping = if present.is_empty() {
+        Vec::new()
+    } else {
+        map_types_to_hosts(&present, hosts, types)?
+    };
     // The ID rules give way to the map: the fixture IDs at their paths become the IDs of the
     // fake hosts.
     let mapped: Vec<PathRule> = if expectations.payload_ids.is_empty() {
@@ -719,7 +725,19 @@ pub fn compare_expecting(
         };
         &mapped_rules
     };
-    let mut payloads = Vec::new();
+    let mut payloads: Vec<PayloadReport> = fixtures
+        .iter()
+        .filter(|f| expectations.absent(&f.agent_id, &f.discovery_type))
+        .map(|f| PayloadReport {
+            host: f.agent_id.clone(),
+            discovery_type: f.discovery_type.clone(),
+            fixture_agent_id: f.agent_id.clone(),
+            fixture_file: f.file.clone(),
+            differences: Vec::new(),
+            expected: Vec::new(),
+            absent: true,
+        })
+        .collect();
     for (host, fixture) in mapping {
         if expectations.absent(&host, &fixture.discovery_type) {
             payloads.push(PayloadReport {

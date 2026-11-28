@@ -186,6 +186,16 @@ impl Expectations {
         Expectations::from_ids(&Ids::load(path)?, entry)
     }
 
+    /// `fixtures` without the payloads of agents that no fake host runs, which ids.yaml
+    /// lists as absent by agent ID (`host` is the fixture agent ID): no host can send them.
+    pub fn present(&self, fixtures: &[super::Fixture]) -> Vec<super::Fixture> {
+        fixtures
+            .iter()
+            .filter(|f| !self.absent(&f.agent_id, &f.discovery_type))
+            .cloned()
+            .collect()
+    }
+
     /// Whether the agent never sends the payload of `discovery_type` from `host`.
     pub fn absent(&self, host: &str, discovery_type: &str) -> bool {
         self.expected

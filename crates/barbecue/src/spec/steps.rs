@@ -758,7 +758,13 @@ async fn payloads_match(
         Some(ids) => roundtrip::Expectations::load(ids, source.entry).map_err(broken)?,
         None => roundtrip::Expectations::default(),
     };
-    let mapping = roundtrip::map_types_to_hosts(&fixtures, &scope.hosts, types).map_err(broken)?;
+    // An agent that no fake host runs: ids.yaml lists its payloads as absent by agent ID.
+    let present = expectations.present(&fixtures);
+    let mapping = if present.is_empty() {
+        Vec::new()
+    } else {
+        roundtrip::map_types_to_hosts(&present, &scope.hosts, types).map_err(broken)?
+    };
     let collected = io(env.controller.collected().await)?;
     let missing = roundtrip::missing(
         &roundtrip::wanted_expecting(&mapping, &expectations),

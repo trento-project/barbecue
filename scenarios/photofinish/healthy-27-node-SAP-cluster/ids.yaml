@@ -227,7 +227,7 @@ entries:
   - host: vmhdbprd01
     discovery_type: ha_cluster_discovery
     path: $.SBD.Devices[1]
-    reason: device /dev/disk/by-id/scsi-SLIO-ORG_IBLOCK_8d286026-c3a6-4404-90ac-f2549b912345 is not in SBD_DEVICE, and the agent asks only for the devices of SBD_DEVICE (internal/core/cluster/sbd.go)
+    reason: 'not reproduced: agent 3.2.0 does not report the change: the unhealthy device /dev/disk/by-id/scsi-SLIO-ORG_IBLOCK_8d286026-c3a6-4404-90ac-f2549b912345 is a device that the fixtures add by hand, it is not in SBD_DEVICE, and the agent asks sbd only for the devices of SBD_DEVICE (internal/core/cluster/sbd.go). Web keeps the SBD of the cluster healthy, so cluster-sbd-unhealthy to cluster-sbd-healthy is no transition here'
   cluster-state-idle:
   - host: vmhdbprd01
     discovery_type: ha_cluster_discovery
@@ -325,6 +325,11 @@ entries:
     reason: the agent reports the container hostname (sapinstance.go)
   sap-system-detail-RED: []
   sap-system-detail-YELLOW: []
+  sap-systems-overview-DAA:
+  - host: 2ace860d-38e9-55f4-b051-faf4336e71d6
+    discovery_type: sap_system_discovery
+    absent: true
+    reason: 'not reproduced: no landscape holds a host of agent 2ace860d-38e9-55f4-b051-faf4336e71d6: a fake host needs the host payload of its agent, and the real agent would send it, so web would show a host that photofinish never registers'
   sap-systems-overview-GRAY: []
   sap-systems-overview-GREEN: []
   sap-systems-overview-HDD-10-absent: []
