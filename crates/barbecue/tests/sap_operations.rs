@@ -514,7 +514,11 @@ async fn a_database_stop_on_one_site_leaves_the_other_site_running() {
     assert_eq!(srstate["online"], "false");
     assert_eq!(srstate["mode"], "sync");
     assert!(
-        srstate.as_object().unwrap().keys().all(|k| !k.starts_with("siteTier")),
+        srstate
+            .as_object()
+            .unwrap()
+            .keys()
+            .all(|k| !k.starts_with("siteTier")),
         "{srstate}"
     );
     assert_eq!(web_status(&discover(&c, "vmangi01").await["HDB09"]), GREEN);
