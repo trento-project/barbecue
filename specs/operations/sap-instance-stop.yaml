@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Operations phase 2: stop the ABAP instance D01 of HA1 through web (sapinstancestop@v1) on the
+# imported landscape single-hana-single-app (no cluster). Web 3.2.0
+# Trento.Operations.ApplicationInstancePolicy stops an instance that is not the message server
+# freely. `Stop` turns D01 YELLOW on the next GetProcessList of the host, then GRAY on the one
+# after, so the operator's polls find every process GRAY. The next SAP discovery reports D01
+# gray in its sapcontrol answers and its sapcontrol file. ASCS00 keeps running.
+#
+# Run it on a stack of this scenario:
+#   barbecue up --with-server --scenario scenarios/photofinish/single-hana-single-app --templates templates
+name: Operations SAP instance stop
+scenario: single-hana-single-app
+# Fixture identities: web finds the database of an application instance by the database
+# host address and the tenant, and takes one match. Salted runs repeat the fixture
+# addresses on new hosts, so from the second run on two databases match.
+identities: fixed
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  # The baseline after the reset. The last run left D01 stopped.
+  - sap_system:
+      sid: HA1
+      application_instances: { contains: { instance_number: "01", status: green } }
+      within: 120s
+when:
+  - request_operation:
+      operation: sap_instance_stop
+      target: { sap_system: HA1, host: trento-vmnetweaver01, instance_number: "01" }
+then:
+  - operation:
+      target: { sap_system: HA1, host: trento-vmnetweaver01, instance_number: "01" }
+      result: updated
+      within: 180s
+  - sap_system:
+      sid: HA1
+      application_instances: { contains: { instance_number: "01", status: gray, health: unknown } }
+      within: 60s
+  - sap_system:
+      sid: HA1
+      application_instances: { contains: { instance_number: "00", status: green } }
+  - agent_called: { host: trento-vmnetweaver01, soap: Stop, instance: "01" }
+  - no_unmatched_calls: true

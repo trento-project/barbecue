@@ -266,8 +266,11 @@ pub async fn sap_system_discovery(c: &Controller, host: &str) -> Value {
             ) else {
                 continue;
             };
-            // enrichCurrentInstance: the sapcontrol folder must exist.
-            let control_files: Vec<(&String, &Vec<u8>)> = files
+            // enrichCurrentInstance: the sapcontrol folder must exist. The agent reads it after
+            // the three SOAP calls (sapcontrol.go NewSAPControl), so read it again: an effect of
+            // those calls can rename the file of the instance.
+            let now = raw_files(c, host).await;
+            let control_files: Vec<(&String, &Vec<u8>)> = now
                 .iter()
                 .filter(|(p, _)| p.starts_with(&sapcontrol_dir))
                 .collect();

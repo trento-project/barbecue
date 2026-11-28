@@ -112,13 +112,40 @@ pub enum Matcher {
 
 pub type Fields = BTreeMap<String, Matcher>;
 
-/// What an operation runs on: `{ cluster }`, `{ host }`, or `{ cluster, host }` for one host
-/// of a cluster (pacemaker enable and disable, cluster start and stop of a host).
+/// What an operation runs on: `{ cluster }`, `{ host }`, `{ cluster, host }` for one host of a
+/// cluster (pacemaker enable and disable, cluster start and stop of a host), `{ sap_system }`
+/// (by SID), `{ sap_system, host, instance_number }` for one instance of it, or `{ database }`
+/// (by SID). The runner finds the web ID of a SAP system or a database by its SID and an
+/// instance on this spec's hosts.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
     Cluster(String),
     Host(String),
-    ClusterHost { cluster: String, host: String },
+    ClusterHost {
+        cluster: String,
+        host: String,
+    },
+    SapSystem(String),
+    SapInstance {
+        sap_system: String,
+        host: String,
+        instance_number: String,
+    },
+    Database(String),
+}
+
+/// What `agent_called` looks for: a command with words in its arguments, or a SAPControl SOAP
+/// operation, on one SAP instance number or any.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CallPattern {
+    Command {
+        command: String,
+        args_contain: Vec<String>,
+    },
+    Soap {
+        operation: String,
+        instance: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -136,6 +163,10 @@ pub enum Step {
         fields: Fields,
     },
     Database {
+        sid: String,
+        fields: Fields,
+    },
+    SapSystem {
         sid: String,
         fields: Fields,
     },
@@ -170,8 +201,7 @@ pub enum Step {
     /// cluster operation.
     AgentCalled {
         host: Option<String>,
-        command: String,
-        args_contain: Vec<String>,
+        call: CallPattern,
     },
     NoUnmatchedCalls(bool),
     /// Deregisters a host of the spec in web: `DELETE /api/v1/hosts/<id>`. Web 3.2.0 takes
@@ -203,6 +233,7 @@ impl Step {
                 | Step::Host { .. }
                 | Step::Cluster { .. }
                 | Step::Database { .. }
+                | Step::SapSystem { .. }
                 | Step::SelectChecks { .. }
                 | Step::StartChecks { .. }
                 | Step::CheckResult { .. }
@@ -399,6 +430,7 @@ fn parse_step(phase: Phase, value: &Value) -> Result<PlannedStep> {
             | "host"
             | "cluster"
             | "database"
+            | "sap_system"
             | "check_result"
             | "execution"
             | "operation"
@@ -494,17 +526,41 @@ struct ExecutionBody {
 struct TargetBody {
     cluster: Option<String>,
     host: Option<String>,
+    sap_system: Option<String>,
+    instance_number: Option<String>,
+    database: Option<String>,
 }
 
 impl TryFrom<TargetBody> for Target {
     type Error = String;
 
     fn try_from(t: TargetBody) -> Result<Target, String> {
-        match (t.cluster, t.host) {
-            (Some(c), None) => Ok(Target::Cluster(c)),
-            (None, Some(h)) => Ok(Target::Host(h)),
-            (Some(cluster), Some(host)) => Ok(Target::ClusterHost { cluster, host }),
-            (None, None) => Err("target needs `cluster`, `host`, or both".into()),
+        match (
+            t.cluster,
+            t.host,
+            t.sap_system,
+            t.instance_number,
+            t.database,
+        ) {
+            (Some(c), None, None, None, None) => Ok(Target::Cluster(c)),
+            (None, Some(h), None, None, None) => Ok(Target::Host(h)),
+            (Some(cluster), Some(host), None, None, None) => {
+                Ok(Target::ClusterHost { cluster, host })
+            }
+            (None, None, Some(sid), None, None) => Ok(Target::SapSystem(sid)),
+            (None, Some(host), Some(sap_system), Some(instance_number), None) => {
+                Ok(Target::SapInstance {
+                    sap_system,
+                    host,
+                    instance_number,
+                })
+            }
+            (None, None, None, None, Some(sid)) => Ok(Target::Database(sid)),
+            _ => Err(
+                "target needs `cluster`, `host`, both, `sap_system` (with `host` and \
+                 `instance_number` for one instance), or `database`"
+                    .into(),
+            ),
         }
     }
 }
@@ -554,9 +610,11 @@ struct PayloadsMatchBody {
 #[serde(deny_unknown_fields)]
 struct AgentCalledBody {
     host: Option<String>,
-    command: String,
+    command: Option<String>,
     #[serde(default)]
     args_contain: Vec<String>,
+    soap: Option<String>,
+    instance: Option<String>,
 }
 
 fn parse_body(key: &str, value: Value) -> Result<Step> {
@@ -579,6 +637,10 @@ fn parse_body(key: &str, value: Value) -> Result<Step> {
         "database" => {
             let (sid, fields) = named_fields(value, "sid")?;
             Step::Database { sid, fields }
+        }
+        "sap_system" => {
+            let (sid, fields) = named_fields(value, "sid")?;
+            Step::SapSystem { sid, fields }
         }
         "act" => Step::Act(body(value)?),
         "patch" => Step::Patch(body(value)?),
@@ -631,11 +693,20 @@ fn parse_body(key: &str, value: Value) -> Result<Step> {
         }
         "agent_called" => {
             let b: AgentCalledBody = body(value)?;
-            Step::AgentCalled {
-                host: b.host,
-                command: b.command,
-                args_contain: b.args_contain,
-            }
+            let call = match (b.command, b.soap) {
+                (Some(command), None) if b.instance.is_none() => CallPattern::Command {
+                    command,
+                    args_contain: b.args_contain,
+                },
+                (None, Some(operation)) if b.args_contain.is_empty() => CallPattern::Soap {
+                    operation,
+                    instance: b.instance,
+                },
+                _ => {
+                    bail!("give either `command` (with `args_contain`) or `soap` (with `instance`)")
+                }
+            };
+            Step::AgentCalled { host: b.host, call }
         }
         "no_unmatched_calls" => Step::NoUnmatchedCalls(body(value)?),
         "deregister_host" => Step::DeregisterHost(body(value)?),
@@ -663,14 +734,15 @@ fn parse_body(key: &str, value: Value) -> Result<Step> {
             }
         }
         other => bail!(
-            "unknown step `{other}`; known steps: hosts_registered, host, cluster, database, act, patch, \
-             select_checks, start_checks, check_result, execution, request_operation, operation, \
+            "unknown step `{other}`; known steps: hosts_registered, host, cluster, database, sap_system, \
+             act, patch, select_checks, start_checks, check_result, execution, request_operation, operation, \
              agent_called, no_unmatched_calls, deregister_host, host_deregistered, payloads_match"
         ),
     })
 }
 
-/// `{ <key>: <name>, <field>: <matcher>... }` for `host`, `cluster` and `database`.
+/// `{ <key>: <name>, <field>: <matcher>... }` for `host`, `cluster`, `database` and
+/// `sap_system`.
 fn named_fields(value: Value, key: &str) -> Result<(String, Fields)> {
     let Value::Object(mut map) = value else {
         bail!("expected a map with `{key}` and the fields to check");

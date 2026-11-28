@@ -1,5 +1,7 @@
-{#- SPDX-FileCopyrightText: SUSE LLC -#}
-{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
 {# /etc/group of the model: name:x:gid:members. fakehost puts these lines over the image's
    own groups. #}
 {% for name, g in host.os.groups | items %}

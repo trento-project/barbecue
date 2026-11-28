@@ -1,5 +1,7 @@
-{#- SPDX-FileCopyrightText: SUSE LLC -#}
-{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
 {# `@systemd ListUnits`: one record per unit of `host.units`, as Manager.ListUnits answers.
    hostreboot@v1 looks for an active shutdown.timer or reboot.timer. #}
 {% for name, u in host.units | default({}) | dictsort %}

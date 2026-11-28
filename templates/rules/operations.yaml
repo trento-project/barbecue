@@ -33,6 +33,24 @@
 # the file rule below writes while `host.shutdown` is set. The library action host-reboot
 # then takes the host down and up again.
 #
+# sapinstancestart@v1 and sapinstancestop@v1 (sapinstancestart_v1.go, sapinstancestop_v1.go)
+# send Start or Stop to the SAPControl socket of one instance and poll GetProcessList until
+# every process is GREEN or GRAY. sapsystemstart@v1 and sapsystemstop@v1 (also web's database
+# start and stop) send StartSystem or StopSystem with an option and poll GetSystemInstanceList
+# until every item whose features contain the option's filter has the state (ALL: every item,
+# ABAP, J2EE, SCS: MESSAGESERVER, ENQREP). The SOAP rules below answer these on imported
+# instances (`host.sap.systems`) only. Each one adds a command for the library action
+# sap-control-command: Start and Stop select the instance (the key `<hostname>/<nr>` of its
+# current item), StartSystem and StopSystem the items of the instance's GetSystemInstanceList
+# that the option selects. A HANA site lists only its own hosts, so a database start or stop
+# changes one site. An option that the agent never sends gets the SOAP fault. The cluster
+# trees stay as they are: web allows these operations on an instance that runs as a cluster
+# resource only while the cluster or the resource is not managed (web 3.2.0
+# application_instance_policy.ex, database_instance_policy.ex). Trento's own maintenance
+# operation sets maintenance, and Pacemaker pauses the monitors in maintenance, so it does not
+# see the change. A resource that is only unmanaged (is-managed=false) keeps its monitors; that
+# case is not modelled.
+#
 # saptuneapplysolution@v1 and saptunechangesolution@v1 (internal/core/saptune/saptune.go)
 # read the applied solution before and after the change (VERIFY). The solution is the last
 # argument, so any solution works. The revert and the change back are the rollbacks of the
@@ -189,3 +207,54 @@ files:
     path: /run/systemd/shutdown/scheduled
     template: files/systemd_shutdown_scheduled.j2
     when: host.shutdown is defined and host.shutdown is not none
+
+soap:
+  - id: sap-start-imported
+    when: &sap_instance_imported host.sap is defined and host.sap.systems is defined and host.sap.systems | sum(attribute="instances", start=[]) | selectattr("name", "endingwith", extra.instance) | list | length > 0
+    operation: Start
+    template: soap/control_response.xml.j2
+    effects:
+      - use: sap-control-command
+        with:
+          id: &sap_command_id "{{ (at(model, 'sap_control.seq') or 0) + 1 }}"
+          sid: &sap_instance_sid "{% for s in host.sap.systems %}{% for i in s.instances if i.name[-2:] == extra.instance %}{{ s.sid }}{% endfor %}{% endfor %}"
+          select: &sap_instance_select "{% for s in host.sap.systems %}{% for i in s.instances if i.name[-2:] == extra.instance %}{% for x in i.system_instances | default([]) if x.currentInstance is defined and x.currentInstance %}{{ x.hostname }}/{{ ('0' ~ x.instanceNr)[-2:] }} {% endfor %}{% endfor %}{% endfor %}"
+          target: SAPControl-GREEN
+  - id: sap-stop-imported
+    when: *sap_instance_imported
+    operation: Stop
+    template: soap/control_response.xml.j2
+    effects:
+      - use: sap-control-command
+        with:
+          id: *sap_command_id
+          sid: *sap_instance_sid
+          select: *sap_instance_select
+          target: SAPControl-GRAY
+  - id: sap-start-system-imported
+    when: &sap_system_imported >-
+      host.sap is defined and host.sap.systems is defined
+      and host.sap.systems | sum(attribute="instances", start=[]) | selectattr("name", "endingwith", extra.instance) | list | length > 0
+      and extra.request.options is defined
+      and extra.request.options in ["SAPControl-ALL-INSTANCES", "SAPControl-ABAP-INSTANCES", "SAPControl-J2EE-INSTANCES", "SAPControl-SCS-INSTANCES", "SAPControl-ENQREP-INSTANCES"]
+    operation: StartSystem
+    template: soap/control_response.xml.j2
+    effects:
+      - use: sap-control-command
+        with:
+          id: *sap_command_id
+          sid: *sap_instance_sid
+          select: &sap_system_select >-
+            {% set f = {"SAPControl-ALL-INSTANCES": "", "SAPControl-ABAP-INSTANCES": "ABAP", "SAPControl-J2EE-INSTANCES": "J2EE", "SAPControl-SCS-INSTANCES": "MESSAGESERVER", "SAPControl-ENQREP-INSTANCES": "ENQREP"}[extra.request.options] %}{% for s in host.sap.systems %}{% for i in s.instances if i.name[-2:] == extra.instance %}{% for x in i.system_instances | default([]) if f in (x.features | default("")) %}{{ x.hostname }}/{{ ('0' ~ x.instanceNr)[-2:] }} {% endfor %}{% endfor %}{% endfor %}
+          target: SAPControl-GREEN
+  - id: sap-stop-system-imported
+    when: *sap_system_imported
+    operation: StopSystem
+    template: soap/control_response.xml.j2
+    effects:
+      - use: sap-control-command
+        with:
+          id: *sap_command_id
+          sid: *sap_instance_sid
+          select: *sap_system_select
+          target: SAPControl-GRAY

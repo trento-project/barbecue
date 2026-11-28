@@ -28,6 +28,8 @@ const TOKEN: &str = "mock-access-token";
 #[derive(Default)]
 struct Inner {
     resets: Vec<Value>,
+    /// Answer every reset with the 400 of a scenario folder the controller cannot find.
+    reset_unknown_scenario: bool,
     /// (salt, cluster health) of every spec the server knows, stale ones included.
     known: Vec<(String, String)>,
     register: bool,
@@ -70,6 +72,13 @@ struct Inner {
     paused_node02: bool,
     /// The host IDs that `DELETE /api/v1/hosts/<id>` deregistered: web lists them no more.
     deregistered: Vec<String>,
+    /// The reset model lists `clusters` with their nodes, and web hosts report `cluster_id`.
+    clusters_in_model: bool,
+    /// A host that web lists without `cluster_id` for this many more host reads: web has not
+    /// handled its cluster payload yet.
+    member_lag: Option<(String, u32)>,
+    /// Checks executions requested while a node was not a member yet.
+    starts_before_members: u32,
 }
 
 #[derive(Clone)]
@@ -116,6 +125,19 @@ impl Mock {
             .route("/api/v1/hosts/{id}", axum::routing::delete(web_deregister))
             .route("/api/v2/clusters", get(web_clusters))
             .route("/api/v1/databases", get(web_databases))
+            .route("/api/v1/sap_systems", get(web_sap_systems))
+            .route(
+                "/api/v1/sap_systems/{id}/operations/{op}",
+                post(web_operation),
+            )
+            .route(
+                "/api/v1/sap_systems/{id}/hosts/{host}/instances/{nr}/operations/{op}",
+                post(web_operation),
+            )
+            .route(
+                "/api/v1/databases/{id}/operations/{op}",
+                post(web_operation),
+            )
             .route("/api/v1/clusters/{id}/checks", post(web_post))
             .route(
                 "/api/v1/clusters/{id}/checks/request_execution",
@@ -146,6 +168,10 @@ impl Mock {
 
     fn with<T>(&self, f: impl FnOnce(&mut Inner) -> T) -> T {
         f(&mut self.inner.lock().unwrap())
+    }
+
+    pub fn reject_resets_as_unknown_scenario(&self) {
+        self.with(|i| i.reset_unknown_scenario = true);
     }
 
     pub fn set_register(&self, on: bool) {
@@ -216,6 +242,18 @@ impl Mock {
     pub fn reject_starts_with(&self, times: u32, detail: &str) {
         self.with(|i| i.start_other_422 = Some((times, detail.into())));
     }
+    /// Web lists `host` without `cluster_id` for the next `reads` host reads. The reset model
+    /// then lists the cluster with its nodes.
+    pub fn set_membership_lag(&self, host: &str, reads: u32) {
+        self.with(|i| {
+            i.clusters_in_model = true;
+            i.member_lag = Some((host.to_string(), reads));
+        })
+    }
+    /// The `request_execution` posts made while a node was not a member of the cluster yet.
+    pub fn starts_before_members(&self) -> u32 {
+        self.with(|i| i.starts_before_members)
+    }
     /// The `request_execution` posts the runner made.
     pub fn starts(&self) -> usize {
         self.with(|i| {
@@ -229,12 +267,19 @@ impl Mock {
         self.with(|i| i.web_posts.clone())
     }
     pub fn add_call(&self, host: &str, summary: &str, rule: Option<&str>) {
+        self.add_call_of_kind(host, CallKind::Exec, summary, rule);
+    }
+    /// A SOAP call, summarized as the controller does: `<instance> <operation>`.
+    pub fn add_soap_call(&self, host: &str, summary: &str, rule: Option<&str>) {
+        self.add_call_of_kind(host, CallKind::Soap, summary, rule);
+    }
+    fn add_call_of_kind(&self, host: &str, kind: CallKind, summary: &str, rule: Option<&str>) {
         self.with(|i| {
             i.pending_calls.push(CallRecord {
                 seq: 0,
                 at: String::new(),
                 host: host.into(),
-                kind: CallKind::Exec,
+                kind,
                 summary: summary.into(),
                 rule: rule.map(str::to_string),
                 exit_code: None,
@@ -325,17 +370,29 @@ async fn web_hosts(State(i): Shared, headers: HeaderMap) -> Response {
     }
     let paused = i.paused_node02;
     let deregistered = i.deregistered.clone();
+    let lagging = match i.member_lag.as_mut() {
+        Some((host, left)) if *left > 0 => {
+            *left -= 1;
+            Some(host.clone())
+        }
+        _ => None,
+    };
     let hosts: Vec<Value> = known(&i)
         .iter()
         .flat_map(|(salt, health)| {
+            let cluster = web_cluster_id(&authkey(salt, "hana_cluster"));
+            let lagging = lagging.clone();
+            let deregistered = deregistered.clone();
             hosts_of(salt)
                 .into_iter()
                 .filter(move |h| !(paused && h.name == "node02"))
-                .filter(|h| !deregistered.contains(&h.agent_id))
+                .filter(move |h| !deregistered.contains(&h.agent_id))
                 .map(move |h| {
+                let member = lagging.as_deref() != Some(h.name.as_str());
                 json!({
                     "id": h.agent_id,
                     "hostname": h.name,
+                    "cluster_id": if member { json!(cluster) } else { Value::Null },
                     "heartbeat": if health == "critical" && salt.starts_with("earlier") { "critical" } else { "passing" },
                     "health": "passing",
                     "agent_version": "3.2.0",
@@ -417,6 +474,29 @@ async fn web_databases(State(i): Shared, headers: HeaderMap) -> Response {
     Json(dbs).into_response()
 }
 
+/// One SAP system HA1 per known salt, with an instance 00 on each host of the spec.
+async fn web_sap_systems(State(i): Shared, headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    let i = i.lock().unwrap();
+    let systems: Vec<Value> = known(&i)
+        .iter()
+        .map(|(salt, _)| {
+            json!({
+                "id": format!("sys-{salt}"),
+                "sid": "HA1",
+                "health": "passing",
+                "application_instances": hosts_of(salt)
+                    .iter()
+                    .map(|h| json!({ "host_id": h.agent_id, "instance_number": "00", "status": "green" }))
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Json(systems).into_response()
+}
+
 async fn web_post(
     State(i): Shared,
     headers: HeaderMap,
@@ -454,6 +534,9 @@ async fn web_post(
         if let Some(detail) = rejected {
             let body = json!({"errors": [{"title": "Unprocessable Entity", "detail": detail}]});
             return (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response();
+        }
+        if i.member_lag.as_ref().is_some_and(|(_, left)| *left > 0) {
+            i.starts_before_members += 1;
         }
         if let Some(next) = i.execution_after_start.take() {
             i.last_execution = Some(next);
@@ -523,34 +606,51 @@ async fn operation(State(i): Shared, headers: HeaderMap, Path(id): Path<String>)
     }
 }
 
-async fn reset(State(i): Shared, Json(body): Json<Value>) -> Json<StateView> {
+async fn reset(State(i): Shared, Json(body): Json<Value>) -> Response {
     let salt = body["salt"].as_str().unwrap().to_string();
     let mut i = i.lock().unwrap();
+    if i.reset_unknown_scenario {
+        let scenario = body["scenario"].as_str().unwrap_or_default();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!(format!(
+                "scenario {scenario}: No such file or directory (os error 2)"
+            ))),
+        )
+            .into_response();
+    }
     i.resets.push(body.clone());
     if i.register && !i.known.iter().any(|(s, _)| *s == salt) {
         i.known.push((salt.clone(), "passing".into()));
+    }
+    let node02 = if i.paused_node02 {
+        json!({ "name": "node02", "agent": { "running": false } })
+    } else {
+        json!({ "name": "node02" })
+    };
+    let mut model = json!({
+        "hosts": [{ "name": "node01" }, node02],
+        "cluster": {
+            "name": "hana_cluster",
+            "authkey_hex": hex(&authkey(&salt, "hana_cluster")),
+        },
+    });
+    if i.clusters_in_model {
+        model["clusters"] = json!([{
+            "name": "hana_cluster",
+            "nodes": ["node01", "node02"],
+            "authkey_hex": hex(&authkey(&salt, "hana_cluster")),
+        }]);
     }
     Json(StateView {
         scenario: "hana-scale-up".into(),
         salt: salt.clone(),
         generation: i.resets.len() as u64,
-        model: json!({
-            "hosts": [
-                { "name": "node01" },
-                if i.paused_node02 {
-                    json!({ "name": "node02", "agent": { "running": false } })
-                } else {
-                    json!({ "name": "node02" })
-                },
-            ],
-            "cluster": {
-                "name": "hana_cluster",
-                "authkey_hex": hex(&authkey(&salt, "hana_cluster")),
-            },
-        }),
+        model,
         pending: Vec::new(),
         effect_failures: Vec::new(),
     })
+    .into_response()
 }
 
 async fn controller_hosts(State(i): Shared) -> Json<Vec<HostInfo>> {

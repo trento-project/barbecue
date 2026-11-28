@@ -1,5 +1,7 @@
-{#- SPDX-FileCopyrightText: SUSE LLC -#}
-{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
 {# `rpm -q --qf "VERSION=%{VERSION}\nINSTALLTIME=%{INSTALLTIME}\n---\n" <name>` of the
    package_version gatherer. `host.packages.<name>` is one {version, installtime} map, or a
    list of them when several versions are installed. A missing package answers like the

@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub use soap::fault as soap_fault;
 pub use state::{
     ApiError, CallFilter, CollectRequest, Controller, MetadataOutcome, MetadataRequest,
     ResetRequest, SoapOutcome, reset_model,

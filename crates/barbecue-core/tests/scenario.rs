@@ -878,3 +878,253 @@ clusters:
     assert_eq!(scenario.model["hosts"][0]["user"], "prdadm");
     assert!(scenario.model["hosts"][1].get("user").is_none());
 }
+
+/// `per_sid` is a host fragment rendered once for each SAP system of the host, with `sid`.
+/// The SIDs come from `sap.hana.sid`, `sap.instances[].sid` and `sap.systems[].sid`, each
+/// once. The renders merge like maps, and their lists join, so a group can hold the
+/// `<sid>adm` of every system. A host without a SAP system gets no `per_sid` fragment.
+#[test]
+fn per_sid_renders_once_for_each_sid_of_the_host_and_joins_the_lists() {
+    let (_root, scenario_dir, templates) = folders(
+        r#"name: sids
+baselines: [sap]
+hosts:
+  - name: n1
+    sap:
+      hana: { sid: PRD, instance: "00", landscape_id: x }
+      instances: [{ sid: PRD, number: "00" }]
+      systems: [{ sid: QAS }, { sid: PRD }]
+  - { name: mm }
+clusters:
+  - { name: c1, nodes: [n1, mm] }
+"#,
+    );
+    write(
+        &templates.join("baselines/sap.yaml"),
+        r#"host:
+  os:
+    groups:
+      sapsys: { gid: 79, users: [] }
+per_sid:
+  os:
+    users:
+      "{{ sid | lower }}adm": { uid: 1001 }
+    groups:
+      sapsys: { users: ["{{ sid | lower }}adm"] }
+"#,
+    );
+    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+    let n1 = &scenario.model["hosts"][0]["os"];
+    assert_eq!(
+        n1["users"],
+        json!({"prdadm": {"uid": 1001}, "qasadm": {"uid": 1001}})
+    );
+    assert_eq!(
+        n1["groups"]["sapsys"],
+        json!({"gid": 79, "users": ["prdadm", "qasadm"]})
+    );
+    let mm = &scenario.model["hosts"][1]["os"];
+    assert_eq!(mm["groups"]["sapsys"], json!({"gid": 79, "users": []}));
+    assert!(mm.get("users").is_none(), "{mm}");
+}
+
+/// A CIB tree of an imported cluster: one primitive per `(type, id)`, and the cluster
+/// properties as nvpairs.
+fn cib(primitives: &[(&str, &str)], properties: &[(&str, &str)]) -> serde_json::Value {
+    let nvpairs: Vec<_> = properties
+        .iter()
+        .map(|(name, value)| json!({"tag": "nvpair", "attrs": {"name": name, "value": value}}))
+        .collect();
+    let resources: Vec<_> = primitives
+        .iter()
+        .map(|(kind, id)| json!({"tag": "primitive", "attrs": {"id": id, "type": kind}}))
+        .collect();
+    json!({"tag": "cib", "children": [{"tag": "configuration", "children": [
+        {"tag": "crm_config", "children": [{"tag": "cluster_property_set", "children": nvpairs}]},
+        {"tag": "resources", "children": [{"tag": "clone", "children": resources}]}
+    ]}]})
+}
+
+/// One marker baseline per name: `host.picked` and `cluster.picked` list the names that
+/// applied, in order.
+fn marker_baselines(templates: &Path, names: &[&str]) {
+    for name in names {
+        write(
+            &templates.join(format!("baselines/{name}.yaml")),
+            &format!(
+                "host:\n  marks: {{ {name}: true }}\n  kept: {name}\ncluster:\n  marks: {{ {name}: true }}\n"
+            ),
+        );
+    }
+}
+
+fn marks(value: &serde_json::Value) -> Vec<String> {
+    value
+        .get("marks")
+        .and_then(|m| m.as_object())
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// A scenario without `baselines` (an imported one) gets, for each cluster with a CIB tree,
+/// the baseline of its provider (the `cloud.provider` of its nodes, when a baseline of that
+/// name exists) and the baseline of its type, read from the CIB like web 3.2.0 does. The
+/// host fragments go to the nodes of that cluster only, and the scenario's values win.
+#[test]
+fn a_scenario_without_baselines_gets_the_baselines_of_each_imported_cluster() {
+    let classic = cib(
+        &[("SAPHanaTopology", "rsc_top"), ("SAPHana", "rsc_hana")],
+        &[],
+    );
+    let angi = cib(
+        &[
+            ("SAPHanaTopology", "rsc_top"),
+            ("SAPHanaController", "rsc_ctl"),
+        ],
+        &[("hana_hn9_glob_topology", "ScaleUp")],
+    );
+    let scale_out = cib(
+        &[
+            ("SAPHanaTopology", "rsc_top"),
+            ("SAPHanaController", "rsc_ctl"),
+        ],
+        &[],
+    );
+    let ascs = cib(
+        &[
+            ("SAPInstance", "rsc_sap_NWD_ASCS00"),
+            ("SAPInstance", "rsc_sap_NWD_ERS10"),
+            ("Filesystem", "rsc_fs"),
+        ],
+        &[],
+    );
+    let drbd = cib(&[("drbd", "rsc_drbd")], &[]);
+    let model = json!({
+        "name": "imported",
+        "hosts": [
+            {"name": "h1", "cloud": {"provider": "azure"}, "kept": "scenario"},
+            {"name": "h2", "cloud": {"provider": "azure"}},
+            {"name": "a1", "cloud": {"provider": "vmware"}},
+            {"name": "o1", "cloud": {"provider": "aws"}},
+            {"name": "n1", "cloud": {"provider": "aws"}},
+            {"name": "d1", "cloud": {"provider": "bare-metal"}},
+            {"name": "app", "cloud": {"provider": "azure"}},
+            {"name": "plain", "cloud": {"provider": "azure"}}
+        ],
+        "clusters": [
+            {"name": "hana", "nodes": ["h1", "h2"], "cib": classic},
+            {"name": "angi", "nodes": ["a1"], "cib": angi},
+            {"name": "out", "nodes": ["o1"], "cib": scale_out},
+            {"name": "nw", "nodes": ["n1"], "cib": ascs},
+            {"name": "drbd", "nodes": ["d1"], "cib": drbd},
+            {"name": "handmade", "nodes": ["plain"]}
+        ]
+    });
+    let (_root, scenario_dir, templates) = folders(&serde_yaml_ng::to_string(&model).unwrap());
+    marker_baselines(
+        &templates,
+        &[
+            "azure",
+            "vmware",
+            "aws",
+            "hana-scale-up",
+            "hana-scale-up-angi",
+            "hana-scale-out",
+            "hana-scale-out-angi",
+            "ascs-ers",
+        ],
+    );
+    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+    let host = |name: &str| {
+        scenario.model["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let cluster = |name: &str| {
+        scenario.model["clusters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(marks(&host("h1")), ["azure", "hana-scale-up"]);
+    assert_eq!(marks(&cluster("hana")), ["azure", "hana-scale-up"]);
+    assert_eq!(marks(&host("a1")), ["hana-scale-up-angi", "vmware"]);
+    assert_eq!(marks(&host("o1")), ["aws", "hana-scale-out"]);
+    assert_eq!(marks(&host("n1")), ["ascs-ers", "aws"]);
+    assert_eq!(marks(&cluster("nw")), ["ascs-ers", "aws"]);
+    // No baseline for bare metal, and a cluster that is not a SAP type gets its provider only.
+    assert!(marks(&host("d1")).is_empty());
+    assert!(marks(&cluster("drbd")).is_empty());
+    // A host outside every cluster and a cluster without a CIB tree get nothing.
+    assert!(marks(&host("app")).is_empty());
+    assert!(marks(&host("plain")).is_empty());
+    assert!(marks(&cluster("handmade")).is_empty());
+    // The scenario wins over the baselines, a later baseline over an earlier one.
+    assert_eq!(host("h1")["kept"], "scenario");
+    assert_eq!(host("h2")["kept"], "hana-scale-up");
+    assert_eq!(host("n1")["kept"], "ascs-ers");
+}
+
+/// The list of a scenario is all it gets: no detection on top.
+#[test]
+fn a_scenario_that_lists_baselines_gets_no_detected_ones() {
+    let model = json!({
+        "name": "listed",
+        "baselines": ["aws"],
+        "hosts": [{"name": "h1", "cloud": {"provider": "azure"}}],
+        "clusters": [{"name": "hana", "nodes": ["h1"], "cib": cib(&[("SAPHanaTopology", "t"), ("SAPHana", "h")], &[])}]
+    });
+    let (_root, scenario_dir, templates) = folders(&serde_yaml_ng::to_string(&model).unwrap());
+    marker_baselines(&templates, &["azure", "aws", "hana-scale-up"]);
+    let scenario = Scenario::load(&scenario_dir, &templates, None).unwrap();
+    assert_eq!(marks(&scenario.model["hosts"][0]), ["aws"]);
+}
+
+/// A SOAP rule answers with its template, or with a SOAP fault whose text is the `fault`
+/// template: one of the two, never both and never none.
+#[test]
+fn a_soap_rule_has_a_template_or_a_fault() {
+    for (soap, ok) in [
+        ("template: soap/x.j2", true),
+        ("fault: \"no HA interface\"", true),
+        ("template: soap/x.j2\n    fault: \"both\"", false),
+        ("when: \"true\"", false),
+    ] {
+        let (_root, scenario_dir, templates) = folders("name: soap\nhosts: []\n");
+        write(
+            &templates.join("rules/soap.yaml"),
+            &format!("soap:\n  - id: s1\n    operation: HACheckConfig\n    {soap}\n"),
+        );
+        let loaded = Scenario::load(&scenario_dir, &templates, None);
+        assert_eq!(loaded.is_ok(), ok, "{soap}: {:?}", loaded.err());
+        if let Err(error) = loaded {
+            assert!(format!("{error:#}").contains("s1"), "{error:#}");
+        }
+    }
+}
+
+/// `with_baselines` gives the model that `Scenario::load` holds for the same scenario: the
+/// photofinish import computes its actions on it, so they apply to a loaded model exactly.
+#[test]
+fn with_baselines_gives_the_model_of_a_load() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let templates = root.join("templates");
+    let dir = root.join("scenarios/photofinish/hana-scale-up-angi");
+    let loaded = barbecue_core::model::Scenario::load(&dir, &templates, None).unwrap();
+    let text = std::fs::read_to_string(dir.join("scenario.yaml")).unwrap();
+    let raw: serde_json::Value = serde_yaml_ng::from_str(&text).unwrap();
+    assert_ne!(
+        raw["hosts"], loaded.model["hosts"],
+        "the landscape gets no baseline"
+    );
+    let baselined = barbecue_core::scenario::with_baselines(&raw, &templates).unwrap();
+    assert_eq!(baselined["hosts"], loaded.model["hosts"]);
+    assert_eq!(baselined["clusters"], loaded.model["clusters"]);
+}

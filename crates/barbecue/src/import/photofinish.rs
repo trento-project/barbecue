@@ -28,6 +28,7 @@ use crate::roundtrip::{self, Expected, Fixture};
 use anyhow::{Context, Result, bail, ensure};
 use barbecue_core::model::Patch;
 use barbecue_core::patch;
+use barbecue_core::scenario::with_baselines;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -236,6 +237,10 @@ struct Base {
     /// Fixture cluster `Id` to model cluster name.
     cluster_names: BTreeMap<String, String>,
     tables: IdTables,
+    /// The model with its baselines, as a stack loads it: the actions are its differences.
+    baselined: Value,
+    /// The template library, for the baselines.
+    templates: PathBuf,
     /// SAP instance numbers per host that entries add: their sockets exist from the start.
     extra_instances: BTreeMap<String, BTreeSet<String>>,
     entries: BTreeMap<String, Vec<Expected>>,
@@ -246,7 +251,12 @@ struct Base {
 impl Base {
     /// A landscape of several folders (demo) starts with every agent paused: an entry starts
     /// the agents of its hosts, so web sees only the hosts of the entries loaded so far.
-    fn new(name: &str, folders: Vec<String>, fixtures: Vec<Fixture>) -> Result<Base> {
+    fn new(
+        name: &str,
+        folders: Vec<String>,
+        fixtures: Vec<Fixture>,
+        templates: &Path,
+    ) -> Result<Base> {
         let options = Options {
             paused: folders.len() > 1,
             ..Options::default()
@@ -296,11 +306,15 @@ impl Base {
         if let Some(conflict) = conflicts.first() {
             bail!("{name}: {conflict}");
         }
+        let baselined = with_baselines(&import.model, templates)
+            .with_context(|| format!("the baselines of {name}"))?;
         Ok(Base {
             name: name.to_string(),
             folders,
             fixtures,
             import,
+            baselined,
+            templates: templates.to_path_buf(),
             host_of_agent,
             hostname_of_agent,
             cluster_names,
@@ -348,6 +362,7 @@ impl Base {
             &self.name,
             &options,
         )?;
+        self.baselined = with_baselines(&self.import.model, &self.templates)?;
         self.extra_instances = extra;
         Ok(())
     }
@@ -402,6 +417,7 @@ pub fn generate(
     fixtures_root: &Path,
     specs_root: &Path,
     scenarios_root: &Path,
+    templates: &Path,
 ) -> Result<Generated> {
     let source_path = fixtures_root.join(SOURCE);
     let text = std::fs::read_to_string(&source_path)
@@ -425,7 +441,7 @@ pub fn generate(
     for (folder, fixtures) in &folders {
         bases.insert(
             folder.clone(),
-            Base::new(folder, vec![folder.clone()], fixtures.clone())?,
+            Base::new(folder, vec![folder.clone()], fixtures.clone(), templates)?,
         );
     }
     // A multi-folder entry (demo) contains the folders: their entries run on it too.
@@ -439,7 +455,7 @@ pub fn generate(
                 .collect();
             bases.insert(
                 name.clone(),
-                Base::new(name, entry.directories.clone(), fixtures)?,
+                Base::new(name, entry.directories.clone(), fixtures, templates)?,
             );
             for folder in &entry.directories {
                 containers
@@ -922,12 +938,16 @@ fn variant(name: &str, base: &mut Base, files: &[(String, Fixture)]) -> Result<V
     };
     let import = import_with(&set, &base.folders.join(", "), &base.name, &options)
         .with_context(|| format!("entry {name} on {}", base.name))?;
-    let patches = model_patches(&base.import.model, &import.model)
+    // The differences of the models with their baselines: a stack holds those, so the
+    // action and its revert keep what the baselines add.
+    let variant_model = with_baselines(&import.model, &base.templates)
+        .with_context(|| format!("entry {name} on {}: the baselines", base.name))?;
+    let patches = model_patches(&base.baselined, &variant_model)
         .with_context(|| format!("entry {name} on {}", base.name))?;
-    let revert = model_patches(&import.model, &base.import.model)?;
-    check_patches(&base.import.model, &patches, &import.model)
+    let revert = model_patches(&variant_model, &base.baselined)?;
+    check_patches(&base.baselined, &patches, &variant_model)
         .with_context(|| format!("entry {name} on {}: the patches", base.name))?;
-    check_patches(&import.model, &revert, &base.import.model)
+    check_patches(&variant_model, &revert, &base.baselined)
         .with_context(|| format!("entry {name} on {}: the revert", base.name))?;
 
     let conflicts = base.tables.add(&set, &import.model)?;

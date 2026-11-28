@@ -1,5 +1,7 @@
-{#- SPDX-FileCopyrightText: SUSE LLC -#}
-{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
 {# Small helpers. A macro cannot see the model, so every macro takes what it needs. #}
 {# The number at the end of a site name: Site1 -> 1. #}
 {% macro site_nr(site) %}{{ site | replace("Site", "") }}{% endmacro %}

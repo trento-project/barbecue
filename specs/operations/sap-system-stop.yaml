@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Operations phase 2: stop the ABAP instances of HA1 through web (sapsystemstop@v1 with the
+# instance type abap) on the imported landscape single-hana-single-app. Web 3.2.0
+# Trento.Operations.SapSystemPolicy has no condition for abap without a cluster. Web sends
+# StopSystem to the first application instance; the option SAPControl-ABAP-INSTANCES selects
+# the items of its GetSystemInstanceList with the feature ABAP: D01 only. D01 turns YELLOW,
+# then GRAY, on the next GetProcessList calls of the host. The message server ASCS00 keeps
+# running.
+#
+# Run it on a stack of this scenario:
+#   barbecue up --with-server --scenario scenarios/photofinish/single-hana-single-app --templates templates
+name: Operations SAP system stop
+scenario: single-hana-single-app
+# Fixture identities: web finds the database of an application instance by the database
+# host address and the tenant, and takes one match. Salted runs repeat the fixture
+# addresses on new hosts, so from the second run on two databases match.
+identities: fixed
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  # The baseline after the reset. The last run left D01 stopped.
+  - sap_system:
+      sid: HA1
+      application_instances: { contains: { instance_number: "01", status: green } }
+      within: 120s
+when:
+  - request_operation:
+      operation: sap_system_stop
+      target: { sap_system: HA1 }
+      params: { instance_type: abap }
+then:
+  - operation: { target: { sap_system: HA1 }, result: updated, within: 180s }
+  - sap_system:
+      sid: HA1
+      application_instances: { contains: { instance_number: "01", status: gray } }
+      within: 60s
+  - sap_system:
+      sid: HA1
+      application_instances: { contains: { instance_number: "00", status: green } }
+  - agent_called: { host: trento-vmnetweaver01, soap: StopSystem }
+  - no_unmatched_calls: true

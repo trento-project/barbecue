@@ -62,8 +62,13 @@ fn files_below(dir: &Path) -> BTreeSet<PathBuf> {
 /// The shipped scenarios and catalog are what the import writes now, and nothing more.
 #[test]
 fn the_shipped_files_are_a_fresh_import() {
-    let generated =
-        photofinish::generate(&fixtures_root(), &specs_root(), &scenarios_root()).unwrap();
+    let generated = photofinish::generate(
+        &fixtures_root(),
+        &specs_root(),
+        &scenarios_root(),
+        &templates(),
+    )
+    .unwrap();
     let mut wanted = BTreeSet::new();
     for (name, imported) in &generated.scenarios {
         for (file, text) in [

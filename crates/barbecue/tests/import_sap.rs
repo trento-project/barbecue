@@ -391,6 +391,9 @@ async fn sapcontrol_on_a_number_without_an_instance_answers_a_fault() {
             Ok(barbecue::controller::SoapOutcome::NoRule(_)) => {
                 panic!("{operation}: no rule")
             }
+            Ok(barbecue::controller::SoapOutcome::Fault(text)) => {
+                panic!("{operation}: a fault rule {text}")
+            }
             Err(e) => panic!("{operation}: {e:?}"),
         }
     }

@@ -318,7 +318,19 @@ impl<'a> Runner<'a> {
             .controller
             .reset_with(&spec.scenario_name(), salt, spec.identities)
             .await
-            .map_err(|e| format!("resetting the controller: {e:#}"))?;
+            .map_err(|e| {
+                let name = spec.scenario_name();
+                let message = format!("resetting the controller: {e:#}");
+                if message.contains("No such file or directory") {
+                    // The controller reads scenarios from the folder of the scenario it
+                    // started with, and a reset keeps the host containers of the stack.
+                    format!(
+                        "{message}; this stack does not serve the scenario {name}, which the spec needs. Start a stack for it with `barbecue up --scenario <folder of {name}>`"
+                    )
+                } else {
+                    message
+                }
+            })?;
         let hosts = self
             .controller
             .hosts()

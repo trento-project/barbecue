@@ -30,12 +30,16 @@ pub struct ImportArgs {
     /// With --photofinish, the folder of the specs (specs/photofinish).
     #[arg(long, requires = "photofinish")]
     pub specs: Option<PathBuf>,
+    /// With --photofinish, the template library: the actions are differences of the models
+    /// with their baselines, as a stack loads them.
+    #[arg(long, default_value = "templates")]
+    pub templates: PathBuf,
 }
 
 pub fn run(args: ImportArgs) -> Result<()> {
     if args.photofinish {
         let specs = args.specs.clone().context("--photofinish needs --specs")?;
-        let generated = photofinish::generate(&args.fixtures, &specs, &args.out)?;
+        let generated = photofinish::generate(&args.fixtures, &specs, &args.out, &args.templates)?;
         photofinish::write(&generated, &args.out, &specs)?;
         progress(format!(
             "imported {} scenarios and {} specs from {}",

@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Operations phase 2: start the stopped HANA database PRD through web (databasestart@v1, which
+# runs sapsystemstart@v1 on one host per site) on the imported landscape
+# single-hana-single-app. Web 3.2.0 Trento.Operations.DatabasePolicy has no condition without
+# system replication and a cluster. `given` stops D01 and HDB00 in the model with done stop
+# commands (templates/lib/sapcontrol.j2), as after a database stop. StartSystem with
+# SAPControl-ALL-INSTANCES turns HDB00 YELLOW, then GREEN, on the next GetProcessList calls of
+# trento-hana01, and the instance and its tools answer as imported again.
+#
+# Run it on a stack of this scenario:
+#   barbecue up --with-server --scenario scenarios/photofinish/single-hana-single-app --templates templates
+name: Operations database start
+scenario: single-hana-single-app
+# Fixture identities: web finds the database of an application instance by the database
+# host address and the tenant, and takes one match. Salted runs repeat the fixture
+# addresses on new hosts, so from the second run on two databases match.
+identities: fixed
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  - patch:
+      - append:
+          path: sap_control.commands
+          value: { id: 0, sid: HA1, select: [sapha1pas/01], target: SAPControl-GRAY, step: done }
+      - append:
+          path: sap_control.commands
+          value: { id: 0, sid: PRD, select: [trento-hana01/00], target: SAPControl-GRAY, step: done }
+  - database:
+      sid: PRD
+      database_instances: { contains: { instance_number: "00", status: gray } }
+      within: 120s
+when:
+  - request_operation:
+      operation: database_start
+      target: { database: PRD }
+then:
+  - operation: { target: { database: PRD }, result: updated, within: 180s }
+  - database:
+      sid: PRD
+      health: passing
+      database_instances: { contains: { instance_number: "00", status: green, health: passing } }
+      within: 60s
+  - agent_called: { host: trento-hana01, soap: StartSystem, instance: "00" }
+  - no_unmatched_calls: true

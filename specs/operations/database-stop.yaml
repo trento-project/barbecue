@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Operations phase 2: stop the HANA database PRD through web (databasestop@v1, which runs
+# sapsystemstop@v1 on one host per site) on the imported landscape single-hana-single-app. Web
+# 3.2.0 Trento.Operations.DatabasePolicy stops a database only while the ABAP and J2EE
+# instances of its SAP systems are stopped, so `given` stops D01 in the model with a done stop
+# command (templates/lib/sapcontrol.j2). StopSystem with SAPControl-ALL-INSTANCES turns HDB00
+# YELLOW, then GRAY, on the next GetProcessList calls of trento-hana01. A stopped HANA answers
+# as in web's stopped instance fixture: only its daemon, an inactive host in
+# landscapeHostConfiguration.py, an offline hdbnsutil.
+#
+# Run it on a stack of this scenario:
+#   barbecue up --with-server --scenario scenarios/photofinish/single-hana-single-app --templates templates
+name: Operations database stop
+scenario: single-hana-single-app
+# Fixture identities: web finds the database of an application instance by the database
+# host address and the tenant, and takes one match. Salted runs repeat the fixture
+# addresses on new hosts, so from the second run on two databases match.
+identities: fixed
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  - patch:
+      - append:
+          path: sap_control.commands
+          value: { id: 0, sid: HA1, select: [sapha1pas/01], target: SAPControl-GRAY, step: done }
+  - sap_system:
+      sid: HA1
+      application_instances: { contains: { instance_number: "01", status: gray } }
+      within: 120s
+  # The baseline after the reset. The last run left PRD stopped.
+  - database:
+      sid: PRD
+      health: passing
+      database_instances: { contains: { instance_number: "00", status: green } }
+      within: 120s
+when:
+  - request_operation:
+      operation: database_stop
+      target: { database: PRD }
+then:
+  - operation: { target: { database: PRD }, result: updated, within: 180s }
+  - database:
+      sid: PRD
+      database_instances: { contains: { instance_number: "00", status: gray, health: unknown } }
+      within: 60s
+  - agent_called: { host: trento-hana01, soap: StopSystem, instance: "00" }
+  - no_unmatched_calls: true

@@ -1,5 +1,7 @@
-{#- SPDX-FileCopyrightText: SUSE LLC -#}
-{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
 {% import "lib/macros.j2" as m %}
 {% set hana = host.sap.hana %}
 {% set sr = hana.sr %}
@@ -16,9 +18,9 @@ operation_mode = {{ sr.operation_mode }}
 [persistence]
 basepath_datavolumes = /hana/data/{{ hana.sid }}
 basepath_logvolumes = /hana/log/{{ hana.sid }}
-{# More sections from `sap.hana.global_ini`: a map from the section name (lower case, the
+{# More sections from `sap.global_ini`: a map from the section name (lower case, the
    ini_files gatherer is case sensitive) to its keys, for example the SR hooks. #}
-{% for section, keys in hana.global_ini | default({}) | items %}
+{% for section, keys in host.sap.global_ini | default({}) | items %}
 
 [{{ section }}]
 {% for key, value in keys | items %}

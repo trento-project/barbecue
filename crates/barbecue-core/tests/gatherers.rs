@@ -48,6 +48,37 @@ impl Fixture {
         }
     }
 
+    /// An imported landscape of `scenarios/photofinish/`, with the baselines of its
+    /// environment.
+    fn imported(folder: &str) -> Fixture {
+        let dir = root().join("scenarios/photofinish").join(folder);
+        let templates = root().join("templates");
+        let scenario = Scenario::load(&dir, &templates, None).unwrap();
+        let renderer = Renderer::new(&templates, &dir).unwrap();
+        let model = scenario.model.clone();
+        Fixture {
+            scenario,
+            renderer,
+            model,
+            counters: BTreeMap::new(),
+        }
+    }
+
+    /// A hand-made variant of `scenarios/variants/`.
+    fn variant(folder: &str) -> Fixture {
+        let dir = root().join("scenarios/variants").join(folder);
+        let templates = root().join("templates");
+        let scenario = Scenario::load(&dir, &templates, None).unwrap();
+        let renderer = Renderer::new(&templates, &dir).unwrap();
+        let model = scenario.model.clone();
+        Fixture {
+            scenario,
+            renderer,
+            model,
+            counters: BTreeMap::new(),
+        }
+    }
+
     fn patched(mut self, patches: &[Patch]) -> Fixture {
         for p in patches {
             apply(&mut self.model, p).unwrap();
@@ -104,10 +135,21 @@ impl Fixture {
             .unwrap_or_else(|| panic!("{host} has no {path}"))
     }
 
+    /// The rule id and the fault text of a SOAP operation whose rule answers a fault.
+    fn soap_fault(&self, host: &str, instance: &str, operation: &str) -> Option<(String, String)> {
+        let world = self.world();
+        let rule = world.find_soap(host, instance, operation).unwrap()?;
+        let text = world.soap_fault(rule, host, instance, operation).unwrap()?;
+        Some((rule.id.clone(), text))
+    }
+
     /// The response element of a SOAP operation, or `None` for the SOAP fault.
     fn soap(&self, host: &str, instance: &str, operation: &str) -> Option<String> {
         let world = self.world();
         let rule = world.find_soap(host, instance, operation).unwrap()?;
+        if rule.fault.is_some() {
+            return None;
+        }
         Some(world.soap(rule, host, instance, operation).unwrap())
     }
 }
@@ -706,8 +748,13 @@ fn sapcontrol_get_version_info_reads_the_kernel_of_the_instance() {
 #[test]
 fn sapcontrol_ha_methods_answer_only_for_an_instance_with_the_ha_interface() {
     let f = Fixture::new();
-    assert!(f.soap("node01", "00", "HACheckConfig").is_none());
-    assert!(f.soap("node01", "00", "HAGetFailoverConfig").is_none());
+    for operation in ["HACheckConfig", "HAGetFailoverConfig"] {
+        // The HANA instance answers with a SOAP fault of its own rule.
+        assert!(
+            f.soap_fault("node01", "00", operation).is_some(),
+            "{operation}"
+        );
+    }
 
     let f = Fixture::new().patched(&[
         set(
@@ -836,12 +883,12 @@ fn ascsers_cluster_inputs_answer_from_the_model() {
 // Baselines (templates/baselines/): every file loads, and each one carries the values of the
 // checks catalog 1.4.0 for its environment.
 
-/// `hana-scale-up` with other baselines in place of `kvm, hana-scale-up`.
+/// `hana-scale-up` with other baselines in place of `kvm, hana-scale-up, saptune-hana`.
 fn with_baselines(list: &str) -> serde_json::Value {
     let text = std::fs::read_to_string(root().join("scenarios/hana-scale-up/scenario.yaml"))
         .unwrap()
         .replace(
-            "baselines: [kvm, hana-scale-up]",
+            "baselines: [kvm, hana-scale-up, saptune-hana]",
             &format!("baselines: [{list}]"),
         );
     assert!(text.contains(&format!("baselines: [{list}]")));
@@ -903,9 +950,22 @@ fn each_provider_baseline_has_the_corosync_and_sbd_values_of_its_provider() {
 
 #[test]
 fn the_cluster_type_baselines_render_for_the_hosts_of_a_cluster() {
-    let out = with_baselines("kvm, hana-scale-out");
+    let out = with_baselines("kvm, hana-scale-out-angi");
     assert!(out["hosts"][0]["packages"]["SAPHanaSR-angi"].is_object());
     assert!(out["hosts"][0]["packages"].get("SAPHanaSR").is_none());
+    let classic = with_baselines("kvm, hana-scale-out");
+    assert!(classic["hosts"][0]["packages"]["SAPHanaSR-ScaleOut"].is_object());
+    assert!(
+        classic["hosts"][0]["packages"]
+            .get("SAPHanaSR-angi")
+            .is_none()
+    );
+    let angi = with_baselines("kvm, hana-scale-up-angi");
+    assert!(angi["hosts"][0]["packages"]["SAPHanaSR-angi"].is_object());
+    assert_eq!(
+        angi["hosts"][0]["sap"]["global_ini"]["ha_dr_provider_sushanasr"]["provider"],
+        "susHanaSR"
+    );
 
     let ascs = with_baselines("kvm, ascs-ers");
     let host = &ascs["hosts"][1];
@@ -1042,4 +1102,544 @@ fn an_imported_host_gets_the_fqdn_and_the_os_version_of_its_fixture() {
         payload["os_version"].as_str(),
         "{os_release}"
     );
+}
+
+/// The query format of the package_version gatherer (agent v3.2.0 packageversion.go).
+const RPM_QF: &str = "VERSION=%{VERSION}\nINSTALLTIME=%{INSTALLTIME}\n---\n";
+
+// Imported landscapes (scenarios/photofinish/) list no baselines: the loader gives each
+// imported cluster the baselines of its environment. The fixture's own values win.
+
+/// A cluster name and the names of its baselines.
+type ClusterBaselines = (&'static str, &'static [&'static str]);
+
+/// The cluster names and their detected baselines, for every imported landscape. For the
+/// live landscapes (aws-landscape, hana-scale-up-angi), web 3.2.0 reports the same provider,
+/// type and architecture: docs/evidence/checks-phase2b.md.
+#[test]
+fn every_imported_cluster_gets_the_baselines_of_its_environment() {
+    let expected: &[(&str, &[ClusterBaselines])] = &[
+        (
+            "aws-landscape",
+            &[
+                ("hana_cluster_1", &["aws", "hana-scale-up"]),
+                ("netweaver_cluster", &["aws", "ascs-ers"]),
+            ],
+        ),
+        (
+            "gcp-landscape",
+            &[
+                ("netweaver_cluster", &["gcp", "ascs-ers"]),
+                ("hana_cluster_1", &["gcp", "hana-scale-up"]),
+            ],
+        ),
+        (
+            "hana-diskless-sbd",
+            &[("hana_diskless_sbd", &["vmware", "hana-scale-up"])],
+        ),
+        (
+            "hana-scale-out",
+            &[("hana_scale_out_cluster", &["azure", "hana-scale-out"])],
+        ),
+        (
+            "hana-scale-up-angi",
+            &[("hana_angi", &["azure", "hana-scale-up-angi"])],
+        ),
+        (
+            "hana-scale-up-cost-opt",
+            &[("hana_cost_opt", &["azure", "hana-scale-up"])],
+        ),
+        (
+            "hana-scale-up-multi-tier",
+            &[("hacluster", &["vmware", "hana-scale-up-angi"])],
+        ),
+        (
+            "healthy-27-node-SAP-cluster",
+            &[
+                ("hana_cluster_1", &["azure", "hana-scale-up"]),
+                ("netweaver_cluster", &["azure", "ascs-ers"]),
+                ("drbd_cluster", &["azure"]),
+                ("netweaver_cluster_2", &["azure", "ascs-ers"]),
+                ("drbd_cluster_2", &["azure"]),
+                ("netweaver_cluster_3", &["azure", "ascs-ers"]),
+                ("drbd_cluster_3", &["azure"]),
+                ("hana_cluster_2", &["azure", "hana-scale-up"]),
+                ("hana_cluster_3", &["azure", "hana-scale-up"]),
+            ],
+        ),
+        ("multi-tenant", &[]),
+        ("sap-system-java", &[]),
+        ("single-hana-single-app", &[]),
+    ];
+    for (folder, clusters) in expected {
+        let text = std::fs::read_to_string(
+            root()
+                .join("scenarios/photofinish")
+                .join(folder)
+                .join("scenario.yaml"),
+        )
+        .unwrap();
+        let model: serde_json::Value = serde_yaml_ng::from_str(&text).unwrap();
+        assert!(model.get("baselines").is_none(), "{folder} lists baselines");
+        let found: Vec<(String, Vec<String>)> = model["clusters"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| {
+                (
+                    c["name"].as_str().unwrap().to_string(),
+                    barbecue_core::scenario::environment_baselines(&model, c),
+                )
+            })
+            .collect();
+        let want: Vec<(String, Vec<String>)> = clusters
+            .iter()
+            .map(|(n, b)| (n.to_string(), b.iter().map(|s| s.to_string()).collect()))
+            .collect();
+        assert_eq!(found, want, "{folder}");
+        for (_, names) in &want {
+            for name in names {
+                assert!(
+                    root()
+                        .join("templates/baselines")
+                        .join(format!("{name}.yaml"))
+                        .is_file(),
+                    "{folder}: no baseline {name}"
+                );
+            }
+        }
+    }
+}
+
+/// The imported landscapes of `scenarios/photofinish/`.
+const IMPORTED: &[&str] = &[
+    "aws-landscape",
+    "gcp-landscape",
+    "hana-diskless-sbd",
+    "hana-scale-out",
+    "hana-scale-up-angi",
+    "hana-scale-up-cost-opt",
+    "hana-scale-up-multi-tier",
+    "healthy-27-node-SAP-cluster",
+    "multi-tenant",
+    "sap-system-java",
+    "single-hana-single-app",
+];
+
+/// Every value of `raw` is in `loaded`, unchanged: map keys one by one, lists and other
+/// values as a whole. `loaded` may have more keys.
+fn assert_kept(raw: &serde_json::Value, loaded: Option<&serde_json::Value>, path: &str) {
+    let loaded = loaded.unwrap_or_else(|| panic!("{path} is gone"));
+    match raw.as_object() {
+        Some(map) => {
+            for (key, value) in map {
+                assert_kept(value, loaded.get(key), &format!("{path}.{key}"));
+            }
+        }
+        None => assert_eq!(raw, loaded, "{path} changed"),
+    }
+}
+
+/// Imported values win: each value that an imported scenario file carries is still in the
+/// model after the baselines of its environment merged under it. A baseline adds keys only.
+#[test]
+fn no_baseline_hides_a_value_of_an_imported_scenario() {
+    for folder in IMPORTED {
+        let text = std::fs::read_to_string(
+            root()
+                .join("scenarios/photofinish")
+                .join(folder)
+                .join("scenario.yaml"),
+        )
+        .unwrap();
+        let raw: serde_json::Value = serde_yaml_ng::from_str(&text).unwrap();
+        let loaded = Fixture::imported(folder).model;
+        for section in ["hosts", "clusters"] {
+            let items = raw[section].as_array().into_iter().flatten();
+            for (i, item) in items.enumerate() {
+                assert_kept(
+                    item,
+                    loaded[section].get(i),
+                    &format!("{folder} {section}[{i}]"),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_imported_hana_node_gets_the_packages_users_and_host_agent_of_its_environment() {
+    let f = Fixture::imported("aws-landscape");
+    let rpm = |host: &str, package: &str| f.run(host, &["rpm", "-q", "--qf", RPM_QF, package]);
+    for package in [
+        "pacemaker",
+        "corosync",
+        "SAPHanaSR",
+        "python3",
+        "SLES_SAP-release",
+    ] {
+        let answer = rpm("vmhdbdev01", package);
+        assert_eq!(answer.exit_code, 0, "{package}: {}", answer.stdout);
+    }
+    assert_ne!(rpm("vmhdbdev01", "SAPHanaSR-angi").exit_code, 0);
+    // The fixture says that saptune is not installed: no baseline hides that. The saptune
+    // discovery asks rpm for the version.
+    assert_ne!(rpm("vmhdbdev01", "saptune").exit_code, 0);
+    let saptune = f.run(
+        "vmhdbdev01",
+        &["rpm", "-q", "--qf", "%{VERSION}", "saptune"],
+    );
+    assert_ne!(saptune.exit_code, 0, "{}", saptune.stdout);
+    assert!(f.model["hosts"][1].get("saptune").is_none());
+    // verify_password reads the hash of hacluster through getent.
+    let shadow = f.file("vmhdbdev01", "/etc/shadow");
+    assert!(
+        shadow.lines().any(|l| l.starts_with("hacluster:$6$")),
+        "{shadow}"
+    );
+    let ping = f.run("vmhdbdev01", &["saphostctrl", "-function", "Ping"]);
+    assert!(ping.stdout.contains("SUCCESS"), "{}", ping.stdout);
+    // The imported cluster keeps its own corosync values (aws).
+    let hana = f.model["clusters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "hana_cluster_1")
+        .unwrap();
+    assert_eq!(hana["corosync"]["token"], 30000);
+    assert_eq!(hana["corosync"]["token_retransmits_before_loss_const"], 6);
+    // A host outside every cluster gets no baseline.
+    assert_ne!(rpm("vmnwdev03", "pacemaker").exit_code, 0);
+}
+
+#[test]
+fn an_imported_hana_system_gets_a_global_ini_with_its_sr_site_and_the_classic_hooks() {
+    let f = Fixture::imported("aws-landscape");
+    let ini = parse_ini(&f.file(
+        "vmhdbdev01",
+        "/usr/sap/HDD/SYS/global/hdb/custom/config/global.ini",
+    ));
+    assert_eq!(ini["system_replication"]["site_name"], "NBG");
+    for (section, provider, order) in [
+        ("ha_dr_provider_saphanasr", "SAPHanaSR", "1"),
+        ("ha_dr_provider_sustkover", "susTkOver", "2"),
+        ("ha_dr_provider_suschksrv", "susChkSrv", "3"),
+    ] {
+        assert_eq!(ini[section]["provider"], provider, "{section}");
+        assert_eq!(ini[section]["path"], "/usr/share/SAPHanaSR", "{section}");
+        assert_eq!(ini[section]["execution_order"], order, "{section}");
+    }
+    let sudo = f.run("vmhdbdev01", &["/usr/bin/sudo", "-l", "-U", "hddadm"]);
+    assert!(
+        sudo.stdout
+            .contains("/usr/sbin/crm_attribute -n hana_hdd_site_srHook_*"),
+        "{}",
+        sudo.stdout
+    );
+    // An ASCS host has no HANA system and gets no global.ini.
+    assert!(
+        f.try_file(
+            "vmnwdev01",
+            "/usr/sap/NWD/SYS/global/hdb/custom/config/global.ini"
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn an_imported_angi_system_gets_the_angi_hooks_and_package() {
+    let f = Fixture::imported("hana-scale-up-angi");
+    let ini = parse_ini(&f.file(
+        "vmangi01",
+        "/usr/sap/HN9/SYS/global/hdb/custom/config/global.ini",
+    ));
+    assert_eq!(ini["ha_dr_provider_sushanasr"]["provider"], "susHanaSR");
+    assert_eq!(
+        ini["ha_dr_provider_sushanasr"]["path"],
+        "/usr/share/SAPHanaSR-angi"
+    );
+    let rpm = f.run("vmangi01", &["rpm", "-q", "--qf", RPM_QF, "SAPHanaSR-angi"]);
+    assert_eq!(rpm.exit_code, 0, "{}", rpm.stdout);
+}
+
+#[test]
+fn an_imported_ascs_node_gets_the_accounts_fstab_and_kernel_of_its_sid() {
+    let f = Fixture::imported("aws-landscape");
+    for host in ["vmnwdev01", "vmnwdev02"] {
+        let passwd = f.file(host, "/etc/passwd");
+        for user in ["nwdadm", "sapadm", "hacluster"] {
+            assert!(
+                passwd.lines().any(|l| l.starts_with(&format!("{user}:"))),
+                "{host} {user}: {passwd}"
+            );
+        }
+        let group = f.file(host, "/etc/group");
+        let sapsys = group.lines().find(|l| l.starts_with("sapsys:")).unwrap();
+        assert!(sapsys.ends_with("nwdadm"), "{host}: {sapsys}");
+        let fstab = f.file(host, "/etc/fstab");
+        assert!(fstab.lines().any(|l| l.contains(" / ")), "{host}: {fstab}");
+        assert!(
+            !fstab
+                .lines()
+                .any(|l| l.contains("/usr/sap ") && l.contains("nfs")),
+            "{host}: {fstab}"
+        );
+        let kernel = f
+            .try_run(host, &["disp+work"], Some("nwdadm"))
+            .expect("a rule");
+        assert_eq!(kernel.rule, "disp-work", "{host}");
+        assert_eq!(disp_work_fields(&kernel.stdout)["kernel_release"], "793");
+    }
+}
+
+/// The ASCS and ERS profiles that the CIB names (START_PROFILE of each SAPInstance), on every
+/// node of the cluster, as /sapmnt holds them on a shared file system.
+#[test]
+fn an_imported_ascs_cluster_gets_the_ha_profiles_of_its_instances() {
+    let f = Fixture::imported("aws-landscape");
+    for host in ["vmnwdev01", "vmnwdev02"] {
+        let files = f.files(host);
+        let mut profiles: Vec<&str> = files
+            .keys()
+            .filter_map(|p| p.strip_prefix("/sapmnt/NWD/profile/"))
+            .collect();
+        profiles.sort();
+        assert!(
+            profiles.contains(&"NWD_ASCS00_sapnwdas"),
+            "{host}: {profiles:?}"
+        );
+        assert!(
+            profiles.contains(&"NWD_ERS10_sapnwder"),
+            "{host}: {profiles:?}"
+        );
+        let content = |name: &str| -> BTreeMap<String, String> {
+            f.file(host, &format!("/sapmnt/NWD/profile/{name}"))
+                .lines()
+                .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+                .map(|l| {
+                    let (k, v) = l.split_once('=').unwrap();
+                    (k.trim().to_string(), v.trim().to_string())
+                })
+                .collect()
+        };
+        let ascs = content("NWD_ASCS00_sapnwdas");
+        assert_eq!(ascs["INSTANCE_NAME"], "ASCS00");
+        assert_eq!(ascs["service/halib"], "$(DIR_CT_RUN)/saphascriptco.so");
+        assert!(ascs.contains_key("Restart_Program_00"));
+        // ENSA1: the enqueue server starts, it does not restart.
+        assert!(ascs.contains_key("Start_Program_01"));
+        assert!(!ascs.contains_key("Restart_Program_01"));
+        let ers = content("NWD_ERS10_sapnwder");
+        assert_eq!(ers["INSTANCE_NAME"], "ERS10");
+        assert!(ers.contains_key("Start_Program_00"));
+        assert!(!ers.contains_key("Restart_Program_00"));
+    }
+}
+
+#[test]
+fn imported_ascs_and_ers_instances_answer_the_ha_web_methods() {
+    let f = Fixture::imported("aws-landscape");
+    for (host, instance) in [("vmnwdev01", "00"), ("vmnwdev02", "10")] {
+        let check = barbecue_core::xml::tree_from_xml(
+            &f.soap(host, instance, "HACheckConfig").expect("a rule"),
+        )
+        .unwrap();
+        let items = check["children"][0]["children"].as_array().unwrap();
+        assert!(!items.is_empty());
+        for item in items {
+            assert_eq!(
+                item["children"][0]["text"], "SAPControl-HA-SUCCESS",
+                "{host}"
+            );
+        }
+        let failover = barbecue_core::xml::tree_from_xml(
+            &f.soap(host, instance, "HAGetFailoverConfig")
+                .expect("a rule"),
+        )
+        .unwrap();
+        let field = |tag: &str| {
+            failover["children"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["tag"] == tag)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(field("HAActive")["text"], "true");
+        let ha_nodes = field("HANodes");
+        let nodes: Vec<&str> = ha_nodes["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(nodes, ["vmnwdev01", "vmnwdev02"], "{host}");
+    }
+}
+
+/// A HANA instance has no HA connector: sapstartsrv answers its HA web methods with a SOAP
+/// fault, and agent v3.2.0 (gatherers/sapcontrol.go) logs it and leaves the instance out. The
+/// rule makes that fault an answer of its own, so it is no unmatched call.
+#[test]
+fn a_hana_instance_answers_the_ha_web_methods_with_a_fault() {
+    let handmade = Fixture::new();
+    let imported = Fixture::imported("aws-landscape");
+    for (f, host, instance) in [(&handmade, "node01", "00"), (&imported, "vmhdbdev01", "10")] {
+        for (operation, id) in [
+            ("HACheckConfig", "ha-check-config-hana"),
+            ("HAGetFailoverConfig", "ha-get-failover-config-hana"),
+        ] {
+            let (rule, text) = f
+                .soap_fault(host, instance, operation)
+                .unwrap_or_else(|| panic!("{host} {operation}: no fault rule"));
+            assert_eq!(rule, id, "{host} {operation}");
+            assert!(text.contains("HA"), "{text}");
+        }
+    }
+}
+
+/// An application server instance without an HA connector (no `service/halib`) answers the
+/// HA web methods like a HANA instance: with a SOAP fault. vmnwdev03 (D01) and vmnwdev04
+/// (D02) of aws-landscape are in no cluster, so no baseline gives them HA data.
+#[test]
+fn an_imported_instance_without_ha_data_answers_the_ha_web_methods_with_a_fault() {
+    let f = Fixture::imported("aws-landscape");
+    for (host, instance) in [("vmnwdev03", "01"), ("vmnwdev04", "02")] {
+        for (operation, id) in [
+            ("HACheckConfig", "ha-check-config-no-ha"),
+            ("HAGetFailoverConfig", "ha-get-failover-config-no-ha"),
+        ] {
+            let (rule, text) = f
+                .soap_fault(host, instance, operation)
+                .unwrap_or_else(|| panic!("{host} {operation}: no fault rule"));
+            assert_eq!(rule, id, "{host} {operation}");
+            assert!(text.contains(instance), "{text}");
+        }
+    }
+    // The ASCS instance of a cluster node still answers with the HA data of its baseline.
+    assert!(f.soap("vmnwdev01", "00", "HACheckConfig").is_some());
+    // A number without an instance stays without a rule: no socket answers there.
+    assert!(f.soap_fault("vmnwdev03", "77", "HACheckConfig").is_none());
+}
+
+/// sudo on an ASCS/ERS node: the sudoers gatherer asks for each <sid>adm, and the node has no
+/// sudoers entries for it, so sudo says that the user may not run sudo.
+#[test]
+fn an_imported_ascs_node_answers_sudo_for_its_sid_user() {
+    let f = Fixture::imported("aws-landscape");
+    for host in ["vmnwdev01", "vmnwdev02"] {
+        let answer = f.run(host, &["/usr/bin/sudo", "-l", "-U", "nwdadm"]);
+        assert_eq!(answer.rule, "sudo-list", "{host}");
+        assert!(
+            answer
+                .stdout
+                .contains("User nwdadm is not allowed to run sudo"),
+            "{host}: {}",
+            answer.stdout
+        );
+    }
+}
+
+/// The texts of every element with this tag in an XML tree of the model or of a SOAP answer.
+fn texts_of(tree: &serde_json::Value, tag: &str, out: &mut Vec<String>) {
+    if tree["tag"] == tag
+        && let Some(text) = tree["text"].as_str()
+    {
+        out.push(text.to_string());
+    }
+    for child in tree["children"].as_array().into_iter().flatten() {
+        texts_of(child, tag, out);
+    }
+}
+
+/// The ASCS/ERS variant reaches the checks that no imported landscape reaches: web 3.2.0
+/// reads ENSA2 from the enqueue processes (`sap_system_policy.ex` parse_ensa_version) and
+/// simple mounts from the resource groups of the SID (`cluster_policy.ex`: two Filesystem
+/// resources mean resource managed).
+#[test]
+fn the_ascs_ers_variant_runs_ensa2_with_simple_mounts() {
+    let f = Fixture::variant("aws-ensa2-simple-mount");
+    let nw = f.model["clusters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "netweaver_cluster")
+        .unwrap();
+    assert_eq!(
+        barbecue_core::scenario::environment_baselines(&f.model, nw),
+        ["aws", "ascs-ers"]
+    );
+    // The groups of NWD: no Filesystem resource, and a SAPStartSrv resource for the same
+    // instance as the SAPInstance resource.
+    let groups: Vec<&serde_json::Value> = nw["cib"]["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["tag"] == "configuration")
+        .flat_map(|c| c["children"].as_array().unwrap())
+        .filter(|c| c["tag"] == "resources")
+        .flat_map(|c| c["children"].as_array().unwrap())
+        .filter(|c| c["tag"] == "group")
+        .collect();
+    assert_eq!(groups.len(), 2);
+    for group in groups {
+        let primitives: Vec<&serde_json::Value> = group["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["tag"] == "primitive")
+            .collect();
+        let types: Vec<&str> = primitives
+            .iter()
+            .map(|p| p["attrs"]["type"].as_str().unwrap())
+            .collect();
+        assert!(!types.contains(&"Filesystem"), "{types:?}");
+        let names = |kind: &str| -> Vec<String> {
+            let mut out = Vec::new();
+            for p in primitives.iter().filter(|p| p["attrs"]["type"] == kind) {
+                for set in p["children"].as_array().into_iter().flatten() {
+                    for nv in set["children"].as_array().into_iter().flatten() {
+                        if nv["attrs"]["name"] == "InstanceName" {
+                            out.push(nv["attrs"]["value"].as_str().unwrap().to_string());
+                        }
+                    }
+                }
+            }
+            out
+        };
+        let instance = names("SAPInstance");
+        assert_eq!(instance.len(), 1, "{types:?}");
+        assert!(instance[0].starts_with("NWD_"), "{instance:?}");
+        assert_eq!(names("SAPStartSrv"), instance, "{types:?}");
+    }
+    // The ASCS runs enq_server and the ERS enq_replicator: ENSA2.
+    for (host, number, process) in [
+        ("vmnwdev01", "00", "enq_server"),
+        ("vmnwdev02", "10", "enq_replicator"),
+    ] {
+        let answer = f.soap(host, number, "GetProcessList").expect("a rule");
+        let tree = barbecue_core::xml::tree_from_xml(&answer).unwrap();
+        let mut processes = Vec::new();
+        texts_of(&tree, "name", &mut processes);
+        assert!(
+            processes.iter().any(|p| p == process),
+            "{host}: {processes:?}"
+        );
+        assert!(
+            !processes
+                .iter()
+                .any(|p| p == "enserver" || p == "enrepserver"),
+            "{host}: {processes:?}"
+        );
+    }
+    // Its hosts are not the hosts of aws-landscape: no forced agent ID. Every file renders.
+    for host in f.model["hosts"].as_array().unwrap() {
+        assert!(
+            host.pointer("/agent/force_id").is_none(),
+            "{}",
+            host["name"]
+        );
+        assert!(!f.files(host["name"].as_str().unwrap()).is_empty());
+    }
 }

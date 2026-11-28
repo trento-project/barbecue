@@ -191,6 +191,12 @@ entries:
     revert: revert-cluster-state-stopped
     regions:
     - cluster:hana_cluster_3
+    - vmhdbprd01:host_discovery
+    - vmhdbprd01:sap_system_discovery
+    - vmhdbprd01:saptune_discovery
+    - vmhdbprd02:host_discovery
+    - vmhdbprd02:sap_system_discovery
+    - vmhdbprd02:saptune_discovery
     files:
     - hana-cluster-details/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery_offline.json
     - hana-cluster-details/9cd46919-5f19-59aa-993e-cf3736c71053_ha_cluster_discovery_offline.json
@@ -524,6 +530,10 @@ entries:
     regions:
     - cluster:hana_cluster_3
     - vmhdbprd01:cloud_discovery
+    - vmhdbprd01:host_discovery
+    - vmhdbprd01:saptune_discovery
+    - vmhdbprd02:host_discovery
+    - vmhdbprd02:saptune_discovery
     files:
     - host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_aws.json
   host-details-aws-no-metadata:
@@ -535,6 +545,10 @@ entries:
     regions:
     - cluster:hana_cluster_3
     - vmhdbprd01:cloud_discovery
+    - vmhdbprd01:host_discovery
+    - vmhdbprd01:saptune_discovery
+    - vmhdbprd02:host_discovery
+    - vmhdbprd02:saptune_discovery
     files:
     - host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_aws_no_metadata.json
   host-details-azure:
@@ -556,6 +570,10 @@ entries:
     regions:
     - cluster:hana_cluster_3
     - vmhdbprd01:cloud_discovery
+    - vmhdbprd01:host_discovery
+    - vmhdbprd01:saptune_discovery
+    - vmhdbprd02:host_discovery
+    - vmhdbprd02:saptune_discovery
     files:
     - host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_gcp.json
   host-details-kvm:
@@ -589,6 +607,10 @@ entries:
     regions:
     - cluster:hana_cluster_3
     - vmhdbprd01:cloud_discovery
+    - vmhdbprd01:host_discovery
+    - vmhdbprd01:saptune_discovery
+    - vmhdbprd02:host_discovery
+    - vmhdbprd02:saptune_discovery
     files:
     - host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_unknown.json
   host-details-vmhdbprd01:
@@ -885,6 +907,7 @@ entries:
     action: sap-systems-overview-HDD-10-absent
     revert: revert-sap-systems-overview-HDD-10-absent
     regions:
+    - vmhdbdev01:host_discovery
     - vmhdbdev01:sap_system_discovery
     files:
     - sap-systems-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery_absent.json
@@ -915,6 +938,7 @@ entries:
     action: sap-systems-overview-NWD-00-absent
     revert: revert-sap-systems-overview-NWD-00-absent
     regions:
+    - vmnwdev01:host_discovery
     - vmnwdev01:sap_system_discovery
     files:
     - sap-systems-overview/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_sap_system_discovery_absent.json

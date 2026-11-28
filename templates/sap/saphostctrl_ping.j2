@@ -1,4 +1,6 @@
-{#- SPDX-FileCopyrightText: SUSE LLC -#}
-{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
 {% set h = host.sap.hostctrl %}
 {{ h.ping }} ( {{ h.elapsed_usec | default(0) }} usec)

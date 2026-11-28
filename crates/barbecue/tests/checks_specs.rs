@@ -55,9 +55,37 @@ fn stem(path: &Path) -> String {
     path.file_stem().unwrap().to_string_lossy().into_owned()
 }
 
+/// The flip specs, by folder: one folder per landscape, so `barbecue test <folder>` runs on
+/// one stack.
+const FLIP_FOLDERS: [(&str, &str); 2] = [
+    ("specs/checks", "hana-scale-up"),
+    ("specs/checks/aws-landscape", "aws-landscape"),
+];
+
+fn flip_specs() -> Vec<PathBuf> {
+    FLIP_FOLDERS
+        .iter()
+        .flat_map(|(dir, _)| specs_in(&root().join(dir)))
+        .collect()
+}
+
+/// `barbecue test` reads one folder without its subfolders, and a stack runs one landscape:
+/// every spec of a folder uses the scenario of that folder.
+#[test]
+fn each_flip_folder_holds_the_specs_of_one_landscape() {
+    for (dir, scenario) in FLIP_FOLDERS {
+        let specs = specs_in(&root().join(dir));
+        assert!(!specs.is_empty(), "{dir} has no spec");
+        for path in specs {
+            let spec = Spec::load(&path).unwrap();
+            assert_eq!(spec.scenario_name(), scenario, "{}", path.display());
+        }
+    }
+}
+
 #[test]
 fn every_checks_spec_parses_and_each_gatherer_has_one_flip_or_pending_spec() {
-    let flips = specs_in(&root().join("specs/checks"));
+    let flips = flip_specs();
     let pending = specs_in(&root().join("specs/checks/pending"));
     for path in flips.iter().chain(&pending) {
         Spec::load(path).unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
@@ -69,16 +97,22 @@ fn every_checks_spec_parses_and_each_gatherer_has_one_flip_or_pending_spec() {
     assert_eq!(names, expected);
     for path in &pending {
         let text = std::fs::read_to_string(path).unwrap();
-        assert!(
-            text.contains("# Pending (phase 2b): "),
-            "{}",
-            path.display()
-        );
+        assert!(text.contains("# Pending: "), "{}", path.display());
     }
 }
 
-/// What the agent reads on every host: each file, and the output of the commands that the
-/// flips change.
+/// The folder of a spec's scenario: a hand-made one in `scenarios/`, or an imported one in
+/// `scenarios/photofinish/`.
+fn scenario_dir(name: &str) -> PathBuf {
+    ["scenarios", "scenarios/photofinish"]
+        .iter()
+        .map(|dir| root().join(dir).join(name))
+        .find(|dir| dir.join("scenario.yaml").is_file())
+        .unwrap_or_else(|| panic!("no scenario {name}"))
+}
+
+/// What the agent reads on every host: each file, the output of the commands that the flips
+/// change, and the HA web methods of each SAP instance.
 fn surface(scenario: &Scenario, model: &serde_json::Value) -> BTreeMap<String, String> {
     let renderer = Renderer::new(&root().join("templates"), &scenario.dir).unwrap();
     let counters = BTreeMap::new();
@@ -89,9 +123,11 @@ fn surface(scenario: &Scenario, model: &serde_json::Value) -> BTreeMap<String, S
         model,
         counters: &counters,
     };
-    let probes: [&[&str]; 2] = [
+    let probes: [&[&str]; 3] = [
         &["/usr/bin/sudo", "-l", "-U", "prdadm"],
         &["/usr/sap/hostctrl/exe/saphostctrl", "-function", "Ping"],
+        // cibadmin.go and ascsers_cluster.go read the CIB.
+        &["/usr/sbin/cibadmin", "--query", "--local"],
     ];
     let mut out = BTreeMap::new();
     for host in model["hosts"].as_array().unwrap() {
@@ -99,11 +135,52 @@ fn surface(scenario: &Scenario, model: &serde_json::Value) -> BTreeMap<String, S
         for file in world.files(name).unwrap() {
             out.insert(format!("{name} file {}", file.path), file.content_b64);
         }
-        for probe in probes {
-            let argv: Vec<String> = probe.iter().map(ToString::to_string).collect();
-            if let Some(rule) = world.find_command(name, &argv, None, None).unwrap() {
-                let stdout = world.command(rule, name, &argv, None, None).unwrap();
-                out.insert(format!("{name} run {}", argv.join(" ")), stdout);
+        let sid_users: Vec<String> = barbecue_core::scenario::host_sids(host)
+            .iter()
+            .map(|sid| format!("{}adm", sid.to_lowercase()))
+            .collect();
+        let mut runs: Vec<(Vec<String>, Option<&str>)> = probes
+            .iter()
+            .map(|probe| (probe.iter().map(ToString::to_string).collect(), None))
+            .collect();
+        // dispwork.go runs disp+work as each <sid>adm.
+        for user in &sid_users {
+            runs.push((vec!["disp+work".to_string()], Some(user.as_str())));
+        }
+        for (argv, user) in runs {
+            if let Some(rule) = world.find_command(name, &argv, user, None).unwrap() {
+                let stdout = world.command(rule, name, &argv, user, None).unwrap();
+                let who = user.unwrap_or("root");
+                out.insert(format!("{name} run {} as {who}", argv.join(" ")), stdout);
+            }
+        }
+        // The instances of a hand-made host (`sap.instances`) and of an imported one
+        // (`sap_instances`, the numbers of its SAPControl sockets).
+        let numbers: Vec<&str> = host
+            .pointer("/sap/instances")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i["number"].as_str())
+            .chain(
+                host["sap_instances"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| n.as_str()),
+            )
+            .collect();
+        for number in numbers {
+            for operation in ["HACheckConfig", "HAGetFailoverConfig"] {
+                if let Some(rule) = world.find_soap(name, number, operation).unwrap() {
+                    let answer = match world.soap_fault(rule, name, number, operation).unwrap() {
+                        Some(fault) => fault,
+                        None => world
+                            .soap(rule, name, number, operation)
+                            .unwrap_or_else(|e| panic!("{name} {number} {operation}: {e}")),
+                    };
+                    out.insert(format!("{name} soap {number} {operation}"), answer);
+                }
             }
         }
     }
@@ -112,27 +189,34 @@ fn surface(scenario: &Scenario, model: &serde_json::Value) -> BTreeMap<String, S
 
 #[test]
 fn the_patch_of_each_flip_spec_changes_what_the_agent_reads() {
-    for path in specs_in(&root().join("specs/checks")) {
+    for path in flip_specs() {
         let spec = Spec::load(&path).unwrap();
-        let patches: Vec<Patch> = spec
-            .when
-            .iter()
-            .filter_map(|s| match &s.step {
-                Step::Patch(p) => Some(p.clone()),
-                _ => None,
-            })
-            .flatten()
-            .collect();
+        let patches_of = |steps: &[barbecue::spec::model::PlannedStep]| -> Vec<Patch> {
+            steps
+                .iter()
+                .filter_map(|s| match &s.step {
+                    Step::Patch(p) => Some(p.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .collect()
+        };
+        let patches = patches_of(&spec.when);
         assert!(!patches.is_empty(), "{}: no patch", path.display());
         let scenario = Scenario::load(
-            &root().join("scenarios").join(spec.scenario_name()),
+            &scenario_dir(&spec.scenario_name()),
             &root().join("templates"),
             Some(&spec.salt()),
         )
         .unwrap();
+        // The patches of the given part apply first.
+        let mut start = scenario.model.clone();
+        for patch in patches_of(&spec.given) {
+            apply(&mut start, &patch).unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
+        }
         for patch in &patches {
             if let Patch::Set { path: target, .. } = patch {
-                let found = barbecue_core::patch::get(&scenario.model, target).unwrap();
+                let found = barbecue_core::patch::get(&start, target).unwrap();
                 assert!(
                     found.is_some(),
                     "{}: {target} is not in the model",
@@ -140,8 +224,8 @@ fn the_patch_of_each_flip_spec_changes_what_the_agent_reads() {
                 );
             }
         }
-        let before = surface(&scenario, &scenario.model);
-        let mut model = scenario.model.clone();
+        let before = surface(&scenario, &start);
+        let mut model = start.clone();
         for patch in &patches {
             apply(&mut model, patch).unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
         }

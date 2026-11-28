@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 # Fake agents: full coverage (design addendum)
 
 Status: approved by Nelson on 2026-11-27 ("go with option A", "ok, let's go").

@@ -1,5 +1,7 @@
-{#- SPDX-FileCopyrightText: SUSE LLC -#}
-{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
 {# `saphostctrl -function ListInstances`: one line per instance with a kernel. #}
 {% for i in host.sap.instances | default([]) if i.kernel is defined %}
  Inst Info : {{ i.sid }} - {{ i.number }} - {{ i.hostname | default(host.name) }} - {{ i.kernel.release }}, patch {{ i.kernel.patch }}, changelist {{ i.kernel.changelist }}

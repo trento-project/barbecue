@@ -68,12 +68,21 @@ impl Rules {
         self.command_candidates(host, argv, user).into_iter().next()
     }
 
-    /// Fail early on a regex that does not compile.
+    /// Fail early on a regex that does not compile, and on a SOAP rule without exactly one
+    /// of `template` and `fault`.
     pub fn validate(&self) -> anyhow::Result<()> {
         for rule in &self.commands {
             if let ArgMatch::Regex(pattern) = &rule.args {
                 Regex::new(pattern)
                     .map_err(|e| anyhow::anyhow!("rule {}: bad regex {pattern:?}: {e}", rule.id))?;
+            }
+        }
+        for rule in &self.soap {
+            if rule.template.is_empty() == rule.fault.is_none() {
+                anyhow::bail!(
+                    "SOAP rule {}: give a template or a fault, one of the two",
+                    rule.id
+                );
             }
         }
         Ok(())

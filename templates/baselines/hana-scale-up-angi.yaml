@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Best practice for a HANA scale-up cluster with SAPHanaSR-angi: the values that the checks
+# catalog 1.4.0 expects for hana_scale_up clusters with the angi architecture. The `per_sid`
+# part is rendered once for each SAP system of the host, with its SID as `sid`. A scenario
+# lists the baselines it uses, and its own values win. An imported cluster whose CIB has
+# the cluster property `hana_<sid>_glob_topology=ScaleUp` gets it too.
+host:
+  # 9FEFB0, 9FAAD0, 82A031 (pacemaker), DC5429, DF8328 (corosync), 0B2F82, 31ADCA
+  # (SAPHanaSR-angi), F50AF5, BC9DF9 (python3), CAEFF1, D028B9 (SLES_SAP-release).
+  packages:
+    pacemaker: { version: "2.1.10+20250718.fdf796ebc8", installtime: 1767225600 }
+    corosync: { version: "3.1.9", installtime: 1767225600 }
+    SAPHanaSR-angi: { version: "1.2.10", installtime: 1767225600 }
+    python3: { version: "3.13.5", installtime: 1767225600 }
+    SLES_SAP-release: { version: "16.0", installtime: 1767225600 }
+  units:
+    pacemaker.service: { description: Pacemaker High Availability Cluster Manager, load_state: loaded, unit_file_state: enabled, active_state: active }
+  os:
+    # A test-only password, never a real one (790926).
+    users:
+      hacluster: { uid: 90, gid: 90, description: heartbeat processes, home: /var/lib/heartbeat/cores/hacluster, shell: /bin/bash, password: barbecue-test-only }
+    groups:
+      haclient: { gid: 90, users: [hacluster] }
+      sapsys: { gid: 79, users: [] }
+      sapinst: { gid: 1001, users: [] }
+  # 438525: /etc/hosts names every cluster node, the same on each node.
+  network:
+    hosts: []
+  sap:
+    # 2A4BEE, 2A4BEF, 2A4BF0: the angi hooks in the global.ini of every HANA system of the
+    # host.
+    global_ini:
+      ha_dr_provider_sushanasr: { provider: susHanaSR, path: /usr/share/SAPHanaSR-angi, execution_order: 1 }
+      ha_dr_provider_sustkover: { provider: susTkOver, path: /usr/share/SAPHanaSR-angi, execution_order: 2 }
+      ha_dr_provider_suschksrv: { provider: susChkSrv, path: /usr/share/SAPHanaSR-angi, execution_order: 3, action_on_lost: stop }
+      trace: { ha_dr_sushanasr: info, ha_dr_sustkover: info, ha_dr_suschksrv: info }
+    # ABA3CA: the SAP host agent answers Ping.
+    hostctrl: { ping: SUCCESS, elapsed_usec: 543 }
+per_sid:
+  os:
+    users:
+      "{{ sid | lower }}adm": { uid: 1001, gid: 79, description: SAP System Administrator, home: "/home/{{ sid | lower }}adm", shell: /bin/sh }
+    groups:
+      sapinst: { users: ["{{ sid | lower }}adm"] }
+    # 8F6362 and 8F6363: with angi the hook helper is /usr/bin/SAPHanaSR-hookHelper.
+    sudoers:
+      "{{ sid | lower }}adm":
+        - { run_as: ALL, nopasswd: true, commands: ["/usr/sbin/crm_attribute -n hana_{{ sid | lower }}_site_srHook_*"] }
+        - { run_as: ALL, nopasswd: true, commands: ['/usr/bin/SAPHanaSR-hookHelper --sid\={{ sid }} --case\=checkTakeover'] }
