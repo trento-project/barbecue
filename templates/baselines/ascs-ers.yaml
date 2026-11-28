@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Best practice for an ASCS/ERS cluster: the values that the checks catalog 1.4.0 expects for
-# ascs_ers clusters, in the gatherers that read the host. The texts below read the SID of the
-# first instance in `sap.instances`. A host with more than one SID needs its own values. A
-# scenario lists the baselines it uses, and its own values win.
+# ascs_ers clusters, in the gatherers that read the host. The `per_sid` part is rendered once
+# for each SAP system of the host, with its SID as `sid`. A scenario lists the baselines it
+# uses, and its own values win. An imported cluster with an even number of SAPInstance
+# resources (not HDB) gets it too.
 host:
   # 9FEFB0, 9FAAD0, 82A031, DC5429, DF8328, F50AF5, BC9DF9, CAEFF1, D028B9, and the
   # NetWeaver packages of 33B87B, 442182, 48EEDC, 801E6A, 87EE50 and C74B02.
@@ -31,18 +32,58 @@ host:
     users:
       hacluster: { uid: 90, gid: 90, description: heartbeat processes, home: /var/lib/heartbeat/cores/hacluster, shell: /bin/bash, password: barbecue-test-only }
       sapadm: { uid: 1002, gid: 79, description: SAP System Administrator, home: /home/sapadm, shell: /bin/false }
-      "{{ host.sap.instances[0].sid | lower }}adm": { uid: 1001, gid: 79, description: SAP System Administrator, home: "/home/{{ host.sap.instances[0].sid | lower }}adm", shell: /bin/sh }
     # BE3C0E, 73BB51, 5B7C59, 9C304A.
     groups:
-      sapsys: { gid: 79, users: ["{{ host.sap.instances[0].sid | lower }}adm"] }
-      sapinst: { gid: 1001, users: [root, "{{ host.sap.instances[0].sid | lower }}adm"] }
-      haclient: { gid: 90, users: [hacluster, "{{ host.sap.instances[0].sid | lower }}adm"] }
+      sapsys: { gid: 79, users: [] }
+      sapinst: { gid: 1001, users: [root] }
+      haclient: { gid: 90, users: [hacluster] }
+    # E090D8: /usr/sap is local, /sapmnt is the shared NFS file system.
+    fstab:
+      - { device: /dev/vda2, mount_point: /, fs_type: btrfs, options: [defaults], backup: 0, check_order: 0 }
+      - { device: /dev/mapper/vg_sap-lv_usrsap, mount_point: /usr/sap, fs_type: xfs, options: [defaults], backup: 0, check_order: 0 }
+      - { device: "nfs.example.com:/sapmnt", mount_point: /sapmnt, fs_type: nfs4, options: [defaults], backup: 0, check_order: 0 }
   # 438525: /etc/hosts names every cluster node, the same on each node.
   network:
     hosts: []
   sap:
     # ABA3CA: the SAP host agent answers Ping.
     hostctrl: { ping: SUCCESS, elapsed_usec: 543 }
+    # A8196A, 6E6395, DFDB82: the HA interface of every ASCS and ERS instance of an imported
+    # host (rules ha-check-config-imported and ha-get-failover-config-imported).
+    ha_check_config:
+      - { state: SAPControl-HA-SUCCESS, category: SAPControl-SAP-CONFIGURATION, description: Redundant ABAP instance configuration, comment: "2 ABAP instances detected" }
+      - { state: SAPControl-HA-SUCCESS, category: SAPControl-SAP-CONFIGURATION, description: Enqueue separation, comment: "All Enqueue server separated from application server" }
+      - { state: SAPControl-HA-SUCCESS, category: SAPControl-SAP-STATE, description: HA library loaded, comment: "saphascriptco.so with sap_suse_cluster_connector" }
+    ha_failover_config:
+      ha_active: true
+      ha_product_version: SUSE Linux Enterprise Server for SAP Applications 16.0
+      ha_sap_interface_version: sap_suse_cluster_connector 3.1.3
+      ha_documentation: https://www.suse.com/products/sles-for-sap/resource-library/sap-best-practices/
+      ha_active_nodes: ""
+      ha_nodes: "{{ cluster.nodes }}"
+    # 810D2E, EE4EF9, F6CFDB, 0D636F, C835E0, F55857: the profile parameters of the ASCS and
+    # ERS instances that the CIB names (rule sap-imported-ha-profile). The message server
+    # restarts, the enqueue server and the enqueue replicator start, and both load the HA
+    # script connector.
+    ha_profiles:
+      ascs:
+        Restart_Program_00: local $(_MS) pf=$(_PF)
+        Start_Program_01: local $(_EN) pf=$(_PF)
+        service/halib: $(DIR_CT_RUN)/saphascriptco.so
+        service/halib_cluster_connector: /usr/bin/sap_suse_cluster_connector
+      ers:
+        Start_Program_00: local $(_ER) pf=$(_PFL) NR=$(SCSID)
+        service/halib: $(DIR_CT_RUN)/saphascriptco.so
+        service/halib_cluster_connector: /usr/bin/sap_suse_cluster_connector
+per_sid:
+  os:
+    users:
+      "{{ sid | lower }}adm": { uid: 1001, gid: 79, description: SAP System Administrator, home: "/home/{{ sid | lower }}adm", shell: /bin/sh }
+    groups:
+      sapsys: { users: ["{{ sid | lower }}adm"] }
+      sapinst: { users: [root, "{{ sid | lower }}adm"] }
+      haclient: { users: [hacluster, "{{ sid | lower }}adm"] }
+  sap:
     # 9C7296: a kernel that supports systemd (788 or newer).
     disp_work:
-      "{{ host.sap.instances[0].sid }}": { kernel_release: "793", compilation_mode: UNICODE, patch_number: "400" }
+      "{{ sid }}": { kernel_release: "793", compilation_mode: UNICODE, patch_number: "400" }

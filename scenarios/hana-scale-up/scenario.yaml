@@ -13,8 +13,8 @@
 # - Keys with dots (units, packages) stay map keys. Address them with a quoted segment:
 #   hosts[name=node01].units["saptune.service"].active_state
 # - The best-practice values come from the baselines in templates/baselines/: kvm for the
-#   provider, hana-scale-up for the cluster type. They merge under the values of this file,
-#   so this file wins. A spec patches the merged model.
+#   provider, hana-scale-up for the cluster type, saptune-hana for saptune. They merge under
+#   the values of this file, so this file wins. A spec patches the merged model.
 #
 # Machine IDs, the corosync authkey and the HANA landscape id are not pinned: they derive from
 # the scenario name (or from the spec name in a test run), so two specs never share a host, a
@@ -22,7 +22,7 @@
 # The IPs sit in the lower half of the default stack subnet 172.31.0.0/24: `barbecue up`
 # gives each fake host its IP, and docker hands the upper half to the other services.
 name: hana-scale-up
-baselines: [kvm, hana-scale-up]
+baselines: [kvm, hana-scale-up, saptune-hana]
 hosts:
   - name: node01
     ip: 172.31.0.11

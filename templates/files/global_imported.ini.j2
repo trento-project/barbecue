@@ -1,0 +1,23 @@
+{#- SPDX-FileCopyrightText: SUSE LLC -#}
+{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{# The global.ini of an imported HANA system (`extra.item`): the system replication of its
+   instance as `hdbnsutil -sr_state` of the fixture reports it, then the sections of
+   `sap.global_ini`, the same for every HANA system of the host. #}
+{% set sr = (extra.item.instances | default([]) | selectattr("sr_state", "defined") | map(attribute="sr_state") | first) %}
+{% if sr is defined and sr.site_name is defined %}
+[system_replication]
+mode = {{ sr.mode | default("none") }}
+actual_mode = {{ sr.mode | default("none") }}
+site_id = {{ sr.site_id | default("") }}
+site_name = {{ sr.site_name }}
+{% if sr.operation_mode is defined and sr.mode | default("") != "primary" %}
+operation_mode = {{ sr.operation_mode }}
+{% endif %}
+{% endif %}
+{% for section, keys in host.sap.global_ini | items %}
+
+[{{ section }}]
+{% for key, value in keys | items %}
+{{ key }} = {{ value }}
+{% endfor %}
+{% endfor %}

@@ -26,22 +26,53 @@ reads the new value.
 
 ## The baseline model
 
-The best-practice values come from baselines, model fragments in `templates/baselines/`:
-one per provider (`azure`, `aws`, `gcp`, `kvm`, `vmware`, `nutanix`) and one per cluster type
-(`hana-scale-up`, `hana-scale-out`, `ascs-ers`). The values follow the expectations of the
-checks catalog 1.4.0. A scenario lists the baselines it uses:
+The best-practice values come from baselines. A baseline is a model fragment in
+`templates/baselines/`. There are three kinds:
+
+- One per provider: `azure`, `aws`, `gcp`, `kvm`, `vmware` and `nutanix`.
+- One per cluster type and architecture. `hana-scale-up` and `hana-scale-out` are for the
+  classic SAPHanaSR. `hana-scale-up-angi` and `hana-scale-out-angi` are for SAPHanaSR-angi.
+  `ascs-ers` is for ASCS/ERS clusters.
+- `saptune-hana`: saptune applies the HANA solution.
+
+The values follow the expectations of the checks catalog 1.4.0. A hand-made scenario lists the
+baselines it uses:
 
 ```yaml
-baselines: [kvm, hana-scale-up]
+baselines: [kvm, hana-scale-up, saptune-hana]
 ```
 
-`Scenario::load` merges them under the scenario's own values, so the scenario wins. The
-`host` fragment goes to every node of a cluster, the `cluster` fragment to every cluster. Maps
-merge deeply, other values replace. Text values are templates: the `hana-scale-up` baseline
-writes the `<sid>adm` user and its sudoers entries from `host.sap.hana.sid`. A spec patches the
-merged model.
+`Scenario::load` merges the baselines under the values of the scenario, so the scenario wins.
+The `host` fragment goes to every node of a cluster. The `cluster` fragment goes to every
+cluster. Maps merge deeply. Other values replace. Text values are templates.
 
-`hana-scale-up` uses `kvm` and `hana-scale-up`, so every check in the list passes at baseline:
+The `per_sid` fragment is a host fragment for each SAP system of the host. The loader renders
+it once for each SID, with the SID as `sid`. The SIDs come from `sap.hana.sid`,
+`sap.instances[].sid` and `sap.systems[].sid`. The renders merge, and their lists join. So
+`sapsys` lists the `<sid>adm` user of each system. A spec patches the merged model.
+
+### Imported landscapes
+
+An imported scenario in `scenarios/photofinish/` lists no baselines. The loader finds the
+environment of each imported cluster in its CIB tree, like web 3.2.0 does
+(`cluster_discovery_payload.ex`). The cluster and its nodes get two baselines:
+
+- The baseline of the provider. The provider is the `cloud.provider` of the nodes. Bare metal
+  and xen have no baseline.
+- The baseline of the type. The rules are in this order:
+  1. The cluster property `hana_<sid>_glob_topology` gives `hana-scale-up-angi` (`ScaleUp`)
+     or `hana-scale-out-angi` (`ScaleOut`).
+  2. `SAPHanaTopology` with `SAPHana` gives `hana-scale-up`.
+  3. `SAPHanaTopology` with `SAPHanaController` gives `hana-scale-out`.
+  4. An even number of `SAPInstance` resources (not HDB) gives `ascs-ers`.
+
+Imported values always win. A baseline only adds the keys that the fixture does not have. The
+test `no_baseline_hides_a_value_of_an_imported_scenario` in `gatherers.rs` proves it for each
+imported landscape. An imported landscape never gets `saptune-hana`, because its hosts keep the
+saptune state of their fixture. The generated files in `scenarios/photofinish/` do not change.
+
+`hana-scale-up` uses `kvm`, `hana-scale-up` and `saptune-hana`, so every check in the list
+passes at baseline:
 
 - Corosync `token` is 5000 and `consensus` is 6000 (Azure and AWS use 30000 and 36000).
 - SBD `watchdog_timeout` is 15, `msgwait_timeout` is 30 and `SBD_STARTMODE` is `clean`.
@@ -129,7 +160,7 @@ next section).
 | `os-release` | Reads `/etc/os-release` | File rule `etc-os-release`, `host.os.release` |
 | `products` | Reads every file of `/etc/products.d/` as XML | File rule `etc-products`, `host.os.products` (file name to XML tree) |
 | `dir_scan` | Globs a path, reads the owner and the group of each match | File rule `host-files`, `host.files` (path to content, owner, group, mode). fakehost gives each file its owner and group |
-| `ini_files` | Reads `global.ini` of each SAP system | File rule `hana-global-ini`, extra sections in `host.sap.hana.global_ini` |
+| `ini_files` | Reads `global.ini` of each SAP system | File rules `hana-global-ini` and `sap-imported-global-ini`, extra sections in `host.sap.global_ini` |
 | `sap_profiles` | Reads `/sapmnt/<SID>/profile/*` of each SAP system | File rule `sap-profiles`, `host.sap.profiles` |
 | `sapservices` | Reads `/usr/sap/sapservices` | File rule `sapservices`, `host.sap.sapservices` or the derived HANA line |
 | `saphostctrl` | Runs `saphostctrl -function Ping` or `ListInstances` | Command rules `saphostctrl-ping` and `saphostctrl-list-instances`, `host.sap.hostctrl` and the `kernel` of each instance |

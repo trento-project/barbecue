@@ -72,6 +72,14 @@ files:
     each: host.sap.systems | selectattr("databases", "defined") | rejectattr("databases", "none") | list
     path: "/usr/sap/{{ extra.item.sid }}/SYS/global/hdb/mdc/databases.lst"
     template: sap/imported_databases.j2
+  # The global.ini of each imported HANA system (one with a landscape id): its system
+  # replication, then the sections of `sap.global_ini`, which the baseline of its cluster
+  # type brings (ini_files@v1 reads it).
+  - id: sap-imported-global-ini
+    when: host.sap is defined and host.sap.systems is defined and host.sap.global_ini is defined
+    each: host.sap.systems | selectattr("landscape_id", "defined") | list
+    path: "/usr/sap/{{ extra.item.sid }}/SYS/global/hdb/custom/config/global.ini"
+    template: files/global_imported.ini.j2
   - id: sap-imported-instance
     when: *imported_systems
     each: &imported_instances host.sap.systems | sum(attribute="instances", start=[])

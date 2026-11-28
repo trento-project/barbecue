@@ -46,6 +46,14 @@ files:
     template: files/sap_profile.j2
     when: host.sap is defined and host.sap.profiles is defined
     each: host.sap.profiles
+  # The ASCS and ERS profiles that the CIB of the host's cluster names (the InstanceName of
+  # each SAPInstance resource), on every node: /sapmnt is a shared file system.
+  # `sap.ha_profiles` has the parameters of each kind, `ascs` and `ers`.
+  - id: sap-imported-ha-profile
+    path: "/sapmnt/{{ (extra.item.params.InstanceName | split('_') | list)[0] }}/profile/{{ extra.item.params.InstanceName }}"
+    template: files/sap_ha_profile.j2
+    when: host.sap is defined and host.sap.ha_profiles is defined and cluster is not none and cluster.cib is defined
+    each: cib_primitives(cluster.cib, "SAPInstance") | selectattr("params.InstanceName", "defined") | list
 
 soap:
   # The `kernel` of the instance: {release, patch, changelist, rks_level, build,
@@ -63,6 +71,17 @@ soap:
   # ha_sap_interface_version, ha_documentation, ha_active_nodes, ha_nodes}.
   - id: ha-get-failover-config
     when: 'host.sap is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", extra.instance) | selectattr("ha_failover_config", "defined") | list | length > 0'
+    operation: HAGetFailoverConfig
+    template: soap/ha_get_failover_config.j2
+  # An ASCS or ERS instance of an imported host (any imported instance but HDB): the HA
+  # interface of `sap.ha_check_config` and `sap.ha_failover_config`, which the ascs-ers
+  # baseline brings, the same for each such instance.
+  - id: ha-check-config-imported
+    when: 'host.sap is defined and host.sap.systems is defined and host.sap.ha_check_config is defined and host.sap.systems | sum(attribute="instances", start=[]) | selectattr("name", "endingwith", extra.instance) | rejectattr("name", "startingwith", "HDB") | list | length > 0'
+    operation: HACheckConfig
+    template: soap/ha_check_config.j2
+  - id: ha-get-failover-config-imported
+    when: 'host.sap is defined and host.sap.systems is defined and host.sap.ha_failover_config is defined and host.sap.systems | sum(attribute="instances", start=[]) | selectattr("name", "endingwith", extra.instance) | rejectattr("name", "startingwith", "HDB") | list | length > 0'
     operation: HAGetFailoverConfig
     template: soap/ha_get_failover_config.j2
   # A HANA instance (sap.hana, or an imported HDB instance) has no HA connector, so

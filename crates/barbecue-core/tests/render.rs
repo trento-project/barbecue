@@ -340,3 +340,50 @@ fn the_sha512_crypt_filter_matches_crypt3() {
     let bad = renderer.render_str(r#"{{ "x" | sha512_crypt("no$salt") }}"#, &ctx);
     assert!(bad.is_err(), "a salt with `$` cannot be read back");
 }
+
+/// `cib_primitives(cib, type)` lists the primitives of a CIB tree of the model with that
+/// type, wherever they sit (group, clone), each with its `id`, `type` and the nvpairs of its
+/// `instance_attributes` as `params`.
+#[test]
+fn cib_primitives_lists_the_primitives_of_a_type_with_their_parameters() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let nv = |name: &str, value: &str| json!({"tag": "nvpair", "attrs": {"id": format!("x-{name}"), "name": name, "value": value}});
+    let primitive = |id: &str, kind: &str, params: Vec<serde_json::Value>| {
+        json!({"tag": "primitive", "attrs": {"id": id, "class": "ocf", "type": kind}, "children": [
+            {"tag": "instance_attributes", "attrs": {"id": format!("{id}-ia")}, "children": params},
+            {"tag": "meta_attributes", "children": [nv("resource-stickiness", "5000")]}
+        ]})
+    };
+    let cib = json!({"tag": "cib", "children": [{"tag": "configuration", "children": [{"tag": "resources", "children": [
+        {"tag": "group", "attrs": {"id": "grp_ASCS"}, "children": [
+            primitive("rsc_fs", "Filesystem", vec![nv("directory", "/usr/sap/NWD/ASCS00")]),
+            primitive("rsc_sap_NWD_ASCS00", "SAPInstance", vec![nv("InstanceName", "NWD_ASCS00_sapnwdas"), nv("START_PROFILE", "/sapmnt/NWD/profile/NWD_ASCS00_sapnwdas")])
+        ]},
+        primitive("rsc_sap_NWD_ERS10", "SAPInstance", vec![nv("InstanceName", "NWD_ERS10_sapnwder")])
+    ]}]}]});
+    let model = json!({});
+    let host = json!({"cib": cib});
+    let counters = BTreeMap::new();
+    let ctx = context(&model, &host, &[], &counters);
+    let out = renderer
+        .render_str(
+            r#"{{ cib_primitives(host.cib, "SAPInstance") | tojson }}"#,
+            &ctx,
+        )
+        .unwrap();
+    let list: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        list,
+        json!([
+            {"id": "rsc_sap_NWD_ASCS00", "type": "SAPInstance", "params": {"InstanceName": "NWD_ASCS00_sapnwdas", "START_PROFILE": "/sapmnt/NWD/profile/NWD_ASCS00_sapnwdas"}},
+            {"id": "rsc_sap_NWD_ERS10", "type": "SAPInstance", "params": {"InstanceName": "NWD_ERS10_sapnwder"}}
+        ])
+    );
+    let none = renderer
+        .render_str(
+            r#"{{ cib_primitives(host.cib, "SAPHana") | length }}"#,
+            &ctx,
+        )
+        .unwrap();
+    assert_eq!(none, "0");
+}

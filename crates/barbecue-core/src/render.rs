@@ -110,7 +110,60 @@ pub(crate) fn environment() -> Result<Environment<'static>> {
         crypt::sha512_crypt(password, salt).map_err(template_error)
     });
     env.add_function("at", at);
+    env.add_function("cib_primitives", cib_primitives);
     Ok(env)
+}
+
+/// `cib_primitives(cib, "SAPInstance")`: the primitives of that type in a CIB tree of the
+/// model, in document order, wherever they sit (a group, a clone). Each is
+/// `{id, type, params}`, `params` the nvpairs of its `instance_attributes`.
+fn cib_primitives(cib: Value, kind: &str) -> Result<Value, minijinja::Error> {
+    fn walk(tree: &Json, kind: &str, out: &mut Vec<Json>) {
+        let attr = |key: &str| tree.get("attrs").and_then(|a| a.get(key)).cloned();
+        if tree.get("tag").and_then(Json::as_str) == Some("primitive")
+            && attr("type").as_ref().and_then(Json::as_str) == Some(kind)
+        {
+            let mut params = serde_json::Map::new();
+            let children = tree.get("children").and_then(Json::as_array);
+            for set in children
+                .into_iter()
+                .flatten()
+                .filter(|c| c.get("tag").and_then(Json::as_str) == Some("instance_attributes"))
+            {
+                let pairs = set.get("children").and_then(Json::as_array);
+                for pair in pairs.into_iter().flatten() {
+                    let a = pair.get("attrs");
+                    let name = a.and_then(|a| a.get("name")).and_then(Json::as_str);
+                    let value = a.and_then(|a| a.get("value")).cloned();
+                    if let (Some(name), Some(value)) = (name, value) {
+                        params.insert(name.to_string(), value);
+                    }
+                }
+            }
+            out.push(serde_json::json!({
+                "id": attr("id").unwrap_or(Json::Null),
+                "type": kind,
+                "params": params,
+            }));
+        }
+        for child in tree
+            .get("children")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+        {
+            walk(child, kind, out);
+        }
+    }
+    if cib.is_undefined() {
+        return Err(minijinja::Error::new(
+            ErrorKind::UndefinedError,
+            "cib_primitives(): the CIB tree is undefined",
+        ));
+    }
+    let mut out = Vec::new();
+    walk(&to_json(&cib)?, kind, &mut out);
+    Ok(ser(out))
 }
 
 /// `{{ tree | xml }}` writes an XML tree of the model. The result is marked safe, so a

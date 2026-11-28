@@ -245,60 +245,86 @@ fn merge_rules(library: Rules, own: Rules) -> Rules {
 
 /// A model fragment with the best-practice values of one environment, in
 /// `templates_dir/baselines/<name>.yaml`: `host` merges into every host of the scenario,
-/// `cluster` into every cluster.
+/// `cluster` into every cluster. `per_sid` is a host fragment rendered once for each SAP
+/// system of the host, see [`host_sids`].
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Baseline {
     host: Option<Value>,
+    per_sid: Option<Value>,
     cluster: Option<Value>,
 }
 
-/// Merges the baselines that the model lists under `baselines`, then removes that list.
+/// Merges the baselines into the hosts and clusters of the model.
 ///
-/// A baseline describes a cluster type or the provider of a cluster: its `host` fragment
-/// goes to each host that is a node of a cluster, its `cluster` fragment to each cluster.
-/// For each of them, the fragments merge in list order, a later one wins, and the scenario
-/// wins over all of them. Maps merge deeply, any other value replaces. Text values are
-/// templates, rendered for each host with `host` (the host as the scenario writes it),
-/// `cluster` and `model`, and for each cluster with `cluster` and `model`. A text that is a
-/// single expression keeps the type of its value.
+/// A scenario that lists `baselines` gets those, in list order, for every cluster and every
+/// node of a cluster; the list is removed from the model. A scenario without the list (an
+/// imported one) gets, for each cluster with a CIB tree, the baselines of that cluster's
+/// environment, see [`environment_baselines`]; they go to that cluster and its nodes.
+///
+/// A baseline describes a cluster type or the provider of a cluster. For each host or
+/// cluster, the fragments merge in list order, a later one wins, and the scenario wins over
+/// all of them. Maps merge deeply, any other value replaces. Text values are templates,
+/// rendered for each host with `host` (the host as the scenario writes it), `cluster` and
+/// `model`, and for each cluster with `cluster` and `model`. A text that is a single
+/// expression keeps the type of its value. The `per_sid` fragment also sees `sid`.
 fn apply_baselines(model: &mut Value, templates_dir: &Path) -> Result<()> {
-    let Some(list) = model.as_object_mut().and_then(|m| m.remove("baselines")) else {
-        return Ok(());
-    };
-    let names: Vec<String> =
-        serde_json::from_value(list).context("`baselines` must be a list of names")?;
-    let mut baselines = Vec::new();
-    for name in names {
-        let safe = !name.starts_with('.')
-            && !name.is_empty()
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
-        if !safe {
-            bail!("baseline {name:?}: a name has only letters, digits, `.`, `_` and `-`");
-        }
-        let path = templates_dir.join("baselines").join(format!("{name}.yaml"));
-        let baseline: Baseline = read_yaml(&path)
-            .with_context(|| format!("baseline {name:?}"))?
-            .with_context(|| format!("unknown baseline {name:?}: {} is missing", path.display()))?;
-        baselines.push((name, baseline));
-    }
-    if baselines.is_empty() {
-        return Ok(());
-    }
-    let env = render::environment()?;
+    let listed = model.as_object_mut().and_then(|m| m.remove("baselines"));
     let scenario = model.clone();
-    let counters = BTreeMap::new();
-    let nodes: Vec<&str> = scenario
+    let clusters: Vec<&Value> = scenario
         .get("clusters")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|c| c.get("nodes").and_then(Value::as_array))
-        .flatten()
-        .filter_map(Value::as_str)
         .collect();
+    let mut loaded: BTreeMap<String, Baseline> = BTreeMap::new();
+    // For each cluster: the names of its baselines.
+    let plan: Vec<Vec<String>> = match listed {
+        Some(list) => {
+            let names: Vec<String> =
+                serde_json::from_value(list).context("`baselines` must be a list of names")?;
+            // A listed baseline must load, even with no cluster to merge it into.
+            for name in &names {
+                if !loaded.contains_key(name) {
+                    loaded.insert(name.clone(), load_baseline(templates_dir, name)?);
+                }
+            }
+            vec![names; clusters.len()]
+        }
+        None => clusters
+            .iter()
+            .map(|cluster| {
+                environment_baselines(&scenario, cluster)
+                    .into_iter()
+                    .filter(|name| {
+                        // A provider without a baseline (bare metal, xen) gets none.
+                        templates_dir
+                            .join("baselines")
+                            .join(format!("{name}.yaml"))
+                            .is_file()
+                    })
+                    .collect()
+            })
+            .collect(),
+    };
+    for name in plan.iter().flatten() {
+        if !loaded.contains_key(name) {
+            loaded.insert(name.clone(), load_baseline(templates_dir, name)?);
+        }
+    }
+    if loaded.is_empty() {
+        return Ok(());
+    }
+    let env = render::environment()?;
+    let counters = BTreeMap::new();
+    // The baselines of each node: those of its cluster.
+    let mut node_plan: BTreeMap<&str, &[String]> = BTreeMap::new();
+    for (cluster, names) in clusters.iter().zip(&plan) {
+        let nodes = cluster.get("nodes").and_then(Value::as_array);
+        for node in nodes.into_iter().flatten().filter_map(Value::as_str) {
+            node_plan.entry(node).or_insert(names);
+        }
+    }
     if let Some(hosts) = model.get_mut("hosts").and_then(Value::as_array_mut) {
         for host in hosts.iter_mut() {
             let label = host
@@ -306,9 +332,9 @@ fn apply_baselines(model: &mut Value, templates_dir: &Path) -> Result<()> {
                 .and_then(Value::as_str)
                 .unwrap_or("?")
                 .to_string();
-            if !nodes.contains(&label.as_str()) {
+            let Some(names) = node_plan.get(label.as_str()) else {
                 continue;
-            }
+            };
             let ctx = render::template_context(&RenderContext {
                 model: &scenario,
                 host,
@@ -316,25 +342,24 @@ fn apply_baselines(model: &mut Value, templates_dir: &Path) -> Result<()> {
                 counters: &counters,
                 extra: Value::Null,
             });
-            let fragments = baselines.iter().filter_map(|(name, b)| {
-                b.host.as_ref().map(|fragment| {
-                    actions::render_tree(&env, fragment, &ctx)
-                        .with_context(|| format!("baseline {name:?}, host {label:?}"))
-                })
+            let sids = host_sids(host);
+            let fragments = names.iter().map(|name| {
+                host_fragment(&env, &loaded[name], &ctx, &sids)
+                    .with_context(|| format!("baseline {name:?}, host {label:?}"))
             });
             *host = layered(fragments, host.clone())?;
         }
     }
-    if let Some(clusters) = model.get_mut("clusters").and_then(Value::as_array_mut) {
-        for cluster in clusters.iter_mut() {
+    if let Some(model_clusters) = model.get_mut("clusters").and_then(Value::as_array_mut) {
+        for (cluster, names) in model_clusters.iter_mut().zip(&plan) {
             let label = cluster
                 .get("name")
                 .and_then(Value::as_str)
                 .unwrap_or("?")
                 .to_string();
             let ctx = render::cluster_context(&scenario, cluster);
-            let fragments = baselines.iter().filter_map(|(name, b)| {
-                b.cluster.as_ref().map(|fragment| {
+            let fragments = names.iter().filter_map(|name| {
+                loaded[name].cluster.as_ref().map(|fragment| {
                     actions::render_tree(&env, fragment, &ctx)
                         .with_context(|| format!("baseline {name:?}, cluster {label:?}"))
                 })
@@ -343,6 +368,160 @@ fn apply_baselines(model: &mut Value, templates_dir: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn load_baseline(templates_dir: &Path, name: &str) -> Result<Baseline> {
+    let safe = !name.starts_with('.')
+        && !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    if !safe {
+        bail!("baseline {name:?}: a name has only letters, digits, `.`, `_` and `-`");
+    }
+    let path = templates_dir.join("baselines").join(format!("{name}.yaml"));
+    read_yaml(&path)
+        .with_context(|| format!("baseline {name:?}"))?
+        .with_context(|| format!("unknown baseline {name:?}: {} is missing", path.display()))
+}
+
+/// The host fragment of one baseline: `host`, then the renders of `per_sid` for each SID
+/// merged over it. The renders of `per_sid` merge with each other like maps, and their lists
+/// join (each item once).
+fn host_fragment(
+    env: &minijinja::Environment<'static>,
+    baseline: &Baseline,
+    ctx: &minijinja::Value,
+    sids: &[String],
+) -> Result<Value> {
+    let mut fragment = match &baseline.host {
+        Some(host) => actions::render_tree(env, host, ctx)?,
+        None => Value::Object(serde_json::Map::new()),
+    };
+    if let Some(per_sid) = &baseline.per_sid {
+        let mut joined = Value::Object(serde_json::Map::new());
+        for sid in sids {
+            let sid_ctx = minijinja::context! { sid => sid, ..ctx.clone() };
+            let rendered = actions::render_tree(env, per_sid, &sid_ctx)
+                .with_context(|| format!("per_sid, sid {sid:?}"))?;
+            join_into(&mut joined, rendered);
+        }
+        merge_into(&mut fragment, joined);
+    }
+    Ok(fragment)
+}
+
+/// The SAP systems of a host: `sap.hana.sid`, then each `sap.instances[].sid`, then each
+/// `sap.systems[].sid` (an imported host), each SID once.
+pub fn host_sids(host: &Value) -> Vec<String> {
+    let sap = host.get("sap");
+    let hana = sap.and_then(|s| s.pointer("/hana/sid")).into_iter();
+    let listed = |key: &str| {
+        sap.and_then(|s| s.get(key))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.get("sid"))
+    };
+    let mut sids: Vec<String> = Vec::new();
+    for sid in hana
+        .chain(listed("instances"))
+        .chain(listed("systems"))
+        .filter_map(Value::as_str)
+    {
+        if !sids.iter().any(|s| s == sid) {
+            sids.push(sid.to_string());
+        }
+    }
+    sids
+}
+
+/// The baselines of the environment of an imported cluster, as web 3.2.0 detects it from
+/// the cluster discovery (`lib/trento/discovery/payloads/cluster/cluster_discovery_payload.ex`):
+///
+/// - the provider: the `cloud.provider` of the first node that has one;
+/// - the type, read from the cluster's CIB tree (`cib`): a cluster property ending in
+///   `_glob_topology` (SAPHanaSR-angi) gives `hana-scale-up-angi` for `ScaleUp` and
+///   `hana-scale-out-angi` for `ScaleOut`. Else a `SAPHanaTopology` primitive with a
+///   `SAPHana` primitive gives `hana-scale-up`, with a `SAPHanaController` primitive
+///   `hana-scale-out`. Else an even number (two or more) of `SAPInstance` primitives whose
+///   id does not hold `HDB` gives `ascs-ers`.
+///
+/// A cluster without a CIB tree (a hand-made one) has no environment here.
+pub fn environment_baselines(model: &Value, cluster: &Value) -> Vec<String> {
+    let Some(cib) = cluster.get("cib") else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    let nodes: Vec<&str> = cluster
+        .get("nodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let provider = model
+        .get("hosts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|h| {
+            h.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| nodes.contains(&n))
+        })
+        .find_map(|h| h.pointer("/cloud/provider").and_then(Value::as_str));
+    if let Some(provider) = provider {
+        names.push(provider.to_string());
+    }
+    let mut elements = Vec::new();
+    tree_elements(cib, &mut elements);
+    fn attr<'v>(e: &'v Value, key: &str) -> Option<&'v str> {
+        e.get("attrs")?.get(key)?.as_str()
+    }
+    let topology = elements.iter().find_map(|e| {
+        let name = attr(e, "name")?;
+        (e.get("tag")? == "nvpair" && name.ends_with("_glob_topology"))
+            .then(|| attr(e, "value"))
+            .flatten()
+    });
+    let types: Vec<&str> = elements
+        .iter()
+        .filter(|e| e.get("tag").and_then(Value::as_str) == Some("primitive"))
+        .filter_map(|e| attr(e, "type"))
+        .collect();
+    let sap_instances = elements
+        .iter()
+        .filter(|e| {
+            e.get("tag").and_then(Value::as_str) == Some("primitive")
+                && attr(e, "type") == Some("SAPInstance")
+                && attr(e, "id").is_some_and(|id| !id.contains("HDB"))
+        })
+        .count();
+    let has = |t: &str| types.contains(&t);
+    let kind = match topology {
+        Some("ScaleUp") => Some("hana-scale-up-angi"),
+        Some("ScaleOut") => Some("hana-scale-out-angi"),
+        _ if has("SAPHanaTopology") && has("SAPHana") => Some("hana-scale-up"),
+        _ if has("SAPHanaTopology") && has("SAPHanaController") => Some("hana-scale-out"),
+        _ if sap_instances >= 2 && sap_instances % 2 == 0 => Some("ascs-ers"),
+        _ => None,
+    };
+    names.extend(kind.map(str::to_string));
+    names
+}
+
+/// Every element of an XML tree of the model (`{tag, attrs, children}`), depth first.
+fn tree_elements<'v>(tree: &'v Value, out: &mut Vec<&'v Value>) {
+    out.push(tree);
+    for child in tree
+        .get("children")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        tree_elements(child, out);
+    }
 }
 
 /// The fragments merged in order, then `top` merged over them.
@@ -365,6 +544,31 @@ fn merge_into(base: &mut Value, over: Value) {
                     None => {
                         base.insert(key, value);
                     }
+                }
+            }
+        }
+        (slot, over) => *slot = over,
+    }
+}
+
+/// Like [`merge_into`], but two lists join: the items of `over` that `base` lacks go after
+/// the items of `base`.
+fn join_into(base: &mut Value, over: Value) {
+    match (base, over) {
+        (Value::Object(base), Value::Object(over)) => {
+            for (key, value) in over {
+                match base.get_mut(&key) {
+                    Some(slot) => join_into(slot, value),
+                    None => {
+                        base.insert(key, value);
+                    }
+                }
+            }
+        }
+        (Value::Array(base), Value::Array(over)) => {
+            for item in over {
+                if !base.contains(&item) {
+                    base.push(item);
                 }
             }
         }
