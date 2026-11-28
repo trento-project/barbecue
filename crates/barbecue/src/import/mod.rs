@@ -28,7 +28,7 @@ use crate::roundtrip::{self, Fixture};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
 use serde_yaml_ng::Mapping;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// A payload value that no input of the model reproduces, with the reason.
@@ -167,6 +167,10 @@ pub(crate) struct Options {
     /// Every agent starts paused (`agent.running: false`): the host has its container, and
     /// web sees it only when an entry starts its agent.
     pub paused: bool,
+    /// More SAP instance numbers per host name for `sap_instances`: fakehost opens the
+    /// SAPControl sockets when the container starts, so a host has the sockets of every
+    /// instance that an entry of its landscape can give it.
+    pub extra_instances: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// One import, before it becomes files.
@@ -356,6 +360,22 @@ pub(crate) fn import_with(
             payload,
         })
         .collect();
+    for host in &mut hosts {
+        let name = host["name"].as_str().unwrap_or_default().to_string();
+        let Some(extra) = options.extra_instances.get(&name) else {
+            continue;
+        };
+        let mut numbers: BTreeSet<String> = host
+            .get("sap_instances")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        numbers.extend(extra.iter().cloned());
+        host.insert("sap_instances".into(), json!(numbers));
+    }
     let clusters = cluster::import_clusters(&nodes, &options.cluster_names);
     for (host, provider) in &clusters.providers {
         if let Some(model) = hosts.iter_mut().find(|h| h["name"] == host.as_str()) {

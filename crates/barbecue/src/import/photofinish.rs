@@ -236,6 +236,8 @@ struct Base {
     /// Fixture cluster `Id` to model cluster name.
     cluster_names: BTreeMap<String, String>,
     tables: IdTables,
+    /// SAP instance numbers per host that entries add: their sockets exist from the start.
+    extra_instances: BTreeMap<String, BTreeSet<String>>,
     entries: BTreeMap<String, Vec<Expected>>,
     /// `(action name, comment, patches)`.
     actions: Vec<(String, String, Vec<Patch>)>,
@@ -303,9 +305,51 @@ impl Base {
             hostname_of_agent,
             cluster_names,
             tables,
+            extra_instances: BTreeMap::new(),
             entries: BTreeMap::new(),
             actions: Vec::new(),
         })
+    }
+
+    /// Imports the landscape again with the SAPControl sockets of every SAP instance that the
+    /// files of the entries give its hosts.
+    fn provision_instances(&mut self, files: &[Fixture]) -> Result<()> {
+        let hostnames = self.hosts();
+        let mut extra: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for file in files
+            .iter()
+            .filter(|f| f.discovery_type == "sap_system_discovery")
+        {
+            let Some(host) = self.host_of_agent.get(&file.agent_id) else {
+                continue;
+            };
+            // The agent sends one system per SID (see `variant`). A file that cannot import
+            // fails later, with its entry in the message.
+            let mut payload = file.payload.clone();
+            merge_same_sid(&mut payload);
+            if let Ok(mapped) = super::sap::sap_system_discovery(&payload, host, &hostnames) {
+                extra
+                    .entry(host.clone())
+                    .or_default()
+                    .extend(mapped.instances);
+            }
+        }
+        if extra.is_empty() {
+            return Ok(());
+        }
+        let options = Options {
+            paused: self.folders.len() > 1,
+            extra_instances: extra.clone(),
+            ..Options::default()
+        };
+        self.import = import_with(
+            &self.fixtures,
+            &self.folders.join(", "),
+            &self.name,
+            &options,
+        )?;
+        self.extra_instances = extra;
+        Ok(())
     }
 
     fn hosts(&self) -> Vec<String> {
@@ -404,6 +448,33 @@ pub fn generate(
                     .push(name.clone());
             }
         }
+    }
+    // fakehost opens the SAPControl sockets at container start: every landscape gets the
+    // sockets of the SAP instances that the files of its entries give its hosts.
+    let mut files_of_base: BTreeMap<String, Vec<Fixture>> = BTreeMap::new();
+    for entry in source.values() {
+        let mut files = Vec::new();
+        for file in &entry.files {
+            let path = fixtures_root.join(file);
+            if path.is_file() {
+                files.push((file.clone(), roundtrip::load_fixture(&path)?));
+            }
+        }
+        let Some(primary) = primary_base(&files, &bases) else {
+            continue;
+        };
+        let mut runs_on = vec![primary.clone()];
+        runs_on.extend(containers.get(&primary).cloned().unwrap_or_default());
+        for base in runs_on {
+            let list = files_of_base.entry(base).or_default();
+            list.extend(files.iter().map(|(_, f)| f.clone()));
+        }
+    }
+    for (name, files) in &files_of_base {
+        bases
+            .get_mut(name)
+            .context("a base")?
+            .provision_instances(files)?;
     }
     let reserved = ["revert-", "agent-stop-", "agent-start-"];
     for name in source.keys() {
@@ -608,6 +679,32 @@ fn bases_hosts_of(base: &Base, folders: &[String], own: &str) -> Vec<String> {
         .collect()
 }
 
+/// The landscape of an entry of files: the single-folder landscape that holds every agent
+/// of the files, the folder of a file first, then healthy-27-node-SAP-cluster.
+fn primary_base(files: &[(String, Fixture)], bases: &BTreeMap<String, Base>) -> Option<String> {
+    let candidates: Vec<String> = bases
+        .values()
+        .filter(|b| b.folders.len() == 1)
+        .filter(|b| {
+            files
+                .iter()
+                .all(|(_, f)| b.host_of_agent.contains_key(&f.agent_id))
+        })
+        .map(|b| b.name.clone())
+        .collect();
+    let own_folder = files.iter().find_map(|(file, _)| {
+        let folder = file.split('/').next()?;
+        candidates.iter().find(|c| *c == folder).cloned()
+    });
+    own_folder.or_else(|| {
+        candidates
+            .iter()
+            .find(|c| *c == PREFERRED_BASE)
+            .or(candidates.first())
+            .cloned()
+    })
+}
+
 fn file_entry(
     name: &str,
     src: &SourceEntry,
@@ -632,28 +729,7 @@ fn file_entry(
         files: files.iter().map(|(f, _)| f.clone()).collect(),
         ..Entry::default()
     };
-    // The single-folder bases that hold every agent of the files.
-    let single: Vec<&Base> = bases.values().filter(|b| b.folders.len() == 1).collect();
-    let candidates: Vec<String> = single
-        .iter()
-        .filter(|b| {
-            files
-                .iter()
-                .all(|(_, f)| b.host_of_agent.contains_key(&f.agent_id))
-        })
-        .map(|b| b.name.clone())
-        .collect();
-    let own_folder = files.iter().find_map(|(file, _)| {
-        let folder = file.split('/').next()?;
-        candidates.iter().find(|c| *c == folder).cloned()
-    });
-    let primary = own_folder.or_else(|| {
-        candidates
-            .iter()
-            .find(|c| *c == PREFERRED_BASE)
-            .or(candidates.first())
-            .cloned()
-    });
+    let primary = primary_base(&files, bases);
     let Some(primary) = primary else {
         let agents: BTreeSet<&str> = files.iter().map(|(_, f)| f.agent_id.as_str()).collect();
         entry.not_reproducible = Some(format!(
@@ -842,6 +918,7 @@ fn variant(name: &str, base: &mut Base, files: &[(String, Fixture)]) -> Result<V
     let options = Options {
         cluster_names: base.cluster_names.clone(),
         paused: base.folders.len() > 1,
+        extra_instances: base.extra_instances.clone(),
     };
     let import = import_with(&set, &base.folders.join(", "), &base.name, &options)
         .with_context(|| format!("entry {name} on {}", base.name))?;

@@ -368,10 +368,12 @@ fn nested_maps_keep_their_names_first_and_their_trees_last() {
     );
 }
 
-/// SAPControl on a number that no instance of the host has: a real host has no socket there.
-/// The controller answers with its "no rule" SOAP fault, never with a template error.
+/// SAPControl on a number that no instance of the host has. A landscape opens the sockets of
+/// every instance that its entries can add, and a moved instance leaves its empty folder, so
+/// the agent asks. A real host has no sapstartsrv there: a rule answers with a SOAP fault,
+/// and the call is no unmatched call.
 #[tokio::test]
-async fn sapcontrol_on_a_number_without_an_instance_has_no_rule() {
+async fn sapcontrol_on_a_number_without_an_instance_answers_a_fault() {
     let (_out, controller) = controller_of(&photofinish("hana-scale-up-angi")).await;
     for operation in [
         "GetInstanceProperties",
@@ -382,13 +384,23 @@ async fn sapcontrol_on_a_number_without_an_instance_has_no_rule() {
             r#"<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/"><SOAP-ENV:Body><ns:{operation} xmlns:ns="urn:SAPControl"/></SOAP-ENV:Body></SOAP-ENV:Envelope>"#
         );
         match controller.soap("vmangi02", "77", &request).await {
-            Ok(barbecue::controller::SoapOutcome::NoRule(_)) => {}
             Ok(barbecue::controller::SoapOutcome::Response(xml)) => {
-                panic!("{operation}: an answer {xml}")
+                assert!(xml.contains("<SOAP-ENV:Fault>"), "{operation}: {xml}");
+                assert!(xml.contains("no SAP instance 77"), "{operation}: {xml}");
+            }
+            Ok(barbecue::controller::SoapOutcome::NoRule(_)) => {
+                panic!("{operation}: no rule")
             }
             Err(e) => panic!("{operation}: {e:?}"),
         }
     }
+    let unmatched = controller
+        .calls(&barbecue::controller::CallFilter {
+            unmatched: Some(true),
+            ..Default::default()
+        })
+        .await;
+    assert!(unmatched.is_empty(), "{unmatched:?}");
 }
 
 /// A note on a key that is not a plain name quotes it like a report path, so it names the

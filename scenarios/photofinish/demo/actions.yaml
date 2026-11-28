@@ -4926,9 +4926,6 @@ hana-database-detail-NEW:
         siteTier/WDF: '2'
         site_id: '2'
         site_name: WDF
-- set:
-    path: hosts[name=vmhdbdev02].sap_instances.0
-    value: '11'
 
 # Undoes hana-database-detail-NEW: the payloads of the landscape again. The agents keep running.
 revert-hana-database-detail-NEW:
@@ -5085,9 +5082,6 @@ revert-hana-database-detail-NEW:
         siteTier/WDF: '2'
         site_id: '2'
         site_name: WDF
-- set:
-    path: hosts[name=vmhdbdev02].sap_instances.0
-    value: '10'
 
 # Entry hana-database-detail-RED:
 # hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_RED.json
@@ -9800,9 +9794,6 @@ sap-system-detail-NEW:
         httpsPort: 12345
         instanceNr: 99
         startPriority: '5'
-- set:
-    path: hosts[name=vmnwdev04].sap_instances.0
-    value: '99'
 
 # Undoes sap-system-detail-NEW: the payloads of the landscape again. The agents keep running.
 revert-sap-system-detail-NEW:
@@ -9948,9 +9939,6 @@ revert-sap-system-detail-NEW:
         httpsPort: 50214
         instanceNr: 2
         startPriority: '3'
-- set:
-    path: hosts[name=vmnwdev04].sap_instances.0
-    value: '02'
 
 # Entry sap-system-detail-RED:
 # sap-system-details/1b0e9297-97dd-55d6-9874-8efde4d84c90_sap_system_discovery_RED.json
@@ -10057,8 +10045,6 @@ sap-systems-overview-HDD-10-absent:
     path: hosts[name=vmhdbdev01].agent.running
 - unset:
     path: hosts[name=vmhdbdev01].sap
-- unset:
-    path: hosts[name=vmhdbdev01].sap_instances
 
 # Undoes sap-systems-overview-HDD-10-absent: the payloads of the landscape again. The agents
 # keep running.
@@ -10385,10 +10371,6 @@ revert-sap-systems-overview-HDD-10-absent:
             site_name: NBG
       sapservices:
       - LD_LIBRARY_PATH=/usr/sap/HDD/HDB10/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/HDD/HDB10/exe/sapstartsrv pf=/usr/sap/HDD/SYS/profile/HDD_HDB10_vmhdbdev01 -D -u hddadm
-- set:
-    path: hosts[name=vmhdbdev01].sap_instances
-    value:
-    - '10'
 
 # Entry sap-systems-overview-HDD-10-present:
 # healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery.json
@@ -10417,8 +10399,6 @@ sap-systems-overview-NWD-00-absent:
     path: hosts[name=vmnwdev01].agent.running
 - unset:
     path: hosts[name=vmnwdev01].sap
-- unset:
-    path: hosts[name=vmnwdev01].sap_instances
 
 # Undoes sap-systems-overview-NWD-00-absent: the payloads of the landscape again. The agents
 # keep running.
@@ -10561,10 +10541,6 @@ revert-sap-systems-overview-NWD-00-absent:
             startPriority: '3'
       sapservices:
       - LD_LIBRARY_PATH=/usr/sap/NWD/ASCS00/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWD/ASCS00/exe/sapstartsrv pf=/usr/sap/NWD/SYS/profile/NWD_ASCS00_sapnwdas -D -u nwdadm
-- set:
-    path: hosts[name=vmnwdev01].sap_instances
-    value:
-    - '00'
 
 # Entry sap-systems-overview-NWD-00-present:
 # healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_sap_system_discovery.json
@@ -10583,8 +10559,6 @@ sap-systems-overview-NWD-01-absent:
     path: hosts[name=vmnwdev03].agent.running
 - unset:
     path: hosts[name=vmnwdev03].sap
-- unset:
-    path: hosts[name=vmnwdev03].sap_instances
 
 # Undoes sap-systems-overview-NWD-01-absent: the payloads of the landscape again. The agents
 # keep running.
@@ -10765,10 +10739,6 @@ revert-sap-systems-overview-NWD-01-absent:
             startPriority: '3'
       sapservices:
       - LD_LIBRARY_PATH=/usr/sap/NWD/D01/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/NWD/D01/exe/sapstartsrv pf=/usr/sap/NWD/SYS/profile/NWD_D01_sapnwdpas -D -u nwdadm
-- set:
-    path: hosts[name=vmnwdev03].sap_instances
-    value:
-    - '01'
 
 # Entry sap-systems-overview-NWD-01-present:
 # healthy-27-node-SAP-cluster/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_sap_system_discovery.json
@@ -11158,11 +11128,6 @@ sap-systems-overview-moved:
         httpsPort: 50214
         instanceNr: 2
         startPriority: '3'
-- set:
-    path: hosts[name=vmnwdev02].sap_instances
-    value:
-    - '00'
-    - '10'
 
 # Undoes sap-systems-overview-moved: the payloads of the landscape again. The agents keep
 # running.
@@ -11250,10 +11215,6 @@ revert-sap-systems-overview-moved:
         httpsPort: 50214
         instanceNr: 2
         startPriority: '3'
-- set:
-    path: hosts[name=vmnwdev02].sap_instances
-    value:
-    - '10'
 
 # Entry sap-systems-overview-not-moved:
 # sap-systems-overview/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_sap_system_discovery_NOT_MOVED.json
@@ -11540,11 +11501,6 @@ sap-systems-overview-not-moved:
         httpsPort: 50214
         instanceNr: 2
         startPriority: '3'
-- set:
-    path: hosts[name=vmnwdev03].sap_instances
-    value:
-    - '01'
-    - '02'
 
 # Undoes sap-systems-overview-not-moved: the payloads of the landscape again. The agents keep
 # running.
@@ -11692,10 +11648,6 @@ revert-sap-systems-overview-not-moved:
         httpsPort: 50214
         instanceNr: 2
         startPriority: '3'
-- set:
-    path: hosts[name=vmnwdev03].sap_instances
-    value:
-    - '01'
 
 # Entry sap-systems-overview-revert-moved:
 # healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_sap_system_discovery.json

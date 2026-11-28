@@ -94,20 +94,43 @@ fn every_base_folder_has_a_fresh_import_under_scenarios_photofinish() {
     wanted_folders.push("demo");
     wanted_folders.sort();
     assert_eq!(folders, wanted_folders);
-    // actions.yaml and ids.yaml carry the photofinish entries of the folder: the import of
-    // every entry writes them (photofinish_entries.rs checks them).
+    // actions.yaml and ids.yaml carry the photofinish entries of the folder, and
+    // `sap_instances` also opens the sockets of the instances that the entries add: the
+    // import of every entry writes them (photofinish_entries.rs checks them).
     for dir in BASES {
         let imported = import::import_dir(&photofinish(dir), None).unwrap();
-        for (file, wanted) in [
-            ("scenario.yaml", &imported.scenario),
-            ("tui.yaml", &imported.tui),
-        ] {
-            let shipped = std::fs::read_to_string(scenario_dir(dir).join(file)).unwrap();
-            assert_eq!(
-                &shipped, wanted,
-                "{dir}/{file}: run scripts/import_photofinish.py --barbecue <binary>"
-            );
+        let shipped = std::fs::read_to_string(scenario_dir(dir).join("tui.yaml")).unwrap();
+        assert_eq!(
+            shipped, imported.tui,
+            "{dir}/tui.yaml: run scripts/import_photofinish.py --barbecue <binary>"
+        );
+        let shipped = std::fs::read_to_string(scenario_dir(dir).join("scenario.yaml")).unwrap();
+        let (mut shipped, mut plain): (serde_json::Value, serde_json::Value) = (
+            serde_yaml_ng::from_str(&shipped).unwrap(),
+            serde_yaml_ng::from_str(&imported.scenario).unwrap(),
+        );
+        let hosts = |model: &mut serde_json::Value| -> Vec<serde_json::Value> {
+            model["hosts"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .map(|h| {
+                    h.as_object_mut()
+                        .unwrap()
+                        .remove("sap_instances")
+                        .unwrap_or(serde_json::Value::Array(Vec::new()))
+                })
+                .collect()
+        };
+        for (more, fewer) in hosts(&mut shipped).iter().zip(hosts(&mut plain)) {
+            for number in fewer.as_array().unwrap() {
+                assert!(more.as_array().unwrap().contains(number), "{dir}: {number}");
+            }
         }
+        assert_eq!(
+            shipped, plain,
+            "{dir}/scenario.yaml: run scripts/import_photofinish.py --barbecue <binary>"
+        );
     }
 }
 

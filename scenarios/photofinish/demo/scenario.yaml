@@ -313,6 +313,7 @@ hosts:
   machine_id: 0a055c904cb654ceac9cae3fedaf40d4
   sap_instances:
   - '10'
+  - '11'
   agent:
     force_id: 0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4
     running: false
@@ -2115,6 +2116,7 @@ hosts:
   machine_id: 1b0e929797dd55d698748efde4d84c90
   sap_instances:
   - '02'
+  - '99'
   agent:
     force_id: 1b0e9297-97dd-55d6-9874-8efde4d84c90
     running: false
@@ -5584,6 +5586,7 @@ hosts:
   machine_id: 9a3ec76add4f50139cf05eb4cf89898f
   sap_instances:
   - '01'
+  - '02'
   agent:
     force_id: 9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f
     running: false
@@ -8529,6 +8532,7 @@ hosts:
   ip: 172.31.0.37
   machine_id: fb2c6b8a99155969a6b78b5a42de1971
   sap_instances:
+  - '00'
   - '10'
   agent:
     force_id: fb2c6b8a-9915-5969-a6b7-8b5a42de1971

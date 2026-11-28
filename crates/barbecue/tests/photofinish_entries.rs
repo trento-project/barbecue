@@ -493,6 +493,48 @@ fn running(model: &serde_json::Value, names: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// fakehost opens the SAPControl sockets of `sap_instances` when the container starts. A
+/// host that an entry gives a new SAP instance has its socket from the start, so no action
+/// changes `sap_instances`.
+#[test]
+fn no_action_changes_the_sapcontrol_sockets() {
+    let catalog = catalog();
+    let mut bases: BTreeSet<&str> = BTreeSet::new();
+    for entry in catalog.entries.values() {
+        bases.extend(entry.bases.iter().map(String::as_str));
+    }
+    for base in bases {
+        let scenario = Scenario::load(&scenarios_root().join(base), &templates(), None).unwrap();
+        for name in scenario.actions.keys() {
+            let patches = scenario
+                .action_patches(name, &scenario.model)
+                .unwrap()
+                .unwrap_or_default();
+            for patch in patches {
+                let text = format!("{patch:?}");
+                assert!(
+                    !text.contains(".sap_instances"),
+                    "{base} {name} changes the sockets: {}",
+                    text.chars().take(200).collect::<String>()
+                );
+            }
+        }
+    }
+    let healthy = Scenario::load(
+        &scenarios_root().join("healthy-27-node-SAP-cluster"),
+        &templates(),
+        None,
+    )
+    .unwrap();
+    let vmnwdev02 = healthy.model["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["name"] == "vmnwdev02")
+        .unwrap();
+    assert_eq!(vmnwdev02["sap_instances"], serde_json::json!(["00", "10"]));
+}
+
 /// demo holds the hosts of eight fleets with their agents paused, so web sees none of them.
 /// A fleet entry starts the agents of its folder, a file entry those of its hosts.
 #[test]

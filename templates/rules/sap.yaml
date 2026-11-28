@@ -128,7 +128,7 @@ files:
 soap:
   # The SAPControl answers of an imported instance, found by its number (the last two
   # digits of its folder name): the lists of the fixture, field by field. A number that no
-  # instance of the host has gets no rule, so the SOAP fault, like a missing socket.
+  # instance of the host has gets the fault of the rules below.
   - id: get-instance-properties-imported
     when: &imported_instance host.sap is defined and host.sap.systems is defined and host.sap.systems | sum(attribute="instances", start=[]) | selectattr("name", "endingwith", extra.instance) | list | length > 0
     operation: GetInstanceProperties
@@ -141,6 +141,21 @@ soap:
     when: *imported_instance
     operation: GetSystemInstanceList
     template: soap/get_system_instance_list_imported.xml.j2
+  # A number that no instance of an imported host has: the landscape opens the sockets of
+  # every instance that its entries can add, and a moved instance leaves its empty folder,
+  # which the agent finds. A real host runs no sapstartsrv there, so the answer is a fault.
+  - id: get-instance-properties-no-instance
+    when: &no_instance host.sap is defined and host.sap.systems is defined and host.sap.systems | sum(attribute="instances", start=[]) | selectattr("name", "endingwith", extra.instance) | list | length == 0
+    operation: GetInstanceProperties
+    template: soap/no_instance_fault.xml.j2
+  - id: get-process-list-no-instance
+    when: *no_instance
+    operation: GetProcessList
+    template: soap/no_instance_fault.xml.j2
+  - id: get-system-instance-list-no-instance
+    when: *no_instance
+    operation: GetSystemInstanceList
+    template: soap/no_instance_fault.xml.j2
   - id: get-instance-properties
     when: 'host.sap is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", extra.instance) | list | length > 0'
     operation: GetInstanceProperties
