@@ -235,3 +235,65 @@ $ docker rmi barbecue/fakehost:rpm-3.2.0-checks barbecue/controller:local-checks
 
 No container, volume or network of `barbecue-checks` is left. The shared image
 `registry.suse.com/trento/trento-checks:1.4.0` stays.
+
+## Fix round 1: the variant aws-ensa2-simple-mount
+
+A fresh stack (images built again, new database volume) on the hand-made variant:
+
+```text
+barbecue up --project checks --port-base 27000 --subnet 172.31.10.0/24 --with-server \
+  --scenario scenarios/variants/aws-ensa2-simple-mount --templates templates --build
+barbecue coverage --project checks --checks-image registry.suse.com/trento/trento-checks:1.4.0 --json
+```
+
+What web 3.2.0 sees:
+
+```text
+netweaver_cluster  ascs_ers       aws  sap_systems: NWD filesystem_resource_based false
+hana_cluster_1     hana_scale_up  aws
+NWD  ensa2
+```
+
+The run (exit 1: one landscape does not reach the whole catalog):
+
+```text
+barbecue: 148 checks, hosts vmhdbdev02 vmhdbdev01 vmnwdev04 vmnwdev01 vmnwdev03 vmnwdev02, compose project barbecue-checks
+112 of 122 checks that apply here have a host where they apply with zero gathering errors and zero facts without value. 26 checks apply to no host
+```
+
+`missing_envs` is empty: web knew every host and had attached both nodes to their clusters.
+The 12 checks that no imported landscape reaches:
+
+```text
+0D636F  applies on vmnwdev01, vmnwdev02  clean on vmnwdev01, vmnwdev02
+AFDA1E  applies on vmnwdev01, vmnwdev02  clean on vmnwdev01, vmnwdev02
+F0337F  applies on vmnwdev01, vmnwdev02  clean on vmnwdev01, vmnwdev02
+F55857  applies on vmnwdev01, vmnwdev02  clean on vmnwdev01, vmnwdev02
+1E91FF  applies on vmnwdev01, vmnwdev02  clean on vmnwdev01, vmnwdev02
+3AA324  applies on vmnwdev01, vmnwdev02  clean on vmnwdev01, vmnwdev02
+3EB4C0  applies on vmnwdev01, vmnwdev02  clean on vmnwdev01, vmnwdev02
+62A0E0  applies on vmnwdev01, vmnwdev02  clean on vmnwdev01, vmnwdev02
+801E6A  applies on vmnwdev01, vmnwdev02  clean on vmnwdev01, vmnwdev02
+805CA4  applies on vmnwdev01, vmnwdev02  clean on vmnwdev01, vmnwdev02
+83952D  applies on vmnwdev01, vmnwdev02  clean on vmnwdev01, vmnwdev02
+DAD58C  applies on vmnwdev01, vmnwdev02  clean on vmnwdev01, vmnwdev02
+```
+
+Not covered on the variant, as on `aws-landscape`: the 9 saptune checks (no saptune in the
+copied fixture) and `B3DA7E`. Calls without a rule: only `vmnwdev03` and `vmnwdev04`, which are
+in no cluster (`cibadmin`, `corosync-cmapctl`, `saphostctrl -function Ping`, `sudo`).
+
+The union of the four reports, with the empty allowlist:
+
+```text
+$ barbecue coverage --checks-image registry.suse.com/trento/trento-checks:1.4.0 \
+    --merge cov-hsu.json cov-aws.json cov-angi.json cov-variant.json
+...
+148 of 148 checks that apply to a landscape have a clean host there
+```
+
+The exit code is 0. With the allowlist of 12 entries before the variant, the same merge of the
+three earlier reports exits 0. With an empty allowlist it exits 1 and names the 12 checks:
+`Not in the allowlist: 0D636F 1E91FF 3AA324 ...`.
+
+Cleanup: `barbecue down --project checks --volumes`, both lane images removed.

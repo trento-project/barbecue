@@ -7,7 +7,8 @@
 #
 #   scripts/ci_matrix.sh specs         JSON matrix: the spec files grouped by the scenario they name
 #   scripts/ci_matrix.sh photofinish   JSON matrix: the base photofinish landscapes
-#   scripts/ci_matrix.sh coverage      JSON matrix: hana-scale-up and every photofinish landscape
+#   scripts/ci_matrix.sh coverage      JSON matrix: hana-scale-up, every photofinish landscape and
+#                                      every variant of scenarios/variants
 #
 # A photofinish landscape needs a scenario.yaml and a fixture folder for the round-trip.
 # A stack has the hosts of one scenario, so the spec files of one scenario share one stack.
@@ -66,6 +67,15 @@ photofinish() {
   done
 }
 
+# The hand-made variants of scenarios/variants/: landscapes for coverage only.
+variants() {
+  for dir in scenarios/variants/*/; do
+    dir=${dir%/}
+    [ -f "$dir/scenario.yaml" ] || continue
+    echo "$dir"
+  done
+}
+
 case "${1:-}" in
   specs)
     list=$(mktemp)
@@ -103,7 +113,7 @@ case "${1:-}" in
     photofinish | join_json
     ;;
   coverage)
-    { echo scenarios/hana-scale-up; photofinish; } | join_json
+    { echo scenarios/hana-scale-up; photofinish; variants; } | join_json
     ;;
   *)
     echo "usage: $0 specs|photofinish|coverage" >&2

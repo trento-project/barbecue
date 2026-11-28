@@ -1,20 +1,11 @@
 # SPDX-FileCopyrightText: SUSE LLC
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# The checks of the catalog that may apply to no landscape. `barbecue coverage` reads this file
-# by default (--allow-not-applicable). Any other check that applies to no host of a run, or to
-# no landscape of `--merge`, fails the run. A check of this list that applies after all fails
-# `--merge` too, so the list stays true. Each entry needs its reason.
-not_applicable:
-  - { id: 0D636F, reason: ENSA2 or mixed ENSA versions. Every imported ASCS/ERS cluster runs ENSA1 }
-  - { id: AFDA1E, reason: ENSA2 or mixed ENSA versions. Every imported ASCS/ERS cluster runs ENSA1 }
-  - { id: F0337F, reason: ENSA2 or mixed ENSA versions. Every imported ASCS/ERS cluster runs ENSA1 }
-  - { id: F55857, reason: ENSA2 or mixed ENSA versions. Every imported ASCS/ERS cluster runs ENSA1 }
-  - { id: 1E91FF, reason: simple mounts. Every imported ASCS/ERS cluster has two Filesystem resources }
-  - { id: 3AA324, reason: simple mounts. Every imported ASCS/ERS cluster has two Filesystem resources }
-  - { id: 3EB4C0, reason: simple mounts. Every imported ASCS/ERS cluster has two Filesystem resources }
-  - { id: 62A0E0, reason: simple mounts. Every imported ASCS/ERS cluster has two Filesystem resources }
-  - { id: 801E6A, reason: simple mounts. Every imported ASCS/ERS cluster has two Filesystem resources }
-  - { id: 805CA4, reason: simple mounts. Every imported ASCS/ERS cluster has two Filesystem resources }
-  - { id: 83952D, reason: simple mounts. Every imported ASCS/ERS cluster has two Filesystem resources }
-  - { id: DAD58C, reason: simple mounts. Every imported ASCS/ERS cluster has two Filesystem resources }
+# The checks of the catalog that may apply to no landscape, each as `{ id, reason }`.
+# `barbecue coverage` reads this file by default (--allow-not-applicable). Any other check
+# that applies to no host of a run, or to no landscape of `--merge`, fails the run. A check of
+# this list that applies after all fails `--merge` too, so the list stays true.
+#
+# Empty: hana-scale-up, aws-landscape, hana-scale-up-angi and the variant
+# aws-ensa2-simple-mount reach every check of the catalog 1.4.0 (docs/checks-coverage.md).
+not_applicable: []

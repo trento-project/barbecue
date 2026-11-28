@@ -213,7 +213,20 @@ where each check applies:
 
 A check is covered when one host where it applies gathers all its facts with no error and no
 fact without value. `barbecue coverage --merge` joins the saved `--json` reports of several
-landscapes. A check that applies to no landscape is listed apart.
+landscapes. Three rules keep the gate from passing by default:
+
+- A check that applies to no host (one run) or to no landscape (`--merge`) fails the run,
+  unless `scenarios/coverage-not-applicable.yaml` names it with its reason. In `--merge`, an
+  entry of that list that applies after all fails too. The list is empty now.
+- A run reads the clusters of the model. It waits until web knows every host and has attached
+  each node to its cluster (`--web-wait`, 300 seconds). A host that still lacks its envs fails
+  the run, and `--merge` refuses its report.
+- A run records its catalog. `--merge` takes the catalog (`--checks` or `--checks-image`) and
+  refuses a report whose catalog or checks differ from it.
+
+One landscape rarely reaches the whole catalog, so a run of one landscape exits 1 unless it
+does. The `coverage-gate` job of `.github/workflows/e2e.yml` merges the reports of every
+landscape and fails on any exit but 0.
 
 The gate is about gathering. A covered check can still fail at evaluation, because the values
 of an imported fixture win over the baselines.
@@ -230,13 +243,21 @@ The metadata of the catalog asks for these environments:
   `610C10`, `6E0DEC` and `DE74B2`.
 - Any host for the five saptune checks with `target_type: host`.
 
-Three landscapes cover each environment that a landscape can give:
+Four landscapes cover each of these environments:
 
 | Landscape | Clusters, as web 3.2.0 sees them | Why it ran |
 |---|---|---|
 | `hana-scale-up` (hand-made) | `hana_cluster`: kvm, HANA scale-up, classic, performance optimized | `B3DA7E` reads `rsc_defaults` of the CIB. No imported CIB has it |
 | `aws-landscape` | `hana_cluster_1`: aws, HANA scale-up, classic, performance optimized. `netweaver_cluster`: aws, ASCS/ERS, ENSA1, resource managed | the ASCS/ERS checks and the flip specs |
 | `hana-scale-up-angi` | `hana_angi`: azure, HANA scale-up, angi, performance optimized | angi, the azure checks, SBD, saptune on imported hosts |
+| `aws-ensa2-simple-mount` (variant) | `netweaver_cluster`: aws, ASCS/ERS, ENSA2, simple mount | the 4 ENSA2 checks and the 8 simple-mount checks |
+
+The variant `scenarios/variants/aws-ensa2-simple-mount` is a hand-made copy of
+`aws-landscape`. Every imported ASCS/ERS cluster runs ENSA1 with two `Filesystem` resources per
+SID, so no imported landscape reaches those 12 checks. In the variant, the ASCS instance runs
+`enq_server` and the ERS instance `enq_replicator`, which web reads as ENSA2. The groups of NWD
+have a `SAPStartSrv` resource in place of the `Filesystem` resource, which web reads as a
+simple mount. One cluster covers both, because the ENSA2 checks accept any file system type.
 
 The other imported landscapes add no environment. `healthy-27-node-SAP-cluster` has azure
 classic HANA scale-up clusters, azure ENSA1 ASCS/ERS clusters with managed file systems, and
@@ -253,16 +274,13 @@ DRBD clusters. `gcp-landscape` has the same cluster types as `aws-landscape`.
 | `hana-scale-up` | 2 | 84 | 84 | none |
 | `aws-landscape` | 6 | 117 | 107 | the 9 saptune checks (the fixture has no saptune, and imported values win), `B3DA7E` |
 | `hana-scale-up-angi` | 2 | 76 | 75 | `B3DA7E` |
-| All three | | 136 | 136 | none |
+| `aws-ensa2-simple-mount` | 6 | 122 | 112 | the 9 saptune checks, `B3DA7E` |
+| All four | | 148 | 148 | none |
 
-The catalog of the image has 148 checks. 12 checks apply to no landscape:
-
-- `0D636F`, `AFDA1E`, `F0337F` and `F55857` need ENSA2 (`ensa_version` is `ensa2` or
-  `mixed_versions`). Every imported ASCS/ERS cluster runs ENSA1: its processes are `enserver`
-  and `enrepserver`.
-- `1E91FF`, `3AA324`, `3EB4C0`, `62A0E0`, `801E6A`, `805CA4`, `83952D` and `DAD58C` need simple
-  mounts (`filesystem_type` is `simple_mount` or `mixed_fs_types`). Every imported ASCS/ERS
-  cluster has two `Filesystem` resources for its SID, which web reads as `resource_managed`.
+The catalog of the image has 148 checks. Each applies to a landscape and has a clean host
+there, so the allowlist is empty. The 4 ENSA2 checks (`0D636F`, `AFDA1E`, `F0337F`, `F55857`)
+and the 8 simple-mount checks (`1E91FF`, `3AA324`, `3EB4C0`, `62A0E0`, `801E6A`, `805CA4`,
+`83952D`, `DAD58C`) apply only to the variant.
 
 `B3DA7E` is covered only on `hana-scale-up`. Agent 3.2.0 sends no `rsc_defaults` in its
 cluster payload, so no photofinish fixture has them. A baseline cannot add them: the CIB tree
@@ -278,8 +296,8 @@ The known limits of phase 2a gather their facts without errors. They fail at eva
 ### Calls without a rule
 
 `hana-scale-up` and `hana-scale-up-angi` have no call without a rule after the coverage run.
-`aws-landscape` has some, because coverage gathers every fact on every host, also where no
-check applies:
+`aws-landscape` and the variant have some, because coverage gathers every fact on every host,
+also where no check applies:
 
 - On `vmnwdev03` and `vmnwdev04`, which are in no cluster: `cibadmin`, `corosync-cmapctl`,
   `saphostctrl -function Ping` and `sudo -l -U nwdadm`. A check execution never asks these
@@ -299,166 +317,169 @@ These tests run without a stack and cover every imported landscape:
 - `crates/barbecue/tests/import_photofinish.rs`: every rule renders for every host of every
   imported landscape, with its baselines, and each base folder still sends the payloads of its
   fixture.
+- `crates/barbecue-core/tests/gatherers.rs`
+  `the_ascs_ers_variant_runs_ensa2_with_simple_mounts`: the variant has ENSA2 processes,
+  `SAPStartSrv` in place of `Filesystem`, its own host IDs, and every file renders.
 - `crates/barbecue/tests/coverage.rs`: where a check applies, the environments from web, the
-  matrix and the union.
+  matrix, the allowlist, the hosts without envs, and the union against the catalog.
 - `crates/barbecue/tests/checks_specs.rs`: each flip patch changes what the agent reads.
 
 ### The matrix
 
-`barbecue coverage --merge` of the three reports. `CLEAN ON` names the first clean host where
+`barbecue coverage --merge` of the four reports. `CLEAN ON` names the first clean host where
 the check applies, and the number of the other clean hosts.
 
 ```text
-CHECK   APPLIES ON                                        CLEAN ON
-00081D  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-0AA227  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-0B0F87  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-0B2F82  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
-0B6DB2  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
-0D636F  -                                                 -
-156F64  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-15F7A8  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-1E91FF  -                                                 -
-1F877F  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-205AF7  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-21FCA6  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-222A57  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
-24ABCB  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-2A4BEE  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
-2A4BEF  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
-2A4BF0  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
-2B37D1  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-31ADCA  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
-31BDCB  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-32CFC6  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-33403D  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-33B87B  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-373DB8  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-3A361F  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
-3A59DC  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
-3A8663  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
-3A9890  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
-3AA324  -                                                 -
-3AA381  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
-3AD734  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
-3ADBCB  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
-3ADE17  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
-3AF270  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+3)
-3D8598  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
-3D8599  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
-3EB4C0  -                                                 -
-438525  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-442182  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-481552  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
-48EEDC  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-49591F  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
-4DD3B5  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-53D035  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-53D33E  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
-553B84  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-553B85  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-553B86  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-553B87  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-553B88  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-553B89  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-553B8A  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
-57C663  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-58002B  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-5B7C59  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-610C10  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
-61451E  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
-62A0E0  -                                                 -
-68626E  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
-6B1B58  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-6E0DEC  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
-6E6395  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-6E9B82  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-733ED3  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-73BB51  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-790926  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-7E0221  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-7E7F18  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-801E6A  -                                                 -
-802D5D  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-805CA4  -                                                 -
-810D2E  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-816815  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
-822E47  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-82A031  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-83952D  -                                                 -
-845CC9  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-87EE50  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-8D5080  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-8E6110  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-8F6362  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
-8F6363  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
-95B405  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-972BE0  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-979BF8  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-9C304A  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-9C7296  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-9CFD28  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
-9CFD29  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
-9CFD2A  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
-9FAAD0  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-9FEFB0  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-A1244C  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-A8196A  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-ABA3CA  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-AC9724  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-AE0C5F  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-AE0C60  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-AE0C61  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-AE0C62  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-AE0C63  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-AE0C64  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-AE0C65  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-AE0C67  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-AE0C68  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
-AE0C69  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
-AE0C6A  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-AE0C6B  hana-scale-up, aws-landscape                      hana-scale-up/node01 (+3)
-AE0C6C  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+5)
-AF7D5C  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-AFDA1E  -                                                 -
-B089BE  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
-B3BD54  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-B3DA7E  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+1)
-BA215C  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-BC9DF9  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-BE3C0E  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-C15B2C  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-C3166E  hana-scale-up, hana-scale-up-angi                 hana-scale-up/node01 (+3)
-C620DC  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-C74B02  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-C835E0  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-CAEFF1  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-CCEF3B  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-D028B9  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-D78671  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-DA114A  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-DAD58C  -                                                 -
-DC5429  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-DE74B2  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
-DF8328  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-DFDB82  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-E090D8  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-E1F2C3  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
-E215A6  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
-E4D1B4  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
-EA12BC  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
-EB24D1  hana-scale-up-angi                                hana-scale-up-angi/vmangi02 (+1)
-EE4EF9  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-F0337F  -                                                 -
-F306C2  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-F50AF5  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-F55857  -                                                 -
-F6CFDB  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-F98557  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-FA37C7  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-FB0E0D  hana-scale-up, aws-landscape, hana-scale-up-angi  hana-scale-up/node01 (+7)
-FB95CD  aws-landscape                                     aws-landscape/vmnwdev01 (+1)
-136 of 136 checks that apply to a landscape have a clean host there. 12 apply to no landscape: 0D636F 1E91FF 3AA324 3EB4C0 62A0E0 801E6A 805CA4 83952D AFDA1E DAD58C F0337F F55857
+CHECK   APPLIES ON                                                                CLEAN ON
+00081D  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+0AA227  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+0B0F87  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+0B2F82  hana-scale-up-angi                                                        hana-scale-up-angi/vmangi02 (+1)
+0B6DB2  hana-scale-up, hana-scale-up-angi                                         hana-scale-up/node01 (+3)
+0D636F  aws-ensa2-simple-mount                                                    aws-ensa2-simple-mount/vmnwdev01 (+1)
+156F64  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+15F7A8  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+1E91FF  aws-ensa2-simple-mount                                                    aws-ensa2-simple-mount/vmnwdev01 (+1)
+1F877F  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+205AF7  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+21FCA6  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+222A57  hana-scale-up, hana-scale-up-angi                                         hana-scale-up/node01 (+3)
+24ABCB  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+2A4BEE  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+7)
+2A4BEF  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+7)
+2A4BF0  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+7)
+2B37D1  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+31ADCA  hana-scale-up-angi                                                        hana-scale-up-angi/vmangi02 (+1)
+31BDCB  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+32CFC6  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+33403D  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+33B87B  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+373DB8  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+3A361F  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+3)
+3A59DC  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+3)
+3A8663  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+3)
+3A9890  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+3)
+3AA324  aws-ensa2-simple-mount                                                    aws-ensa2-simple-mount/vmnwdev01 (+1)
+3AA381  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+3)
+3AD734  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+3)
+3ADBCB  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+3)
+3ADE17  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+3)
+3AF270  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+3)
+3D8598  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+7)
+3D8599  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+7)
+3EB4C0  aws-ensa2-simple-mount                                                    aws-ensa2-simple-mount/vmnwdev01 (+1)
+438525  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+442182  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+481552  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+7)
+48EEDC  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+49591F  hana-scale-up, hana-scale-up-angi                                         hana-scale-up/node01 (+3)
+4DD3B5  aws-landscape                                                             aws-landscape/vmnwdev01 (+1)
+53D035  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+53D33E  hana-scale-up, hana-scale-up-angi                                         hana-scale-up/node01 (+3)
+553B84  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+553B85  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+553B86  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+553B87  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+553B88  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+553B89  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+553B8A  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+7)
+57C663  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+58002B  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+5B7C59  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+610C10  hana-scale-up-angi                                                        hana-scale-up-angi/vmangi02 (+1)
+61451E  hana-scale-up, hana-scale-up-angi                                         hana-scale-up/node01 (+3)
+62A0E0  aws-ensa2-simple-mount                                                    aws-ensa2-simple-mount/vmnwdev01 (+1)
+68626E  hana-scale-up, hana-scale-up-angi                                         hana-scale-up/node01 (+3)
+6B1B58  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+6E0DEC  hana-scale-up-angi                                                        hana-scale-up-angi/vmangi02 (+1)
+6E6395  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+6E9B82  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+733ED3  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+73BB51  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+790926  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+7E0221  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+7E7F18  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+801E6A  aws-ensa2-simple-mount                                                    aws-ensa2-simple-mount/vmnwdev01 (+1)
+802D5D  aws-landscape                                                             aws-landscape/vmnwdev01 (+1)
+805CA4  aws-ensa2-simple-mount                                                    aws-ensa2-simple-mount/vmnwdev01 (+1)
+810D2E  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+816815  hana-scale-up, hana-scale-up-angi                                         hana-scale-up/node01 (+3)
+822E47  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+82A031  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+83952D  aws-ensa2-simple-mount                                                    aws-ensa2-simple-mount/vmnwdev01 (+1)
+845CC9  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+87EE50  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+8D5080  aws-landscape                                                             aws-landscape/vmnwdev01 (+1)
+8E6110  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+8F6362  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+7)
+8F6363  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+7)
+95B405  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+972BE0  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+979BF8  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+9C304A  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+9C7296  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+9CFD28  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+7)
+9CFD29  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+7)
+9CFD2A  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+7)
+9FAAD0  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+9FEFB0  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+A1244C  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+A8196A  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+ABA3CA  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+AC9724  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+AE0C5F  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+AE0C60  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+AE0C61  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+AE0C62  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+AE0C63  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+AE0C64  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+AE0C65  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+AE0C67  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+AE0C68  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+7)
+AE0C69  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+7)
+AE0C6A  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+AE0C6B  hana-scale-up, aws-landscape, aws-ensa2-simple-mount                      hana-scale-up/node01 (+5)
+AE0C6C  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+7)
+AF7D5C  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+AFDA1E  aws-ensa2-simple-mount                                                    aws-ensa2-simple-mount/vmnwdev01 (+1)
+B089BE  hana-scale-up, hana-scale-up-angi                                         hana-scale-up/node01 (+3)
+B3BD54  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+B3DA7E  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+1)
+BA215C  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+BC9DF9  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+BE3C0E  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+C15B2C  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+C3166E  hana-scale-up, hana-scale-up-angi                                         hana-scale-up/node01 (+3)
+C620DC  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+C74B02  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+C835E0  aws-landscape                                                             aws-landscape/vmnwdev01 (+1)
+CAEFF1  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+CCEF3B  aws-landscape                                                             aws-landscape/vmnwdev01 (+1)
+D028B9  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+D78671  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+DA114A  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+DAD58C  aws-ensa2-simple-mount                                                    aws-ensa2-simple-mount/vmnwdev01 (+1)
+DC5429  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+DE74B2  hana-scale-up-angi                                                        hana-scale-up-angi/vmangi02 (+1)
+DF8328  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+DFDB82  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+E090D8  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+E1F2C3  hana-scale-up-angi                                                        hana-scale-up-angi/vmangi02 (+1)
+E215A6  hana-scale-up-angi                                                        hana-scale-up-angi/vmangi02 (+1)
+E4D1B4  hana-scale-up-angi                                                        hana-scale-up-angi/vmangi02 (+1)
+EA12BC  hana-scale-up-angi                                                        hana-scale-up-angi/vmangi02 (+1)
+EB24D1  hana-scale-up-angi                                                        hana-scale-up-angi/vmangi02 (+1)
+EE4EF9  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+F0337F  aws-ensa2-simple-mount                                                    aws-ensa2-simple-mount/vmnwdev01 (+1)
+F306C2  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+F50AF5  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+F55857  aws-ensa2-simple-mount                                                    aws-ensa2-simple-mount/vmnwdev01 (+1)
+F6CFDB  aws-landscape                                                             aws-landscape/vmnwdev01 (+1)
+F98557  aws-landscape                                                             aws-landscape/vmnwdev01 (+1)
+FA37C7  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+FB0E0D  hana-scale-up, aws-landscape, hana-scale-up-angi, aws-ensa2-simple-mount  hana-scale-up/node01 (+11)
+FB95CD  aws-landscape, aws-ensa2-simple-mount                                     aws-landscape/vmnwdev01 (+3)
+148 of 148 checks that apply to a landscape have a clean host there
 ```
 
 ## Flip specs

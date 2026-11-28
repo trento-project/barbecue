@@ -64,6 +64,21 @@ impl Fixture {
         }
     }
 
+    /// A hand-made variant of `scenarios/variants/`.
+    fn variant(folder: &str) -> Fixture {
+        let dir = root().join("scenarios/variants").join(folder);
+        let templates = root().join("templates");
+        let scenario = Scenario::load(&dir, &templates, None).unwrap();
+        let renderer = Renderer::new(&templates, &dir).unwrap();
+        let model = scenario.model.clone();
+        Fixture {
+            scenario,
+            renderer,
+            model,
+            counters: BTreeMap::new(),
+        }
+    }
+
     fn patched(mut self, patches: &[Patch]) -> Fixture {
         for p in patches {
             apply(&mut self.model, p).unwrap();
@@ -1523,5 +1538,108 @@ fn an_imported_ascs_node_answers_sudo_for_its_sid_user() {
             "{host}: {}",
             answer.stdout
         );
+    }
+}
+
+/// The texts of every element with this tag in an XML tree of the model or of a SOAP answer.
+fn texts_of(tree: &serde_json::Value, tag: &str, out: &mut Vec<String>) {
+    if tree["tag"] == tag
+        && let Some(text) = tree["text"].as_str()
+    {
+        out.push(text.to_string());
+    }
+    for child in tree["children"].as_array().into_iter().flatten() {
+        texts_of(child, tag, out);
+    }
+}
+
+/// The ASCS/ERS variant reaches the checks that no imported landscape reaches: web 3.2.0
+/// reads ENSA2 from the enqueue processes (`sap_system_policy.ex` parse_ensa_version) and
+/// simple mounts from the resource groups of the SID (`cluster_policy.ex`: two Filesystem
+/// resources mean resource managed).
+#[test]
+fn the_ascs_ers_variant_runs_ensa2_with_simple_mounts() {
+    let f = Fixture::variant("aws-ensa2-simple-mount");
+    let nw = f.model["clusters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "netweaver_cluster")
+        .unwrap();
+    assert_eq!(
+        barbecue_core::scenario::environment_baselines(&f.model, nw),
+        ["aws", "ascs-ers"]
+    );
+    // The groups of NWD: no Filesystem resource, and a SAPStartSrv resource for the same
+    // instance as the SAPInstance resource.
+    let groups: Vec<&serde_json::Value> = nw["cib"]["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["tag"] == "configuration")
+        .flat_map(|c| c["children"].as_array().unwrap())
+        .filter(|c| c["tag"] == "resources")
+        .flat_map(|c| c["children"].as_array().unwrap())
+        .filter(|c| c["tag"] == "group")
+        .collect();
+    assert_eq!(groups.len(), 2);
+    for group in groups {
+        let primitives: Vec<&serde_json::Value> = group["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["tag"] == "primitive")
+            .collect();
+        let types: Vec<&str> = primitives
+            .iter()
+            .map(|p| p["attrs"]["type"].as_str().unwrap())
+            .collect();
+        assert!(!types.contains(&"Filesystem"), "{types:?}");
+        let names = |kind: &str| -> Vec<String> {
+            let mut out = Vec::new();
+            for p in primitives.iter().filter(|p| p["attrs"]["type"] == kind) {
+                for set in p["children"].as_array().into_iter().flatten() {
+                    for nv in set["children"].as_array().into_iter().flatten() {
+                        if nv["attrs"]["name"] == "InstanceName" {
+                            out.push(nv["attrs"]["value"].as_str().unwrap().to_string());
+                        }
+                    }
+                }
+            }
+            out
+        };
+        let instance = names("SAPInstance");
+        assert_eq!(instance.len(), 1, "{types:?}");
+        assert!(instance[0].starts_with("NWD_"), "{instance:?}");
+        assert_eq!(names("SAPStartSrv"), instance, "{types:?}");
+    }
+    // The ASCS runs enq_server and the ERS enq_replicator: ENSA2.
+    for (host, number, process) in [
+        ("vmnwdev01", "00", "enq_server"),
+        ("vmnwdev02", "10", "enq_replicator"),
+    ] {
+        let answer = f.soap(host, number, "GetProcessList").expect("a rule");
+        let tree = barbecue_core::xml::tree_from_xml(&answer).unwrap();
+        let mut processes = Vec::new();
+        texts_of(&tree, "name", &mut processes);
+        assert!(
+            processes.iter().any(|p| p == process),
+            "{host}: {processes:?}"
+        );
+        assert!(
+            !processes
+                .iter()
+                .any(|p| p == "enserver" || p == "enrepserver"),
+            "{host}: {processes:?}"
+        );
+    }
+    // Its hosts are not the hosts of aws-landscape: no forced agent ID. Every file renders.
+    for host in f.model["hosts"].as_array().unwrap() {
+        assert!(
+            host.pointer("/agent/force_id").is_none(),
+            "{}",
+            host["name"]
+        );
+        assert!(!f.files(host["name"].as_str().unwrap()).is_empty());
     }
 }
