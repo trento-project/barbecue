@@ -26,6 +26,8 @@ pub struct Inner {
     pub auth_log: Vec<Option<String>>,
     /// What the host info tells fakehost about the agent start.
     pub agent: AgentLaunch,
+    /// How long the host info takes to answer, like a slow controller.
+    pub info_delay: Duration,
 }
 
 #[derive(Clone)]
@@ -130,6 +132,8 @@ impl Stub {
 }
 
 async fn info(State(s): State<Arc<Mutex<Inner>>>, Path(host): Path<String>) -> Json<HostInfo> {
+    let delay = s.lock().unwrap().info_delay;
+    tokio::time::sleep(delay).await;
     let inner = s.lock().unwrap();
     Json(HostInfo {
         name: host,

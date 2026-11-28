@@ -101,7 +101,9 @@ async fn main_loop() -> Result<()> {
                     let _ = sync::write_all(&root, &files.files, &mut created);
                     generation = files.generation;
                     net::sync(&ctl, &mut addresses, &mut network_error).await;
-                    agent.set_running(files.agent_running);
+                    // The launch settings go first, then the running state: a change that
+                    // both runs a paused agent and changes its identity starts it once, with
+                    // the new settings. A restart while paused starts nothing.
                     if files.identity_generation != identity {
                         identity = files.identity_generation;
                         // A reset can bring other launch settings, such as another agent ID.
@@ -113,6 +115,7 @@ async fn main_loop() -> Result<()> {
                         println!("[fakehost] identity changed, restarting the agent");
                         agent.restart();
                     }
+                    agent.set_running(files.agent_running);
                 }
                 Err(e) => {
                     failures += 1;

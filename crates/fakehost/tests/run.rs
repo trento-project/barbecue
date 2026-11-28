@@ -271,6 +271,44 @@ fn the_agent_starts_with_the_forced_id_and_the_fake_proc() {
 }
 
 #[test]
+fn set_launch_while_paused_then_set_running_true_starts_once_with_the_new_launch() {
+    use barbecue_core::api::AgentLaunch;
+    let stub = Stub::start();
+    stub.set_files(1, 1, vec![("/etc/machine-id", "abc\n", 0o644)]);
+    stub.set_agent(AgentLaunch {
+        force_id: Some("old-id".into()),
+        ..AgentLaunch::default()
+    });
+    stub.set_agent_running(false);
+    let run = start_logging_env(&stub);
+    let root = run.root.path();
+    wait_for("the first sync", || root.join("etc/machine-id").exists());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(starts(root), 0, "the agent started while paused");
+
+    // One model change un-pauses the agent and gives it another identity, as a reset in the
+    // middle of a reboot does. A slow host info leaves time for a start with the old launch.
+    {
+        let mut inner = stub.inner.lock().unwrap();
+        inner.info_delay = std::time::Duration::from_millis(500);
+        inner.agent = AgentLaunch {
+            force_id: Some("new-id".into()),
+            ..AgentLaunch::default()
+        };
+        let files = inner.files.as_mut().unwrap();
+        files.generation += 1;
+        files.identity_generation += 1;
+        files.agent_running = true;
+    }
+    wait_for("agent start", || starts(root) >= 1);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(
+        std::fs::read_to_string(root.join("agent.log")).unwrap(),
+        "started start --force-agent-id new-id HOST_PROC=unset\n"
+    );
+}
+
+#[test]
 fn without_the_proc_files_the_agent_keeps_the_real_proc() {
     use barbecue_core::api::AgentLaunch;
     let stub = Stub::start();
