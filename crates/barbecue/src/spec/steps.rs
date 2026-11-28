@@ -452,10 +452,38 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
         } => {
             let key = scope.target_key(target)?;
             let web_target = web_target(env, scope, target).await?;
-            let operation_id = io(env
-                .trento()?
-                .request_operation(&web_target, operation, params)
-                .await)?;
+            let operation_id = match target {
+                Target::Cluster(cluster) => {
+                    let nodes = cluster_nodes(scope, cluster);
+                    request_cluster_operation(
+                        env,
+                        scope,
+                        cluster,
+                        &nodes,
+                        &web_target,
+                        operation,
+                        params,
+                    )
+                    .await?
+                }
+                Target::ClusterHost { cluster, host } => {
+                    let nodes = [host.as_str()];
+                    request_cluster_operation(
+                        env,
+                        scope,
+                        cluster,
+                        &nodes,
+                        &web_target,
+                        operation,
+                        params,
+                    )
+                    .await?
+                }
+                _ => io(env
+                    .trento()?
+                    .request_operation(&web_target, operation, params)
+                    .await)?,
+            };
             scope.operations().insert(key, operation_id);
             Ok(())
         }
@@ -612,23 +640,23 @@ async fn wait_selected(env: &Env<'_>, name: &str, id: &str, checks: &[String]) -
 /// runs on the members of the moment it starts: a node that joins later never gathers for
 /// it. A cluster that the model does not list has no nodes to wait for.
 async fn wait_members(env: &Env<'_>, scope: &Scope, name: &str, id: &str) -> Result<(), Fail> {
-    let nodes: Vec<&str> = scope
-        .model
-        .get("clusters")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|c| c.get("name").and_then(Value::as_str) == Some(name))
-        .and_then(|c| c.get("nodes"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
     let mut wanted = Vec::new();
-    for node in nodes {
+    for node in cluster_nodes(scope, name) {
         wanted.push((node, scope.host_id(node)?));
     }
+    let why = "so a checks execution would run on a part of the cluster";
+    wait_for_members(env, name, id, &wanted, why).await
+}
+
+/// Waits until web lists each `(node, agent ID)` of `wanted` as a member of the cluster `id`,
+/// until the bound of the checks.
+async fn wait_for_members(
+    env: &Env<'_>,
+    name: &str,
+    id: &str,
+    wanted: &[(&str, &str)],
+    why: &str,
+) -> Result<(), Fail> {
     let start = Instant::now();
     loop {
         let hosts = io(env.trento()?.hosts().await)?;
@@ -647,14 +675,71 @@ async fn wait_members(env: &Env<'_>, scope: &Scope, name: &str, id: &str) -> Res
         }
         if start.elapsed() >= env.checks_timeout {
             return Err(Fail::Infra(format!(
-                "web did not list {} as a member of cluster {name} within {}, so a checks \
-                 execution would run on a part of the cluster",
+                "web did not list {} as a member of cluster {name} within {}, {why}",
                 missing.join(", "),
                 super::run::human(env.checks_timeout)
             )));
         }
         tokio::time::sleep(env.checks_every).await;
     }
+}
+
+/// The nodes of the model's cluster `name`.
+fn cluster_nodes<'s>(scope: &'s Scope, name: &str) -> Vec<&'s str> {
+    scope
+        .model
+        .get("clusters")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|c| c.get("name").and_then(Value::as_str) == Some(name))
+        .and_then(|c| c.get("nodes"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// Requests an operation on a cluster or on a host of a cluster. Web 3.2.0 answers 404 while
+/// the cluster does not hold the host (OperationsPolicyPlug), so it first waits until web lists
+/// `nodes` as members of the cluster, then tries a 404 again until the bound.
+async fn request_cluster_operation(
+    env: &Env<'_>,
+    scope: &Scope,
+    cluster: &str,
+    nodes: &[&str],
+    web_target: &OperationTarget,
+    operation: &str,
+    params: &Value,
+) -> Result<String, Fail> {
+    let id = scope.cluster_id(cluster);
+    let mut wanted = Vec::new();
+    for node in nodes {
+        wanted.push((*node, scope.host_id(node)?));
+    }
+    let why = format!("so web would not find the {operation} target");
+    wait_for_members(env, cluster, &id, &wanted, &why).await?;
+    let start = Instant::now();
+    loop {
+        match env
+            .trento()?
+            .request_operation(web_target, operation, params)
+            .await
+        {
+            Ok(operation_id) => return Ok(operation_id),
+            Err(e) if not_found(&e) && start.elapsed() < env.checks_timeout => {
+                tokio::time::sleep(env.checks_every).await;
+            }
+            Err(e) => return Err(Fail::Infra(format!("{e:#}"))),
+        }
+    }
+}
+
+fn not_found(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<StatusError>()
+        .is_some_and(|e| e.status == reqwest::StatusCode::NOT_FOUND)
 }
 
 /// Requests the checks execution. While web answers 422 "No checks were selected", the

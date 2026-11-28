@@ -217,6 +217,9 @@ Rules:
 - `start_checks` first waits until web lists every node of the cluster in the model as a member of
   the cluster. A checks execution runs on the members of the moment it starts, so a node that
   joins later would not gather for it. A node that never joins marks the spec as broken.
+- `request_operation` on a cluster, or on a host of a cluster, first waits until web lists the
+  nodes (or that host) as members of the cluster: web answers 404 until then. A 404 within the
+  bound is tried again.
 - `request_operation` and `operation` name a target: `{ cluster }`, `{ host }`, `{ cluster, host }`, `{ sap_system }`, `{ sap_system, host, instance_number }` or `{ database }`. A SAP system or a database is the one with that SID that has an instance on the hosts of the spec. `sap_system: { sid, ... }` checks the fields of that system in web, as `database` does.
 - `agent_called` looks for a command (`command`, `args_contain`) or a SAPControl SOAP operation (`soap`, and `instance` for one instance number).
 - Reports: readable text on a terminal, JSON with `--json`, JUnit XML with `--junit <file>`. Exit code 0 means that every spec passed.

@@ -1058,3 +1058,68 @@ async fn a_scenario_the_stack_does_not_serve_tells_how_to_start_one() {
         "{message}"
     );
 }
+
+/// Web 3.2.0 answers a cluster operation with 404 while the cluster does not hold the host
+/// (OperationsPolicyPlug). In CI run 46187459187 "Operations pacemaker enable" posted about
+/// 10 s after its reset, before web had attached node02, and broke. request_operation on a
+/// cluster or a host of a cluster waits until web lists the host(s) as members.
+#[tokio::test]
+async fn a_cluster_host_operation_waits_until_the_host_is_a_member() {
+    let mock = Mock::start().await;
+    mock.set_membership_lag("node02", 3);
+    let text = spec(
+        "Operation waits for the node",
+        TWO_HOSTS_UP,
+        "  - request_operation: { operation: pacemaker_enable, target: { cluster: hana_cluster, host: node02 } }\n",
+        "  - operation: { target: { cluster: hana_cluster, host: node02 }, result: updated, within: 1s, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    assert_eq!(
+        mock.operation_404s(),
+        0,
+        "no post before node02 is a member"
+    );
+}
+
+/// A 404 of a cluster operation within the bound is tried again: web may answer it a moment
+/// after the membership shows.
+#[tokio::test]
+async fn a_cluster_operation_answered_404_is_tried_again() {
+    let mock = Mock::start().await;
+    mock.set_membership_lag("node02", 0);
+    mock.reject_cluster_operations(2);
+    let text = spec(
+        "Operation retries 404",
+        TWO_HOSTS_UP,
+        "  - request_operation: { operation: cluster_maintenance_change, target: { cluster: hana_cluster }, params: { maintenance: true } }\n",
+        "  - operation: { target: { cluster: hana_cluster }, result: updated, within: 1s, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    assert_eq!(mock.operation_404s(), 2);
+}
+
+#[tokio::test]
+async fn a_cluster_operation_on_a_node_that_never_joins_breaks_the_spec() {
+    let mock = Mock::start().await;
+    mock.set_membership_lag("node02", u32::MAX);
+    let text = spec(
+        "Operation node never joins",
+        TWO_HOSTS_UP,
+        "  - request_operation: { operation: pacemaker_enable, target: { cluster: hana_cluster, host: node02 } }\n",
+        "",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 2, "{report:#?}");
+    let message = first_problem(&report);
+    assert!(
+        message.contains("node02") && message.contains("hana_cluster"),
+        "{message}"
+    );
+    assert_eq!(
+        mock.operation_404s(),
+        0,
+        "no post on a cluster without the host"
+    );
+}

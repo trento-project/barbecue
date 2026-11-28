@@ -74,6 +74,11 @@ struct Inner {
     member_lag: Option<(String, u32)>,
     /// Checks executions requested while a node was not a member yet.
     starts_before_members: u32,
+    /// Cluster operations answered 404, like web 3.2.0 OperationsPolicyPlug while the
+    /// cluster does not hold the host yet.
+    operation_404s: u32,
+    /// Cluster operations still to answer 404 although every node is a member.
+    operation_404s_left: u32,
 }
 
 #[derive(Clone)]
@@ -241,6 +246,14 @@ impl Mock {
     /// The `request_execution` posts made while a node was not a member of the cluster yet.
     pub fn starts_before_members(&self) -> u32 {
         self.with(|i| i.starts_before_members)
+    }
+    /// The next `times` cluster operations answer 404 Not Found.
+    pub fn reject_cluster_operations(&self, times: u32) {
+        self.with(|i| i.operation_404s_left = times)
+    }
+    /// The cluster operations that answered 404.
+    pub fn operation_404s(&self) -> u32 {
+        self.with(|i| i.operation_404s)
     }
     /// The `request_execution` posts the runner made.
     pub fn starts(&self) -> usize {
@@ -546,6 +559,19 @@ async fn web_operation(
     let mut i = i.lock().unwrap();
     i.web_posts
         .push((uri.path().to_string(), body.map_or(json!({}), |b| b.0)));
+    // Web 3.2.0 OperationsPolicyPlug: a cluster that does not hold the host is not found.
+    if uri.path().starts_with("/api/v1/clusters/") {
+        let lagging = i.member_lag.as_ref().is_some_and(|(_, left)| *left > 0);
+        let rejected = i.operation_404s_left > 0;
+        if lagging || rejected {
+            if rejected {
+                i.operation_404s_left -= 1;
+            }
+            i.operation_404s += 1;
+            let body = json!({"errors": [{"title": "Not Found", "detail": "The requested resource cannot be found."}]});
+            return (StatusCode::NOT_FOUND, Json(body)).into_response();
+        }
+    }
     let id = format!("operation-{}", i.web_posts.len());
     let result = i.operation_result.clone();
     i.operations.insert(id.clone(), result);
