@@ -118,13 +118,20 @@ speed of the machine for their order, so the tests stay deterministic.
   `/run/systemd/shutdown/scheduled` appears. After 10 seconds, the agent stops, unless
   `shutdown -c` cancelled the reboot. After 40 seconds, the agent runs again.
 
-`GET /v1/state` on the controller lists the deferred effects under `pending`. This run sent
-`shutdown -r +1` through the shim of node02, to a controller without Docker (project `docs`):
+`GET /v1/state` on the controller lists the deferred effects under `pending`. This run used a
+controller without Docker and without a token, started in the root of the checkout:
 
 ```text
-$ BARBECUE_CONTROLLER=http://127.0.0.1:30900 BARBECUE_HOST=node02 ./shutdown -r +1 "Trento host reboot"
+barbecue controller --scenario scenarios/hana-scale-up --templates templates --listen 127.0.0.1:30900 &
+```
+
+It sent `shutdown -r +1` through a `shutdown` shim as node02. A shim is a link to the `fakehost`
+binary: [Set up a scratch copy](../dev/extending.md#set-up-a-scratch-copy) creates it.
+
+```text
+$ BARBECUE_CONTROLLER=http://127.0.0.1:30900 BARBECUE_HOST=node02 /tmp/barbecue-scratch/shims/shutdown -r +1 "Trento host reboot"
 Reboot scheduled, use 'shutdown -c' to cancel.
-$ curl -s http://127.0.0.1:30900/v1/state | python3 -c '...print the pending list...'
+$ curl -s http://127.0.0.1:30900/v1/state | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["pending"], indent=2))'
 [
   {
     "source": "rule shutdown-reboot: library action host-reboot",
@@ -133,7 +140,7 @@ $ curl -s http://127.0.0.1:30900/v1/state | python3 -c '...print the pending lis
       "seconds": 10
     },
     "calls_left": null,
-    "due_in_ms": 9974,
+    "due_in_ms": 9981,
     "expires_in_ms": null,
     "effect": {
       "action": "host-reboot",
@@ -148,11 +155,16 @@ $ curl -s http://127.0.0.1:30900/v1/state | python3 -c '...print the pending lis
 ]
 ```
 
-Twelve seconds later, the model said that the agent of node02 was stopped:
+The output is shortened: the list has three effects, due after 10, 10 and 40 seconds. Twelve
+seconds later, one effect was left, and the model said that the agent of node02 was stopped:
 
 ```text
-generation 10 pending 1 agent {'running': False} shutdown None
+$ curl -s http://127.0.0.1:30900/v1/state | python3 -c 'import json, sys; s = json.load(sys.stdin); print(len(s["pending"]), next(h for h in s["model"]["hosts"] if h["name"] == "node02")["agent"])'
+1 {'running': False}
 ```
+
+The controller of a stack from `barbecue up` requires its token. These `curl` commands work only
+on a controller that you start yourself without `--token`.
 
 ## The agent bounce of a reboot
 
