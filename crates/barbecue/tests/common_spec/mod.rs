@@ -230,7 +230,6 @@ impl Mock {
     pub fn reject_starts_with(&self, times: u32, detail: &str) {
         self.with(|i| i.start_other_422 = Some((times, detail.into())));
     }
-    /// The `request_execution` posts the runner made.
     /// Web lists `host` without `cluster_id` for the next `reads` host reads. The reset model
     /// then lists the cluster with its nodes.
     pub fn set_membership_lag(&self, host: &str, reads: u32) {
@@ -239,9 +238,11 @@ impl Mock {
             i.member_lag = Some((host.to_string(), reads));
         })
     }
+    /// The `request_execution` posts made while a node was not a member of the cluster yet.
     pub fn starts_before_members(&self) -> u32 {
         self.with(|i| i.starts_before_members)
     }
+    /// The `request_execution` posts the runner made.
     pub fn starts(&self) -> usize {
         self.with(|i| {
             i.web_posts
