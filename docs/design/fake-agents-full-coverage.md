@@ -5,6 +5,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # Fake agents: full coverage (design addendum)
 
+The user documentation of the current behavior is in [docs/user/](../user/README.md), and the developer documentation in [docs/dev/](../dev/README.md).
+
 Status: approved by Nelson on 2026-11-27 ("go with option A", "ok, let's go").
 Base design: [fake-agents.md](fake-agents.md).
 

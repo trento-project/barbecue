@@ -5,6 +5,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # Design: fake Trento agents with barbecue
 
+The user documentation of the current behavior is in [docs/user/](../user/README.md), and the developer documentation in [docs/dev/](../dev/README.md).
+
 Status: approved approach (B) on 2026-11-27. This document is the reference for the `fake-agents` branch.
 
 ## 1. Purpose
@@ -200,15 +202,24 @@ A spec is a YAML file. Example:
 name: Corosync token drift turns the check critical
 scenario: hana-scale-up
 given:
-  - hosts_registered: { count: 2 }
-  - cluster: { name: hana_cluster, health: passing }
+  - hosts_registered: { count: 2, heartbeat: passing }
+  - cluster: { name: hana_cluster, provider: kvm, within: 120s }
+  - select_checks: { cluster: hana_cluster, checks: ["156F64"] }
+  - start_checks: { cluster: hana_cluster }
+  - check_result: { cluster: hana_cluster, check: "156F64", result: passing, within: 120s }
 when:
   - act: corosync-token-drift
-  - start_checks: { cluster: hana_cluster, checks: [156F64] }
+  - start_checks: { cluster: hana_cluster }
 then:
-  - check_result: { cluster: hana_cluster, check: 156F64, result: critical, within: 120s }
-  - agent_called: { host: node01, command: "corosync-cmapctl", within: 60s }
+  - check_result: { cluster: hana_cluster, check: "156F64", result: critical, within: 120s }
+  - agent_called: { host: node01, command: corosync-cmapctl, args_contain: ["-b"] }
+  - no_unmatched_calls: true
 ```
+
+The action `corosync-token-drift` sets the corosync token to 30000, the value for Azure and AWS.
+Check 156F64 expects 5000 on kvm. `select_checks` chooses the checks, and `start_checks` takes
+only the cluster. The full spec is `specs/increment-b/drift.yaml`, and
+[docs/user/specs.md](../user/specs.md) describes every step.
 
 Rules:
 
