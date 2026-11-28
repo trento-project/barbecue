@@ -31,8 +31,9 @@ pub struct TestArgs {
     /// The Trento web URL. Defaults to the one of the stack.
     #[arg(long)]
     pub server_url: Option<String>,
-    /// The wanda URL. Defaults to the host of the web URL on the wanda port of the stack
-    /// (port base + 1, 24001 by default).
+    /// The wanda URL. For the bundled server of the stack it defaults to the host of the web
+    /// URL on the wanda port of the stack (port base + 1, 24001 by default). A server outside
+    /// the stack needs it: usually https://<server>/wanda behind its reverse proxy.
     #[arg(long)]
     pub wanda_url: Option<String>,
     /// Print the report as one JSON document and nothing else on stdout.
@@ -83,10 +84,7 @@ pub async fn run(args: TestArgs) -> Result<i32> {
         .clone()
         .or_else(|| info.server_url.clone())
         .context("the stack has no Trento server: pass --server-url")?;
-    let wanda_url = match &args.wanda_url {
-        Some(url) => url.clone(),
-        None => derive_wanda_url(&server_url, info.ports()?.wanda())?,
-    };
+    let wanda_url = wanda_url(args.wanda_url.as_deref(), &info, args.server_url.as_deref())?;
     let password = info
         .admin_password_file
         .as_deref()
@@ -94,14 +92,21 @@ pub async fn run(args: TestArgs) -> Result<i32> {
         .transpose()?
         .flatten()
         .context("no admin password: the stack has no admin password file")?;
-    let mut trento = Trento::new(&server_url)?.with_wanda(&wanda_url);
+    let mut trento = Trento::with_ca(&server_url, info.ca_file.as_deref())?.with_wanda(&wanda_url);
     trento.login(&info.admin_user, &password).await?;
 
     progress(format!(
         "running {} specs against {server_url}",
         specs.len()
     ));
-    let report = Runner::new(&controller, &trento, options).run(specs).await;
+    // Each reset gives the hosts new identities, and Trento keeps every one of them.
+    let report = track_agents(
+        &stack,
+        &controller,
+        Duration::from_secs(1),
+        Runner::new(&controller, &trento, options).run(specs),
+    )
+    .await;
     finish(&args, &report)
 }
 
@@ -146,6 +151,61 @@ fn is_yaml(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "yaml")
 }
 
+/// `--wanda-url`, or for the bundled server of the stack, the wanda port of its layout.
+fn wanda_url(
+    given: Option<&str>,
+    info: &crate::stack::StackInfo,
+    server_url: Option<&str>,
+) -> Result<String> {
+    if let Some(url) = given {
+        return Ok(url.trim_end_matches('/').to_string());
+    }
+    match (&info.server_url, server_url) {
+        (Some(bundled), None) if info.with_server => {
+            derive_wanda_url(bundled, info.ports()?.wanda())
+        }
+        _ => bail!(
+            "pass --wanda-url for a Trento server outside the stack: https://<server>/wanda behind the reverse proxy of an RPM, container or Kubernetes install, or http://localhost:4001 for a local development server"
+        ),
+    }
+}
+
+/// Runs `work` and meanwhile records the agent IDs of the controller in the ledger.
+async fn track_agents<F: std::future::Future>(
+    stack: &StackDir,
+    controller: &crate::stack::ControllerClient,
+    every: Duration,
+    work: F,
+) -> F::Output {
+    let record = || async {
+        if let Ok(hosts) = controller.hosts().await
+            && let Err(e) = crate::stack::registered::remember(
+                stack,
+                hosts.into_iter().map(|h| (h.agent_id, h.name)),
+            )
+        {
+            progress(format!("could not record the agent IDs: {e:#}"));
+        }
+    };
+    let done = tokio::sync::Notify::new();
+    let recorder = async {
+        loop {
+            tokio::select! {
+                () = done.notified() => break,
+                () = tokio::time::sleep(every) => record().await,
+            }
+        }
+    };
+    let run = async {
+        let output = work.await;
+        done.notify_one();
+        output
+    };
+    let (output, ()) = tokio::join!(run, recorder);
+    record().await;
+    output
+}
+
 fn derive_wanda_url(server_url: &str, wanda_port: u16) -> Result<String> {
     let mut url =
         reqwest::Url::parse(server_url).with_context(|| format!("{server_url:?} is not a URL"))?;
@@ -157,6 +217,97 @@ fn derive_wanda_url(server_url: &str, wanda_port: u16) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stack::StackInfo;
+    use crate::stack::compose::{DEFAULT_SUBNET, Ports};
+
+    fn info(dir: &Path, with_server: bool) -> StackInfo {
+        let stack = StackDir::new(dir, "demo").unwrap();
+        StackInfo {
+            server_url: Some("http://127.0.0.1:31000".into()),
+            with_server,
+            ..StackInfo::new(
+                &stack,
+                "scenarios/hana-scale-up".into(),
+                "31000".parse::<Ports>().unwrap(),
+                DEFAULT_SUBNET.parse().unwrap(),
+            )
+        }
+    }
+
+    /// Only the bundled server has wanda on the port layout of the stack.
+    #[test]
+    fn the_wanda_url_comes_from_the_port_layout_only_for_the_bundled_server() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundled = info(tmp.path(), true);
+        assert_eq!(
+            wanda_url(None, &bundled, None).unwrap(),
+            "http://127.0.0.1:31001"
+        );
+        assert_eq!(
+            wanda_url(Some("https://trento.example.com/wanda/"), &bundled, None).unwrap(),
+            "https://trento.example.com/wanda"
+        );
+
+        let external = info(tmp.path(), false);
+        let error = format!("{:#}", wanda_url(None, &external, None).unwrap_err());
+        for hint in ["--wanda-url", "/wanda", "4001"] {
+            assert!(error.contains(hint), "{hint}: {error}");
+        }
+        // Another server than the bundled one: no guess either.
+        assert!(wanda_url(None, &bundled, Some("https://trento.example.com")).is_err());
+        assert_eq!(
+            wanda_url(Some("http://localhost:4001"), &external, None).unwrap(),
+            "http://localhost:4001"
+        );
+    }
+
+    /// Every reset of a spec gives the hosts new identities. The ledger keeps all of them,
+    /// so that `down --deregister` removes them from Trento.
+    #[tokio::test]
+    async fn the_identities_of_a_run_go_into_the_ledger() {
+        use axum::Json;
+        use axum::routing::get;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let router = axum::Router::new().route(
+            "/v1/hosts",
+            get(move || {
+                let n = seen.fetch_add(1, Ordering::SeqCst);
+                let id = if n < 2 { "first" } else { "second" };
+                async move {
+                    Json(serde_json::json!([{
+                        "name": "node01", "ip": "172.31.0.11", "machine_id": "m",
+                        "agent_id": id, "sap_instances": []
+                    }]))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        let tmp = tempfile::tempdir().unwrap();
+        let stack = StackDir::new(tmp.path(), "demo").unwrap();
+        let controller = crate::stack::ControllerClient::new(&base, None).unwrap();
+        let answer = track_agents(
+            &stack,
+            &controller,
+            Duration::from_millis(20),
+            tokio::time::sleep(Duration::from_millis(200)),
+        )
+        .await;
+        assert_eq!(answer, ());
+        let ledger = crate::stack::registered::known(&stack).unwrap();
+        assert_eq!(
+            ledger.keys().collect::<Vec<_>>(),
+            ["first", "second"],
+            "after {} calls",
+            calls.load(Ordering::SeqCst)
+        );
+    }
 
     #[test]
     fn wanda_url_keeps_the_host_and_changes_the_port() {

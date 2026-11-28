@@ -136,7 +136,7 @@ async fn main() -> Result<()> {
             .await
         }
         Command::Up(args) => cli::up::run(args).await,
-        Command::Down(args) => cli::down::run(args),
+        Command::Down(args) => cli::down::run(args).await,
         Command::Status(args) => cli::status::run(args).await,
         Command::Act(args) => cli::act::run(args).await,
         Command::Calls(args) => cli::calls::run(args).await,

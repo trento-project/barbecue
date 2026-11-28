@@ -4,6 +4,8 @@
 //! The docker compose stack: compose generation, secrets, docker and the HTTP clients.
 
 pub mod compose;
+pub mod reach;
+pub mod registered;
 pub mod secrets;
 pub use crate::trento;
 
@@ -130,6 +132,9 @@ pub struct StackInfo {
     /// Collector mode: the controller takes the agent payloads, there is no Trento server.
     #[serde(default)]
     pub collector: bool,
+    /// The CA of an external server (`up --ca-file`), copied into the state folder.
+    #[serde(default)]
+    pub ca_file: Option<PathBuf>,
 }
 
 fn default_port_base() -> u16 {
@@ -160,6 +165,7 @@ impl StackInfo {
             port_base: ports.base(),
             subnet: subnet.to_string(),
             collector: false,
+            ca_file: None,
         }
     }
 
@@ -175,7 +181,7 @@ impl StackInfo {
         };
         let password = read_secret(file)?
             .with_context(|| format!("{} is missing or empty", file.display()))?;
-        let mut client = trento::Trento::new(url)?;
+        let mut client = trento::Trento::with_ca(url, self.ca_file.as_deref())?;
         client.login(&self.admin_user, &password).await?;
         Ok(client)
     }

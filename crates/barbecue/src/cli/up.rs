@@ -10,6 +10,7 @@ use crate::stack::compose::{
 use crate::stack::secrets::{self, Secrets};
 use crate::stack::trento::Trento;
 use crate::stack::{StackDir, StackInfo, compose as docker_compose, docker_is_arm64, read_secret};
+use crate::stack::{reach, registered};
 use anyhow::{Context, Result, bail, ensure};
 use barbecue_core::api::AgentSettings;
 use barbecue_core::model::Scenario;
@@ -39,8 +40,10 @@ pub struct UpArgs {
     /// `GET /v1/collected`), and RabbitMQ runs because the agent needs it.
     #[arg(long, conflicts_with_all = ["with_server", "server_url"])]
     pub collector: bool,
-    /// Use an existing Trento Server instead. The agents must reach it at this URL too.
-    #[arg(long, requires_all = ["admin_password_file", "facts_service_url"])]
+    /// Use an existing Trento Server instead. A host name that points at this machine
+    /// (localhost, 127.0.0.1, *.localhost) is mapped to the docker host for the fake hosts.
+    /// Needs `--admin-password-file` and an AMQP URL.
+    #[arg(long, requires = "admin_password_file")]
     pub server_url: Option<String>,
     /// The Trento user that reads the API key.
     #[arg(long, default_value = "admin")]
@@ -49,9 +52,16 @@ pub struct UpArgs {
     #[arg(long)]
     pub admin_password_file: Option<PathBuf>,
     /// The AMQP URL the agents use with `--server-url`. It holds a password, so prefer the
-    /// environment variable.
+    /// environment variable or `--facts-service-url-file`.
     #[arg(long, env = "BARBECUE_FACTS_SERVICE_URL", hide_env_values = true)]
     pub facts_service_url: Option<String>,
+    /// A file with the AMQP URL, for `--server-url`. It wins over `--facts-service-url`.
+    #[arg(long)]
+    pub facts_service_url_file: Option<PathBuf>,
+    /// A CA certificate (PEM) of the server, for `--server-url` with a private CA. The fake
+    /// hosts and barbecue trust it on top of the system CAs.
+    #[arg(long, requires = "server_url")]
+    pub ca_file: Option<PathBuf>,
     /// Where the fake-host image gets the agent: rpm, git:<ref> or file:<path>.
     #[arg(long, default_value = "rpm")]
     pub agent_source: AgentSource,
@@ -144,6 +154,166 @@ fn resolve_paths(scenario: &Path, templates: Option<&Path>) -> Result<Paths> {
     })
 }
 
+/// The broker URL of a server stack as this machine reaches it, for another stack.
+pub const HOST_FACTS_URL: &str = "facts-service-url";
+
+fn write_host_facts_url(stack: &StackDir, secrets: &Secrets, ports: Ports) -> Result<()> {
+    crate::stack::write_private(
+        &stack.path(HOST_FACTS_URL),
+        format!(
+            "amqp://trento:{}@localhost:{}\n",
+            secrets.rabbitmq_password,
+            ports.amqp()
+        )
+        .as_bytes(),
+    )
+}
+
+/// What `up --server-url` needs: the URLs for the CLI and for the agents, and the compose
+/// part.
+struct ExternalPlan {
+    cli_server_url: String,
+    agent_server_url: String,
+    agent_facts_url: String,
+    password_file: PathBuf,
+    ca_file: Option<PathBuf>,
+    compose: compose::External,
+    notes: Vec<String>,
+}
+
+/// Checks the inputs of `--server-url` and works out what the fake hosts use. The errors
+/// never show the AMQP URL: it holds a password.
+fn plan_external(
+    args: &UpArgs,
+    stack: &StackDir,
+    resolve: &dyn Fn(&str, u16) -> Vec<std::net::IpAddr>,
+) -> Result<ExternalPlan> {
+    let cli_server_url = args.server_url.clone().unwrap_or_default();
+    let password_file = args
+        .admin_password_file
+        .clone()
+        .context("--server-url needs --admin-password-file")?
+        .canonicalize()
+        .context("the admin password file")?;
+    let facts = match (&args.facts_service_url_file, &args.facts_service_url) {
+        (Some(file), _) => read_secret(file)?
+            .with_context(|| format!("the AMQP URL file {} is missing or empty", file.display()))?,
+        (None, Some(url)) => url.clone(),
+        (None, None) => bail!(
+            "--server-url needs the AMQP URL of the server: --facts-service-url-file <file>, or BARBECUE_FACTS_SERVICE_URL"
+        ),
+    };
+    let scheme = |url: &str| url.split_once("://").map(|(s, _)| s.to_ascii_lowercase());
+    ensure!(
+        matches!(scheme(&cli_server_url).as_deref(), Some("http" | "https")),
+        "--server-url must be an http:// or https:// URL"
+    );
+    ensure!(
+        matches!(scheme(&facts).as_deref(), Some("amqp" | "amqps")),
+        "the AMQP URL must start with amqp:// or amqps://"
+    );
+    let web = reach::for_containers(&cli_server_url, resolve).context("--server-url")?;
+    let amqp = reach::for_containers(&facts, resolve).context("the AMQP URL")?;
+    let ca_file = args
+        .ca_file
+        .as_deref()
+        .map(|ca| keep_ca(stack, ca))
+        .transpose()?;
+    let mut extra_hosts: Vec<String> = Vec::new();
+    for entry in [&web.extra_host, &amqp.extra_host].into_iter().flatten() {
+        if !extra_hosts.contains(entry) {
+            extra_hosts.push(entry.clone());
+        }
+    }
+    let notes = [&web.note, &amqp.note]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
+    Ok(ExternalPlan {
+        cli_server_url,
+        agent_server_url: web.url.clone(),
+        agent_facts_url: amqp.url,
+        password_file,
+        ca_file: ca_file.clone(),
+        compose: compose::External {
+            extra_hosts,
+            ca_file,
+            server_url: web.url,
+            amqp_address: format!("{}:{}", amqp.host, amqp.port),
+        },
+        notes,
+    })
+}
+
+/// `docker compose run --rm preflight`. Its output goes to stderr as it comes. A failure
+/// carries the lines in which fakehost names the URL and the addresses it resolved to.
+fn run_preflight(file: &Path) -> Result<()> {
+    use std::io::BufRead;
+    let mut child = std::process::Command::new("docker")
+        .arg("compose")
+        .arg("-f")
+        .arg(file)
+        .args(["run", "--rm", "--no-deps", "-T", compose::PREFLIGHT])
+        .stdout(std::io::stderr())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .context("running docker compose (is docker installed?)")?;
+    let stderr = child
+        .stderr
+        .take()
+        .context("the stderr of docker compose")?;
+    let lines: Vec<String> = std::io::BufReader::new(stderr)
+        .lines()
+        .map_while(Result::ok)
+        .inspect(|line| eprintln!("{line}"))
+        .collect();
+    let failure = preflight_failure(lines.into_iter());
+    let status = child.wait()?;
+    if status.success() {
+        return Ok(());
+    }
+    match failure {
+        Some(block) => bail!("the preflight failed: {block}"),
+        None => bail!(
+            "docker compose run {} failed ({status})",
+            compose::PREFLIGHT
+        ),
+    }
+}
+
+/// The error block of `fakehost preflight` in its stderr lines, without its prefix.
+fn preflight_failure(lines: impl Iterator<Item = String>) -> Option<String> {
+    const PREFIX: &str = "fakehost: preflight: ";
+    let mut block: Vec<String> = Vec::new();
+    for line in lines {
+        if let Some(first) = line.strip_prefix(PREFIX) {
+            block = vec![first.to_string()];
+        } else if !block.is_empty() && line.starts_with("  ") {
+            block.push(line);
+        } else if !block.is_empty() {
+            break;
+        }
+    }
+    (!block.is_empty()).then(|| block.join("\n"))
+}
+
+/// Copies the CA into the state folder as `ca.pem`, mode 0644: the fake hosts read it
+/// through a bind mount, and later commands find it there.
+fn keep_ca(stack: &StackDir, ca: &Path) -> Result<PathBuf> {
+    let pem = fs::read(ca).with_context(|| format!("reading the CA {}", ca.display()))?;
+    ensure!(
+        String::from_utf8_lossy(&pem).contains("-----BEGIN CERTIFICATE-----"),
+        "{} holds no PEM certificate (-----BEGIN CERTIFICATE-----)",
+        ca.display()
+    );
+    let copy = stack.path("ca.pem");
+    crate::stack::write_private(&copy, &pem)?;
+    fs::set_permissions(&copy, fs::Permissions::from_mode(0o644))
+        .with_context(|| format!("setting the mode of {}", copy.display()))?;
+    Ok(copy)
+}
+
 /// Copies a local agent binary into the build context folder of the `file` source.
 fn stage_agent_file(stack: &StackDir, source: &AgentSource) -> Result<()> {
     let dest = stack.path("agent/trento-agent");
@@ -180,6 +350,13 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let secrets = Secrets::load_or_create(&stack)?;
     secrets::write_stack_files(&stack, &secrets)?;
     stage_agent_file(&stack, &args.agent_source)?;
+    let external = match &args.server_url {
+        Some(_) => Some(plan_external(&args, &stack, &reach::resolve_here)?),
+        None => None,
+    };
+    for note in external.iter().flat_map(|plan| &plan.notes) {
+        progress(note);
+    }
 
     let spec = ComposeSpec {
         project: stack.project().to_string(),
@@ -195,6 +372,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         with_server: args.with_server,
         collector: args.collector,
         arm64,
+        external: external.as_ref().map(|plan| plan.compose.clone()),
     };
     let file = stack.compose_file();
     crate::stack::write_private(&file, compose::render(&spec)?.as_bytes())?;
@@ -209,32 +387,32 @@ pub async fn run(args: UpArgs) -> Result<()> {
         return run_collector(&args, &stack, &info, &secrets, &hosts).await;
     }
 
-    let (cli_server_url, agent_server_url, password_file, facts_service_url) = if args.with_server {
-        (
-            format!("http://127.0.0.1:{}", args.port_base.web()),
-            WEB_URL.to_string(),
-            stack.path(secrets::ADMIN_PASSWORD),
-            secrets.facts_service_url(),
-        )
-    } else {
-        let url = args.server_url.clone().unwrap_or_default();
-        let password_file = args
-            .admin_password_file
-            .clone()
-            .context("--server-url needs --admin-password-file")?
-            .canonicalize()
-            .context("the admin password file")?;
-        let facts = args
-            .facts_service_url
-            .clone()
-            .context("--server-url needs --facts-service-url")?;
-        (url.clone(), url, password_file, facts)
-    };
+    let (cli_server_url, agent_server_url, password_file, facts_service_url, ca_file) =
+        match &external {
+            None => {
+                write_host_facts_url(&stack, &secrets, args.port_base)?;
+                (
+                    format!("http://127.0.0.1:{}", args.port_base.web()),
+                    WEB_URL.to_string(),
+                    stack.path(secrets::ADMIN_PASSWORD),
+                    secrets.facts_service_url(),
+                    None,
+                )
+            }
+            Some(plan) => (
+                plan.cli_server_url.clone(),
+                plan.agent_server_url.clone(),
+                plan.password_file.clone(),
+                plan.agent_facts_url.clone(),
+                plan.ca_file.clone(),
+            ),
+        };
     let info = StackInfo {
         server_url: Some(cli_server_url.clone()),
         admin_user: args.admin_user.clone(),
         admin_password_file: Some(password_file.clone()),
         with_server: args.with_server,
+        ca_file: ca_file.clone(),
         ..StackInfo::new(&stack, paths.scenario.clone(), args.port_base, args.subnet)
     };
     stack.write_info(&info)?;
@@ -255,8 +433,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let timeout = Duration::from_secs(args.timeout);
 
     progress(format!("waiting for Trento at {cli_server_url}"));
-    let mut trento = Trento::new(&cli_server_url)?;
-    wait_ready(&trento, timeout).await?;
+    let mut trento = Trento::with_ca(&cli_server_url, ca_file.as_deref())?;
+    wait_ready(&trento, timeout, Duration::from_secs(3)).await?;
     let password = read_secret(&password_file)?
         .with_context(|| format!("{} is empty", password_file.display()))?;
     trento.login(&args.admin_user, &password).await?;
@@ -271,12 +449,25 @@ pub async fn run(args: UpArgs) -> Result<()> {
         .await?;
     progress("pushed the agent settings to the controller");
 
+    if let Some(plan) = &external {
+        progress(format!(
+            "checking from a fake-host container that {} answers and that the AMQP broker {} takes connections",
+            plan.agent_server_url, plan.compose.amqp_address
+        ));
+        run_preflight(&file)?;
+    }
+
     let mut second = vec!["up", "-d"];
     second.extend(hosts.iter().map(|h| h.name.as_str()));
     progress("starting the fake hosts");
     docker_compose(&file, &second)?;
 
     let infos = controller.hosts().await?;
+    // `down --deregister` removes them again, also when the registration below times out.
+    registered::remember(
+        &stack,
+        infos.iter().map(|h| (h.agent_id.clone(), h.name.clone())),
+    )?;
     let wanted: BTreeSet<String> = infos.iter().map(|h| h.agent_id.clone()).collect();
     progress(format!("waiting for {} hosts to register", wanted.len()));
     let registered = wait_registered(&trento, &wanted, timeout, Duration::from_secs(3)).await?;
@@ -312,6 +503,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
         );
     } else {
         println!("Trento web:  {cli_server_url}");
+        println!(
+            "The fake hosts stay registered there until `barbecue down --project {} --deregister`.",
+            report.project
+        );
     }
     println!("Controller:  {}", report.controller_url);
     for host in &report.hosts {
@@ -461,18 +656,24 @@ async fn wait_collected(
     }
 }
 
-async fn wait_ready(trento: &Trento, timeout: Duration) -> Result<()> {
+/// Polls `GET /api/readyz`. At the deadline the error names the last reason, such as a
+/// certificate error.
+async fn wait_ready(trento: &Trento, timeout: Duration, every: Duration) -> Result<()> {
     let deadline = Instant::now() + timeout;
-    while !trento.ready().await {
-        ensure!(
-            Instant::now() < deadline,
-            "Trento at {} was not ready within {}s; see `docker compose logs web`",
-            trento.base(),
-            timeout.as_secs()
-        );
-        tokio::time::sleep(Duration::from_secs(3)).await;
+    loop {
+        let reason = match trento.readiness().await {
+            Ok(()) => return Ok(()),
+            Err(e) => e,
+        };
+        if Instant::now() >= deadline {
+            bail!(
+                "Trento at {} was not ready within {}s (last error: {reason:#}); see `docker compose logs web`",
+                trento.base(),
+                timeout.as_secs()
+            );
+        }
+        tokio::time::sleep(every).await;
     }
-    Ok(())
 }
 
 /// Polls `GET /api/v1/hosts` until every wanted agent ID is there. A failed request counts
@@ -517,6 +718,249 @@ async fn wait_registered(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
+    use std::net::IpAddr;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        up: UpArgs,
+    }
+
+    fn parse(args: &[&str]) -> Result<UpArgs, clap::Error> {
+        Cli::try_parse_from(std::iter::once("up").chain(args.iter().copied())).map(|c| c.up)
+    }
+
+    fn here(_: &str, _: u16) -> Vec<IpAddr> {
+        Vec::new()
+    }
+
+    const PEM: &str =
+        "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUY2E=\n-----END CERTIFICATE-----\n";
+
+    /// A state folder, an admin password file and an AMQP URL file outside it.
+    fn external_setup() -> (tempfile::TempDir, StackDir, String, String) {
+        let tmp = tempfile::tempdir().unwrap();
+        let stack = StackDir::new(&tmp.path().join(".barbecue"), "ext").unwrap();
+        let password = tmp.path().join("admin-password");
+        fs::write(&password, "Pa55wOrdX\n").unwrap();
+        let facts = tmp.path().join("facts-url");
+        fs::write(&facts, "amqp://trento:s3cretpw@localhost:31002\n").unwrap();
+        (
+            tmp,
+            stack,
+            password.display().to_string(),
+            facts.display().to_string(),
+        )
+    }
+
+    #[test]
+    fn the_ca_file_belongs_to_an_external_server() {
+        let ok = parse(&[
+            "--server-url",
+            "https://trento.example.com",
+            "--admin-password-file",
+            "/tmp/p",
+            "--facts-service-url-file",
+            "/tmp/f",
+            "--ca-file",
+            "/tmp/ca.pem",
+        ])
+        .unwrap();
+        assert_eq!(ok.ca_file, Some(PathBuf::from("/tmp/ca.pem")));
+        assert_eq!(ok.facts_service_url_file, Some(PathBuf::from("/tmp/f")));
+        assert!(parse(&["--with-server", "--ca-file", "/tmp/ca.pem"]).is_err());
+        assert!(parse(&["--collector", "--ca-file", "/tmp/ca.pem"]).is_err());
+    }
+
+    /// The agents run in containers: localhost becomes the docker host for them, and the
+    /// CLI keeps the URL it was given.
+    #[test]
+    fn an_external_plan_maps_localhost_for_the_agents_only() {
+        let (_tmp, stack, password, facts) = external_setup();
+        let args = parse(&[
+            "--server-url",
+            "http://localhost:31000",
+            "--admin-password-file",
+            &password,
+            "--facts-service-url-file",
+            &facts,
+        ])
+        .unwrap();
+        let plan = plan_external(&args, &stack, &here).unwrap();
+        assert_eq!(plan.cli_server_url, "http://localhost:31000");
+        assert_eq!(plan.agent_server_url, "http://host.docker.internal:31000");
+        assert_eq!(
+            plan.agent_facts_url,
+            "amqp://trento:s3cretpw@host.docker.internal:31002"
+        );
+        assert_eq!(
+            plan.compose.extra_hosts,
+            ["host.docker.internal:host-gateway"]
+        );
+        assert_eq!(plan.compose.server_url, "http://host.docker.internal:31000");
+        assert_eq!(plan.compose.amqp_address, "host.docker.internal:31002");
+        assert_eq!(plan.compose.ca_file, None);
+        assert_eq!(plan.notes.len(), 2, "{:?}", plan.notes);
+        for note in &plan.notes {
+            assert!(!note.contains("s3cretpw"), "{note}");
+        }
+    }
+
+    #[test]
+    fn an_external_plan_needs_an_amqp_url_and_never_echoes_it() {
+        let (_tmp, stack, password, _) = external_setup();
+        let args = parse(&[
+            "--server-url",
+            "http://localhost:31000",
+            "--admin-password-file",
+            &password,
+        ])
+        .unwrap();
+        if args.facts_service_url.is_none() {
+            let error = format!("{:#}", plan_external(&args, &stack, &here).err().unwrap());
+            assert!(error.contains("--facts-service-url-file"), "{error}");
+            assert!(error.contains("BARBECUE_FACTS_SERVICE_URL"), "{error}");
+        }
+        for (server, facts) in [
+            (
+                "amqp://u:s3cretpw@localhost:5672",
+                "amqp://u:s3cretpw@localhost:5672",
+            ),
+            (
+                "http://localhost:31000",
+                "http://u:s3cretpw@localhost:31002",
+            ),
+        ] {
+            let args = parse(&[
+                "--server-url",
+                server,
+                "--admin-password-file",
+                &password,
+                "--facts-service-url",
+                facts,
+            ])
+            .unwrap();
+            let error = format!("{:#}", plan_external(&args, &stack, &here).err().unwrap());
+            assert!(!error.contains("s3cretpw"), "{error}");
+        }
+    }
+
+    /// The CA goes into the state folder, so the later commands find it there.
+    #[test]
+    fn an_external_plan_keeps_a_copy_of_the_ca() {
+        let (tmp, stack, password, facts) = external_setup();
+        let ca = tmp.path().join("my-ca.pem");
+        fs::write(&ca, PEM).unwrap();
+        let args = parse(&[
+            "--server-url",
+            "https://trento.example.com",
+            "--admin-password-file",
+            &password,
+            "--facts-service-url-file",
+            &facts,
+            "--ca-file",
+            &ca.display().to_string(),
+        ])
+        .unwrap();
+        let plan = plan_external(&args, &stack, &|_, _| vec!["10.0.0.5".parse().unwrap()]).unwrap();
+        let copy = stack.path("ca.pem");
+        assert_eq!(plan.ca_file.as_deref(), Some(copy.as_path()));
+        assert_eq!(plan.compose.ca_file.as_deref(), Some(copy.as_path()));
+        assert_eq!(fs::read_to_string(&copy).unwrap(), PEM);
+        // The root user of a fake host reads it through a bind mount.
+        assert_eq!(
+            fs::metadata(&copy).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+        // A remote web needs no mapping. The broker of the fixture is on localhost.
+        assert_eq!(
+            plan.compose.extra_hosts,
+            ["host.docker.internal:host-gateway"]
+        );
+        assert_eq!(plan.agent_server_url, "https://trento.example.com");
+
+        fs::write(
+            &ca,
+            "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+        )
+        .unwrap();
+        let error = format!("{:#}", plan_external(&args, &stack, &here).err().unwrap());
+        assert!(error.contains("my-ca.pem"), "{error}");
+        assert!(!error.contains("AAAA"), "{error}");
+    }
+
+    /// A server stack can be the external Trento of another stack: its broker URL, as this
+    /// machine reaches it, goes to a private file for `--facts-service-url-file`.
+    #[test]
+    fn a_server_stack_writes_its_broker_url_for_other_stacks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let stack = StackDir::new(tmp.path(), "srv").unwrap();
+        let secrets = Secrets::load_or_create(&stack).unwrap();
+        write_host_facts_url(&stack, &secrets, "31000".parse().unwrap()).unwrap();
+        let path = stack.path(HOST_FACTS_URL);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!(
+                "amqp://trento:{}@localhost:31002\n",
+                secrets.rabbitmq_password
+            )
+        );
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    /// The failure of the preflight is the block that fakehost printed, without the
+    /// noise of docker compose around it.
+    #[test]
+    fn the_preflight_failure_is_the_fakehost_block() {
+        let lines = [
+            " Container barbecue-ext-preflight-run-1 Creating",
+            "[preflight] web http://host.docker.internal:31000/api/healthz answers HTTP 200 (host.docker.internal is 192.168.65.254)",
+            "fakehost: preflight: a fake host cannot reach the Trento server:",
+            "  AMQP host.docker.internal:31002 takes no connection (host.docker.internal is 192.168.65.254): Connection refused (os error 111)",
+            "some later line",
+        ];
+        assert_eq!(
+            preflight_failure(lines.iter().map(|l| l.to_string())).as_deref(),
+            Some(
+                "a fake host cannot reach the Trento server:\n  AMQP host.docker.internal:31002 takes no connection (host.docker.internal is 192.168.65.254): Connection refused (os error 111)"
+            )
+        );
+        assert_eq!(
+            preflight_failure(["all good".to_string()].into_iter()),
+            None
+        );
+    }
+
+    /// A readiness wait that runs out says why, for example a certificate error.
+    #[tokio::test]
+    async fn wait_ready_names_the_last_error() {
+        use axum::http::StatusCode;
+        use axum::routing::get;
+        let router = axum::Router::new().route(
+            "/api/readyz",
+            get(|| async { (StatusCode::SERVICE_UNAVAILABLE, "starting") }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let trento = Trento::new(&base).unwrap();
+        let error = format!(
+            "{:#}",
+            wait_ready(
+                &trento,
+                Duration::from_millis(200),
+                Duration::from_millis(50)
+            )
+            .await
+            .unwrap_err()
+        );
+        assert!(error.contains("503"), "{error}");
+        assert!(error.contains("starting"), "{error}");
+    }
 
     #[test]
     fn a_file_source_is_staged_and_other_sources_clear_it() {

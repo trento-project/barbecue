@@ -6,4 +6,4 @@
 
 mod client;
 
-pub use client::{OperationTarget, Trento};
+pub use client::{Deregistration, OperationTarget, Trento};

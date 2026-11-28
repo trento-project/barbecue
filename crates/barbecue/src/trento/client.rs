@@ -9,6 +9,7 @@ use crate::stack::checked;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -34,10 +35,19 @@ struct ApiKeySettings {
 
 impl Trento {
     pub fn new(base: &str) -> Result<Trento> {
-        let http = reqwest::Client::builder()
+        Trento::with_ca(base, None)
+    }
+
+    /// A client that also trusts the CA certificates in `ca_file` (`up --ca-file`), on top
+    /// of the system ones.
+    pub fn with_ca(base: &str, ca_file: Option<&Path>) -> Result<Trento> {
+        let mut builder = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(30))
-            .build()?;
+            .timeout(Duration::from_secs(30));
+        if let Some(file) = ca_file {
+            builder = trust(builder, file)?;
+        }
+        let http = builder.build()?;
         Ok(Trento {
             base: base.trim_end_matches('/').to_string(),
             wanda: None,
@@ -69,6 +79,18 @@ impl Trento {
             .send()
             .await
             .is_ok_and(|r| r.status().is_success())
+    }
+
+    /// `GET /api/readyz` answers 200, or the reason why not, such as a certificate error.
+    pub async fn readiness(&self) -> Result<()> {
+        let response = self
+            .http
+            .get(self.url("/api/readyz"))
+            .send()
+            .await
+            .with_context(|| format!("GET {}", self.url("/api/readyz")))?;
+        checked(response, "GET /api/readyz").await?;
+        Ok(())
     }
 
     /// `POST /api/session` with the user name and password.
@@ -205,6 +227,22 @@ impl Trento {
         Ok(settings.generated_api_key)
     }
 
+    /// `DELETE /api/v1/hosts/:id` (web 3.2.0 `HostController.delete`).
+    pub async fn deregister_host(&self, id: &str) -> Result<Deregistration> {
+        let path = format!("/api/v1/hosts/{id}");
+        let response = self
+            .call(reqwest::Method::DELETE, Api::Web, &path, None)
+            .await?;
+        match response.status() {
+            reqwest::StatusCode::NOT_FOUND => Ok(Deregistration::Gone),
+            reqwest::StatusCode::UNPROCESSABLE_ENTITY => Ok(Deregistration::Alive),
+            _ => {
+                checked(response, &format!("DELETE {path}")).await?;
+                Ok(Deregistration::Removed)
+            }
+        }
+    }
+
     /// `GET /api/v1/hosts`
     pub async fn hosts(&self) -> Result<Vec<Value>> {
         list(self.get("/api/v1/hosts").await?)
@@ -224,6 +262,17 @@ impl Trento {
     pub async fn sap_systems(&self) -> Result<Vec<Value>> {
         list(self.get("/api/v1/sap_systems").await?)
     }
+}
+
+/// The answer to a host deregistration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deregistration {
+    /// 204: web removed the host.
+    Removed,
+    /// 404: web does not know the host, or it is gone already.
+    Gone,
+    /// 422: the heartbeat of the host is too recent.
+    Alive,
 }
 
 /// What an operation runs on, with the web IDs.
@@ -336,6 +385,25 @@ impl Trento {
         )
         .await
     }
+}
+
+/// Adds the CA certificates of a PEM file to the roots of the client.
+#[cfg(feature = "tls")]
+fn trust(builder: reqwest::ClientBuilder, file: &Path) -> Result<reqwest::ClientBuilder> {
+    let pem = std::fs::read(file).with_context(|| format!("reading the CA {}", file.display()))?;
+    let certs = reqwest::Certificate::from_pem_bundle(&pem)
+        .ok()
+        .filter(|certs| !certs.is_empty())
+        .with_context(|| format!("{} holds no PEM certificate", file.display()))?;
+    Ok(builder.tls_certs_merge(certs))
+}
+
+#[cfg(not(feature = "tls"))]
+fn trust(_: reqwest::ClientBuilder, file: &Path) -> Result<reqwest::ClientBuilder> {
+    anyhow::bail!(
+        "the CA {} needs HTTPS, and this barbecue is built without the tls feature",
+        file.display()
+    )
 }
 
 #[derive(Clone, Copy)]
