@@ -359,6 +359,22 @@ async fn every_base_folder_comes_back_with_only_its_listed_differences() {
         let fixtures = roundtrip::load_fixtures(&photofinish(dir)).unwrap();
         let hosts = controller.hosts().await;
         let mapping = roundtrip::map_to_hosts(&fixtures, &hosts).unwrap();
+        // A host whose folder has no cloud payload sends none either (healthy-27 vmnwqas03
+        // and vmnwqas04), as a real host where provider identification fails.
+        for host in &hosts {
+            let has_fixture = mapping
+                .iter()
+                .any(|(h, f)| *h == host.name && f.discovery_type == "cloud_discovery");
+            let sent = collected.iter().any(|c| {
+                c.host.as_deref() == Some(host.name.as_str())
+                    && c.discovery_type == "cloud_discovery"
+            });
+            assert!(
+                has_fixture || !sent,
+                "{dir}: {} sends a cloud payload that its folder does not have",
+                host.name
+            );
+        }
         let missing = roundtrip::missing(&roundtrip::wanted(&mapping), &collected);
         let mut shown: Vec<(String, String, String)> = Vec::new();
         for (host, kind) in &missing {

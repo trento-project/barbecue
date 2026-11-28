@@ -788,3 +788,56 @@ async fn an_imported_host_answers_note_verify_from_its_raw_status() {
     assert_eq!(document["result"]["system compliance"], compliant);
     assert_eq!(reply.exit_code, if compliant { 0 } else { 1 });
 }
+
+/// A folder without a cloud payload for a host (healthy-27 vmnwqas03 and vmnwqas04): a real
+/// agent 3.2.0 sends none where provider identification fails, as on bare metal, where
+/// systemd-detect-virt prints `none` and exits 1. The host answers like that, so the agent
+/// sends no cloud payload, and every probe still has a rule.
+#[tokio::test]
+async fn a_host_without_a_cloud_payload_is_bare_metal_and_sends_none() {
+    let dir = temp_fixtures(&[(
+        "sap-system-java",
+        "host_discovery",
+        JAVA,
+        "a_host_discovery.json",
+    )]);
+    let imported = import::import_dir(dir.path(), Some("metal")).unwrap();
+    assert_eq!(
+        model_of(&imported)["hosts"][0]["cloud"],
+        json!({"provider": "bare-metal"})
+    );
+    let out = tempfile::tempdir().unwrap();
+    let scenario_dir = out.path().join("metal");
+    import::write(&scenario_dir, &imported).unwrap();
+    let controller = Controller::load(
+        &scenario_dir,
+        &repo_root().join("templates"),
+        None,
+        None,
+        LONG_POLL,
+    )
+    .unwrap();
+    let virt = controller
+        .exec(
+            "vmnwjava01",
+            barbecue_core::api::ExecRequest {
+                argv: vec!["systemd-detect-virt".into()],
+                user: None,
+                stdin: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!((virt.stdout.as_str(), virt.exit_code), ("none\n", 1));
+    assert_eq!(
+        common_agent::cloud_discovery(&controller, "vmnwjava01").await,
+        None
+    );
+    let unmatched = controller
+        .calls(&barbecue::controller::CallFilter {
+            unmatched: Some(true),
+            ..Default::default()
+        })
+        .await;
+    assert!(unmatched.is_empty(), "{unmatched:?}");
+}

@@ -612,9 +612,10 @@ fn str_of<'a>(payload: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 /// The provider that the agent's probes find for a host model: `xen` answers no probe
-/// (super::NO_PROVIDER), so the agent reports "".
+/// (super::NO_PROVIDER), and on bare metal (super::NO_CLOUD) identification fails, which the
+/// cluster discovery reports as "" too.
 fn agent_provider(model_provider: &str) -> &str {
-    if model_provider == super::NO_PROVIDER {
+    if model_provider == super::NO_PROVIDER || model_provider == super::NO_CLOUD {
         ""
     } else {
         model_provider

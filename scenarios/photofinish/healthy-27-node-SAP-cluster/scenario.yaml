@@ -75,7 +75,7 @@ hosts:
     pacemaker.service:
       unit_file_state: enabled
   cloud:
-    provider: xen
+    provider: bare-metal
   subscription:
     products:
     - arch: x86_64
@@ -4364,7 +4364,7 @@ hosts:
     pacemaker.service:
       unit_file_state: enabled
   cloud:
-    provider: xen
+    provider: bare-metal
   subscription:
     products:
     - arch: x86_64

@@ -14,7 +14,7 @@ mod host;
 mod packages;
 mod sap;
 
-pub use cloud::{NO_PROVIDER, cloud_discovery};
+pub use cloud::{NO_CLOUD, NO_PROVIDER, cloud_discovery};
 pub use cluster::{cib_tree, crm_mon_tree};
 pub use host::host_discovery;
 pub use packages::{saptune_discovery, subscription_discovery};
@@ -274,13 +274,14 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
             model.insert("cloud".into(), json!({ "provider": provider }));
         }
     }
-    // A folder without a saptune or cloud payload for a host: the host answers "saptune is
-    // not installed" and "no provider", so every probe of the agent has a rule. The agent then
-    // sends a saptune payload and a cloud payload that the folder has no file to compare with.
+    // A folder without a saptune or cloud payload for a host. The host answers "saptune is
+    // not installed", so every probe of the agent has a rule (the saptune payload that the
+    // agent then sends has no file to compare with). Without a cloud payload the host is bare
+    // metal, where provider identification fails, so the agent sends no cloud payload either.
     for host in &mut hosts {
         host.entry("packages").or_insert_with(|| json!({}));
         host.entry("cloud")
-            .or_insert_with(|| json!({ "provider": NO_PROVIDER }));
+            .or_insert_with(|| json!({ "provider": NO_CLOUD }));
     }
     for (host, note) in &clusters.notes {
         notes.extend(note_lines(

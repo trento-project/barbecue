@@ -14,6 +14,12 @@ use serde_json::{Map, Value, json};
 /// `xen` with exit code 0. A non-zero exit code would fail the whole cloud discovery.
 pub const NO_PROVIDER: &str = "xen";
 
+/// The provider for a host whose folder has no cloud payload. A real agent 3.2.0 sends none
+/// when provider identification fails, as on bare metal: dmidecode names no cloud, and
+/// systemd-detect-virt prints `none` and exits 1, which the agent counts as an error
+/// (metadata.go IdentifyCloudProvider).
+pub const NO_CLOUD: &str = "bare-metal";
+
 /// The one MAC of the AWS tree. The DTO takes the VPC of the first MAC of a Go map
 /// (aws_dto.go getVpcID), so the tree serves exactly one.
 const AWS_MAC: &str = "0a:00:00:00:00:01";
