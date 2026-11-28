@@ -6,7 +6,9 @@
 //!
 //! A stopped agent sends neither heartbeats nor discovery payloads: web marks the host as
 //! critical after its heartbeat timeout, and a deregistered host stays deregistered until its
-//! agent runs again. web's e2e heartbeat tasks name agents by ID, so both forms work.
+//! agent runs again. web's e2e heartbeat tasks name agents by ID, so both forms work. A stop
+//! also sets `agent.stopped`, so a later photofinish entry keeps the agent stopped (a restore
+//! entry starts it).
 
 use super::{ProjectArg, print_json};
 use crate::stack::StackDir;
@@ -79,17 +81,29 @@ pub async fn run(args: AgentArgs) -> Result<()> {
         }
         names
     };
+    // `agent.stopped` marks an explicit stop: a photofinish entry keeps such an agent
+    // stopped, and starts a paused one (demo) that it adds.
     let patches: Vec<Patch> = names
         .iter()
-        .map(|name| {
-            let path = format!("hosts[name={name}].agent.running");
+        .flat_map(|name| {
+            let running = format!("hosts[name={name}].agent.running");
+            let stopped = format!("hosts[name={name}].agent.stopped");
             if stop {
-                Patch::Set {
-                    path,
-                    value: json!(false),
-                }
+                vec![
+                    Patch::Set {
+                        path: running,
+                        value: json!(false),
+                    },
+                    Patch::Set {
+                        path: stopped,
+                        value: json!(true),
+                    },
+                ]
             } else {
-                Patch::Unset { path }
+                vec![
+                    Patch::Unset { path: running },
+                    Patch::Unset { path: stopped },
+                ]
             }
         })
         .collect();

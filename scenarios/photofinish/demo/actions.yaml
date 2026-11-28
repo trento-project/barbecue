@@ -8,546 +8,792 @@
 # and it starts the agents of its hosts. revert-<entry> is the difference back.
 # `barbecue photofinish <entry>` gives the payloads of the entry their base values, then
 # applies the action (scenarios/photofinish/photofinish.yaml). agent-stop-<host> stops the
-# agent of a host, so web sees its heartbeat fail and can deregister it.
+# agent of a host, so web sees its heartbeat fail and can deregister it, and marks it
+# stopped (agent.stopped): barbecue photofinish keeps it stopped, a restore entry starts it.
 
 # The agent of vmnwqas03 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwqas03:
 - set:
     path: hosts[name=vmnwqas03].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwqas03].agent.stopped
+    value: true
 
 # The agent of vmnwqas03 runs again.
 agent-start-vmnwqas03:
 - unset:
     path: hosts[name=vmnwqas03].agent.running
+- unset:
+    path: hosts[name=vmnwqas03].agent.stopped
 
 # The agent of vmhdbdev02 stops and stays stopped: its heartbeat fails.
 agent-stop-vmhdbdev02:
 - set:
     path: hosts[name=vmhdbdev02].agent.running
     value: false
+- set:
+    path: hosts[name=vmhdbdev02].agent.stopped
+    value: true
 
 # The agent of vmhdbdev02 runs again.
 agent-start-vmhdbdev02:
 - unset:
     path: hosts[name=vmhdbdev02].agent.running
+- unset:
+    path: hosts[name=vmhdbdev02].agent.stopped
 
 # The agent of vmnwprd04 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwprd04:
 - set:
     path: hosts[name=vmnwprd04].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwprd04].agent.stopped
+    value: true
 
 # The agent of vmnwprd04 runs again.
 agent-start-vmnwprd04:
 - unset:
     path: hosts[name=vmnwprd04].agent.running
+- unset:
+    path: hosts[name=vmnwprd04].agent.stopped
 
 # The agent of vmnwprd01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwprd01:
 - set:
     path: hosts[name=vmnwprd01].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwprd01].agent.stopped
+    value: true
 
 # The agent of vmnwprd01 runs again.
 agent-start-vmnwprd01:
 - unset:
     path: hosts[name=vmnwprd01].agent.running
+- unset:
+    path: hosts[name=vmnwprd01].agent.stopped
 
 # The agent of vmhdbdev01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmhdbdev01:
 - set:
     path: hosts[name=vmhdbdev01].agent.running
     value: false
+- set:
+    path: hosts[name=vmhdbdev01].agent.stopped
+    value: true
 
 # The agent of vmhdbdev01 runs again.
 agent-start-vmhdbdev01:
 - unset:
     path: hosts[name=vmhdbdev01].agent.running
+- unset:
+    path: hosts[name=vmhdbdev01].agent.stopped
 
 # The agent of vmnwdev04 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwdev04:
 - set:
     path: hosts[name=vmnwdev04].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwdev04].agent.stopped
+    value: true
 
 # The agent of vmnwdev04 runs again.
 agent-start-vmnwdev04:
 - unset:
     path: hosts[name=vmnwdev04].agent.running
+- unset:
+    path: hosts[name=vmnwdev04].agent.stopped
 
 # The agent of vmdrbddev02 stops and stays stopped: its heartbeat fails.
 agent-stop-vmdrbddev02:
 - set:
     path: hosts[name=vmdrbddev02].agent.running
     value: false
+- set:
+    path: hosts[name=vmdrbddev02].agent.stopped
+    value: true
 
 # The agent of vmdrbddev02 runs again.
 agent-start-vmdrbddev02:
 - unset:
     path: hosts[name=vmdrbddev02].agent.running
+- unset:
+    path: hosts[name=vmdrbddev02].agent.stopped
 
 # The agent of vmdrbddev01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmdrbddev01:
 - set:
     path: hosts[name=vmdrbddev01].agent.running
     value: false
+- set:
+    path: hosts[name=vmdrbddev01].agent.stopped
+    value: true
 
 # The agent of vmdrbddev01 runs again.
 agent-start-vmdrbddev01:
 - unset:
     path: hosts[name=vmdrbddev01].agent.running
+- unset:
+    path: hosts[name=vmdrbddev01].agent.stopped
 
 # The agent of vmnwqas01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwqas01:
 - set:
     path: hosts[name=vmnwqas01].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwqas01].agent.stopped
+    value: true
 
 # The agent of vmnwqas01 runs again.
 agent-start-vmnwqas01:
 - unset:
     path: hosts[name=vmnwqas01].agent.running
+- unset:
+    path: hosts[name=vmnwqas01].agent.stopped
 
 # The agent of vmnwqas02 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwqas02:
 - set:
     path: hosts[name=vmnwqas02].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwqas02].agent.stopped
+    value: true
 
 # The agent of vmnwqas02 runs again.
 agent-start-vmnwqas02:
 - unset:
     path: hosts[name=vmnwqas02].agent.running
+- unset:
+    path: hosts[name=vmnwqas02].agent.stopped
 
 # The agent of vmdrbdqas02 stops and stays stopped: its heartbeat fails.
 agent-stop-vmdrbdqas02:
 - set:
     path: hosts[name=vmdrbdqas02].agent.running
     value: false
+- set:
+    path: hosts[name=vmdrbdqas02].agent.stopped
+    value: true
 
 # The agent of vmdrbdqas02 runs again.
 agent-start-vmdrbdqas02:
 - unset:
     path: hosts[name=vmdrbdqas02].agent.running
+- unset:
+    path: hosts[name=vmdrbdqas02].agent.stopped
 
 # The agent of vmnwprd02 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwprd02:
 - set:
     path: hosts[name=vmnwprd02].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwprd02].agent.stopped
+    value: true
 
 # The agent of vmnwprd02 runs again.
 agent-start-vmnwprd02:
 - unset:
     path: hosts[name=vmnwprd02].agent.running
+- unset:
+    path: hosts[name=vmnwprd02].agent.stopped
 
 # The agent of vmiscsi01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmiscsi01:
 - set:
     path: hosts[name=vmiscsi01].agent.running
     value: false
+- set:
+    path: hosts[name=vmiscsi01].agent.stopped
+    value: true
 
 # The agent of vmiscsi01 runs again.
 agent-start-vmiscsi01:
 - unset:
     path: hosts[name=vmiscsi01].agent.running
+- unset:
+    path: hosts[name=vmiscsi01].agent.stopped
 
 # The agent of vmnwdev01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwdev01:
 - set:
     path: hosts[name=vmnwdev01].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwdev01].agent.stopped
+    value: true
 
 # The agent of vmnwdev01 runs again.
 agent-start-vmnwdev01:
 - unset:
     path: hosts[name=vmnwdev01].agent.running
+- unset:
+    path: hosts[name=vmnwdev01].agent.stopped
 
 # The agent of vmnwqas04 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwqas04:
 - set:
     path: hosts[name=vmnwqas04].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwqas04].agent.stopped
+    value: true
 
 # The agent of vmnwqas04 runs again.
 agent-start-vmnwqas04:
 - unset:
     path: hosts[name=vmnwqas04].agent.running
+- unset:
+    path: hosts[name=vmnwqas04].agent.stopped
 
 # The agent of vmdrbdprd02 stops and stays stopped: its heartbeat fails.
 agent-stop-vmdrbdprd02:
 - set:
     path: hosts[name=vmdrbdprd02].agent.running
     value: false
+- set:
+    path: hosts[name=vmdrbdprd02].agent.stopped
+    value: true
 
 # The agent of vmdrbdprd02 runs again.
 agent-start-vmdrbdprd02:
 - unset:
     path: hosts[name=vmdrbdprd02].agent.running
+- unset:
+    path: hosts[name=vmdrbdprd02].agent.stopped
 
 # The agent of vmhdbqas01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmhdbqas01:
 - set:
     path: hosts[name=vmhdbqas01].agent.running
     value: false
+- set:
+    path: hosts[name=vmhdbqas01].agent.stopped
+    value: true
 
 # The agent of vmhdbqas01 runs again.
 agent-start-vmhdbqas01:
 - unset:
     path: hosts[name=vmhdbqas01].agent.running
+- unset:
+    path: hosts[name=vmhdbqas01].agent.stopped
 
 # The agent of vmiscsi01-2 stops and stays stopped: its heartbeat fails.
 agent-stop-vmiscsi01-2:
 - set:
     path: hosts[name=vmiscsi01-2].agent.running
     value: false
+- set:
+    path: hosts[name=vmiscsi01-2].agent.stopped
+    value: true
 
 # The agent of vmiscsi01-2 runs again.
 agent-start-vmiscsi01-2:
 - unset:
     path: hosts[name=vmiscsi01-2].agent.running
+- unset:
+    path: hosts[name=vmiscsi01-2].agent.stopped
 
 # The agent of vmnwdev03 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwdev03:
 - set:
     path: hosts[name=vmnwdev03].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwdev03].agent.stopped
+    value: true
 
 # The agent of vmnwdev03 runs again.
 agent-start-vmnwdev03:
 - unset:
     path: hosts[name=vmnwdev03].agent.running
+- unset:
+    path: hosts[name=vmnwdev03].agent.stopped
 
 # The agent of vmhdbprd01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmhdbprd01:
 - set:
     path: hosts[name=vmhdbprd01].agent.running
     value: false
+- set:
+    path: hosts[name=vmhdbprd01].agent.stopped
+    value: true
 
 # The agent of vmhdbprd01 runs again.
 agent-start-vmhdbprd01:
 - unset:
     path: hosts[name=vmhdbprd01].agent.running
+- unset:
+    path: hosts[name=vmhdbprd01].agent.stopped
 
 # The agent of vmdrbdprd01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmdrbdprd01:
 - set:
     path: hosts[name=vmdrbdprd01].agent.running
     value: false
+- set:
+    path: hosts[name=vmdrbdprd01].agent.stopped
+    value: true
 
 # The agent of vmdrbdprd01 runs again.
 agent-start-vmdrbdprd01:
 - unset:
     path: hosts[name=vmdrbdprd01].agent.running
+- unset:
+    path: hosts[name=vmdrbdprd01].agent.stopped
 
 # The agent of vmnwprd03 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwprd03:
 - set:
     path: hosts[name=vmnwprd03].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwprd03].agent.stopped
+    value: true
 
 # The agent of vmnwprd03 runs again.
 agent-start-vmnwprd03:
 - unset:
     path: hosts[name=vmnwprd03].agent.running
+- unset:
+    path: hosts[name=vmnwprd03].agent.stopped
 
 # The agent of vmhdbprd02 stops and stays stopped: its heartbeat fails.
 agent-stop-vmhdbprd02:
 - set:
     path: hosts[name=vmhdbprd02].agent.running
     value: false
+- set:
+    path: hosts[name=vmhdbprd02].agent.stopped
+    value: true
 
 # The agent of vmhdbprd02 runs again.
 agent-start-vmhdbprd02:
 - unset:
     path: hosts[name=vmhdbprd02].agent.running
+- unset:
+    path: hosts[name=vmhdbprd02].agent.stopped
 
 # The agent of vmdrbdqas01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmdrbdqas01:
 - set:
     path: hosts[name=vmdrbdqas01].agent.running
     value: false
+- set:
+    path: hosts[name=vmdrbdqas01].agent.stopped
+    value: true
 
 # The agent of vmdrbdqas01 runs again.
 agent-start-vmdrbdqas01:
 - unset:
     path: hosts[name=vmdrbdqas01].agent.running
+- unset:
+    path: hosts[name=vmdrbdqas01].agent.stopped
 
 # The agent of vmhdbqas02 stops and stays stopped: its heartbeat fails.
 agent-stop-vmhdbqas02:
 - set:
     path: hosts[name=vmhdbqas02].agent.running
     value: false
+- set:
+    path: hosts[name=vmhdbqas02].agent.stopped
+    value: true
 
 # The agent of vmhdbqas02 runs again.
 agent-start-vmhdbqas02:
 - unset:
     path: hosts[name=vmhdbqas02].agent.running
+- unset:
+    path: hosts[name=vmhdbqas02].agent.stopped
 
 # The agent of vmiscsi01-3 stops and stays stopped: its heartbeat fails.
 agent-stop-vmiscsi01-3:
 - set:
     path: hosts[name=vmiscsi01-3].agent.running
     value: false
+- set:
+    path: hosts[name=vmiscsi01-3].agent.stopped
+    value: true
 
 # The agent of vmiscsi01-3 runs again.
 agent-start-vmiscsi01-3:
 - unset:
     path: hosts[name=vmiscsi01-3].agent.running
+- unset:
+    path: hosts[name=vmiscsi01-3].agent.stopped
 
 # The agent of vmnwdev02 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwdev02:
 - set:
     path: hosts[name=vmnwdev02].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwdev02].agent.stopped
+    value: true
 
 # The agent of vmnwdev02 runs again.
 agent-start-vmnwdev02:
 - unset:
     path: hosts[name=vmnwdev02].agent.running
+- unset:
+    path: hosts[name=vmnwdev02].agent.stopped
 
 # The agent of vms4prdiscsi stops and stays stopped: its heartbeat fails.
 agent-stop-vms4prdiscsi:
 - set:
     path: hosts[name=vms4prdiscsi].agent.running
     value: false
+- set:
+    path: hosts[name=vms4prdiscsi].agent.stopped
+    value: true
 
 # The agent of vms4prdiscsi runs again.
 agent-start-vms4prdiscsi:
 - unset:
     path: hosts[name=vms4prdiscsi].agent.running
+- unset:
+    path: hosts[name=vms4prdiscsi].agent.stopped
 
 # The agent of vms4prdhdb04 stops and stays stopped: its heartbeat fails.
 agent-stop-vms4prdhdb04:
 - set:
     path: hosts[name=vms4prdhdb04].agent.running
     value: false
+- set:
+    path: hosts[name=vms4prdhdb04].agent.stopped
+    value: true
 
 # The agent of vms4prdhdb04 runs again.
 agent-start-vms4prdhdb04:
 - unset:
     path: hosts[name=vms4prdhdb04].agent.running
+- unset:
+    path: hosts[name=vms4prdhdb04].agent.stopped
 
 # The agent of vms4prdhdb03 stops and stays stopped: its heartbeat fails.
 agent-stop-vms4prdhdb03:
 - set:
     path: hosts[name=vms4prdhdb03].agent.running
     value: false
+- set:
+    path: hosts[name=vms4prdhdb03].agent.stopped
+    value: true
 
 # The agent of vms4prdhdb03 runs again.
 agent-start-vms4prdhdb03:
 - unset:
     path: hosts[name=vms4prdhdb03].agent.running
+- unset:
+    path: hosts[name=vms4prdhdb03].agent.stopped
 
 # The agent of vms4prdmm stops and stays stopped: its heartbeat fails.
 agent-stop-vms4prdmm:
 - set:
     path: hosts[name=vms4prdmm].agent.running
     value: false
+- set:
+    path: hosts[name=vms4prdmm].agent.stopped
+    value: true
 
 # The agent of vms4prdmm runs again.
 agent-start-vms4prdmm:
 - unset:
     path: hosts[name=vms4prdmm].agent.running
+- unset:
+    path: hosts[name=vms4prdmm].agent.stopped
 
 # The agent of vms4prdhdb02 stops and stays stopped: its heartbeat fails.
 agent-stop-vms4prdhdb02:
 - set:
     path: hosts[name=vms4prdhdb02].agent.running
     value: false
+- set:
+    path: hosts[name=vms4prdhdb02].agent.stopped
+    value: true
 
 # The agent of vms4prdhdb02 runs again.
 agent-start-vms4prdhdb02:
 - unset:
     path: hosts[name=vms4prdhdb02].agent.running
+- unset:
+    path: hosts[name=vms4prdhdb02].agent.stopped
 
 # The agent of vms4prdhdb01 stops and stays stopped: its heartbeat fails.
 agent-stop-vms4prdhdb01:
 - set:
     path: hosts[name=vms4prdhdb01].agent.running
     value: false
+- set:
+    path: hosts[name=vms4prdhdb01].agent.stopped
+    value: true
 
 # The agent of vms4prdhdb01 runs again.
 agent-start-vms4prdhdb01:
 - unset:
     path: hosts[name=vms4prdhdb01].agent.running
+- unset:
+    path: hosts[name=vms4prdhdb01].agent.stopped
 
 # The agent of vmh3shdb01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmh3shdb01:
 - set:
     path: hosts[name=vmh3shdb01].agent.running
     value: false
+- set:
+    path: hosts[name=vmh3shdb01].agent.stopped
+    value: true
 
 # The agent of vmh3shdb01 runs again.
 agent-start-vmh3shdb01:
 - unset:
     path: hosts[name=vmh3shdb01].agent.running
+- unset:
+    path: hosts[name=vmh3shdb01].agent.stopped
 
 # The agent of vmh3shdb03 stops and stays stopped: its heartbeat fails.
 agent-stop-vmh3shdb03:
 - set:
     path: hosts[name=vmh3shdb03].agent.running
     value: false
+- set:
+    path: hosts[name=vmh3shdb03].agent.stopped
+    value: true
 
 # The agent of vmh3shdb03 runs again.
 agent-start-vmh3shdb03:
 - unset:
     path: hosts[name=vmh3shdb03].agent.running
+- unset:
+    path: hosts[name=vmh3shdb03].agent.stopped
 
 # The agent of vmh3shdb02 stops and stays stopped: its heartbeat fails.
 agent-stop-vmh3shdb02:
 - set:
     path: hosts[name=vmh3shdb02].agent.running
     value: false
+- set:
+    path: hosts[name=vmh3shdb02].agent.stopped
+    value: true
 
 # The agent of vmh3shdb02 runs again.
 agent-start-vmh3shdb02:
 - unset:
     path: hosts[name=vmh3shdb02].agent.running
+- unset:
+    path: hosts[name=vmh3shdb02].agent.stopped
 
 # The agent of hanadb3 stops and stays stopped: its heartbeat fails.
 agent-stop-hanadb3:
 - set:
     path: hosts[name=hanadb3].agent.running
     value: false
+- set:
+    path: hosts[name=hanadb3].agent.stopped
+    value: true
 
 # The agent of hanadb3 runs again.
 agent-start-hanadb3:
 - unset:
     path: hosts[name=hanadb3].agent.running
+- unset:
+    path: hosts[name=hanadb3].agent.stopped
 
 # The agent of vmnwhso01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwhso01:
 - set:
     path: hosts[name=vmnwhso01].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwhso01].agent.stopped
+    value: true
 
 # The agent of vmnwhso01 runs again.
 agent-start-vmnwhso01:
 - unset:
     path: hosts[name=vmnwhso01].agent.running
+- unset:
+    path: hosts[name=vmnwhso01].agent.stopped
 
 # The agent of hanadb2 stops and stays stopped: its heartbeat fails.
 agent-stop-hanadb2:
 - set:
     path: hosts[name=hanadb2].agent.running
     value: false
+- set:
+    path: hosts[name=hanadb2].agent.stopped
+    value: true
 
 # The agent of hanadb2 runs again.
 agent-start-hanadb2:
 - unset:
     path: hosts[name=hanadb2].agent.running
+- unset:
+    path: hosts[name=hanadb2].agent.stopped
 
 # The agent of vmnwhso02 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwhso02:
 - set:
     path: hosts[name=vmnwhso02].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwhso02].agent.stopped
+    value: true
 
 # The agent of vmnwhso02 runs again.
 agent-start-vmnwhso02:
 - unset:
     path: hosts[name=vmnwhso02].agent.running
+- unset:
+    path: hosts[name=vmnwhso02].agent.stopped
 
 # The agent of hanadb1 stops and stays stopped: its heartbeat fails.
 agent-stop-hanadb1:
 - set:
     path: hosts[name=hanadb1].agent.running
     value: false
+- set:
+    path: hosts[name=hanadb1].agent.stopped
+    value: true
 
 # The agent of hanadb1 runs again.
 agent-start-hanadb1:
 - unset:
     path: hosts[name=hanadb1].agent.running
+- unset:
+    path: hosts[name=hanadb1].agent.stopped
 
 # The agent of vmangi02 stops and stays stopped: its heartbeat fails.
 agent-stop-vmangi02:
 - set:
     path: hosts[name=vmangi02].agent.running
     value: false
+- set:
+    path: hosts[name=vmangi02].agent.stopped
+    value: true
 
 # The agent of vmangi02 runs again.
 agent-start-vmangi02:
 - unset:
     path: hosts[name=vmangi02].agent.running
+- unset:
+    path: hosts[name=vmangi02].agent.stopped
 
 # The agent of vmangi01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmangi01:
 - set:
     path: hosts[name=vmangi01].agent.running
     value: false
+- set:
+    path: hosts[name=vmangi01].agent.stopped
+    value: true
 
 # The agent of vmangi01 runs again.
 agent-start-vmangi01:
 - unset:
     path: hosts[name=vmangi01].agent.running
+- unset:
+    path: hosts[name=vmangi01].agent.stopped
 
 # The agent of vmnwjava01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwjava01:
 - set:
     path: hosts[name=vmnwjava01].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwjava01].agent.stopped
+    value: true
 
 # The agent of vmnwjava01 runs again.
 agent-start-vmnwjava01:
 - unset:
     path: hosts[name=vmnwjava01].agent.running
+- unset:
+    path: hosts[name=vmnwjava01].agent.stopped
 
 # The agent of vmhdbcost02 stops and stays stopped: its heartbeat fails.
 agent-stop-vmhdbcost02:
 - set:
     path: hosts[name=vmhdbcost02].agent.running
     value: false
+- set:
+    path: hosts[name=vmhdbcost02].agent.stopped
+    value: true
 
 # The agent of vmhdbcost02 runs again.
 agent-start-vmhdbcost02:
 - unset:
     path: hosts[name=vmhdbcost02].agent.running
+- unset:
+    path: hosts[name=vmhdbcost02].agent.stopped
 
 # The agent of vmhdbcost01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmhdbcost01:
 - set:
     path: hosts[name=vmhdbcost01].agent.running
     value: false
+- set:
+    path: hosts[name=vmhdbcost01].agent.stopped
+    value: true
 
 # The agent of vmhdbcost01 runs again.
 agent-start-vmhdbcost01:
 - unset:
     path: hosts[name=vmhdbcost01].agent.running
+- unset:
+    path: hosts[name=vmhdbcost01].agent.stopped
 
 # The agent of hana2 stops and stays stopped: its heartbeat fails.
 agent-stop-hana2:
 - set:
     path: hosts[name=hana2].agent.running
     value: false
+- set:
+    path: hosts[name=hana2].agent.stopped
+    value: true
 
 # The agent of hana2 runs again.
 agent-start-hana2:
 - unset:
     path: hosts[name=hana2].agent.running
+- unset:
+    path: hosts[name=hana2].agent.stopped
 
 # The agent of hana1 stops and stays stopped: its heartbeat fails.
 agent-stop-hana1:
 - set:
     path: hosts[name=hana1].agent.running
     value: false
+- set:
+    path: hosts[name=hana1].agent.stopped
+    value: true
 
 # The agent of hana1 runs again.
 agent-start-hana1:
 - unset:
     path: hosts[name=hana1].agent.running
+- unset:
+    path: hosts[name=hana1].agent.stopped
 
 # The agent of hana3 stops and stays stopped: its heartbeat fails.
 agent-stop-hana3:
 - set:
     path: hosts[name=hana3].agent.running
     value: false
+- set:
+    path: hosts[name=hana3].agent.stopped
+    value: true
 
 # The agent of hana3 runs again.
 agent-start-hana3:
 - unset:
     path: hosts[name=hana3].agent.running
+- unset:
+    path: hosts[name=hana3].agent.stopped
 
 # Entry cluster-1-SFAIL:
 # clusters-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery_1_SFAIL.json

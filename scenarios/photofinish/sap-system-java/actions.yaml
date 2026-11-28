@@ -8,18 +8,24 @@
 # and it starts the agents of its hosts. revert-<entry> is the difference back.
 # `barbecue photofinish <entry>` gives the payloads of the entry their base values, then
 # applies the action (scenarios/photofinish/photofinish.yaml). agent-stop-<host> stops the
-# agent of a host, so web sees its heartbeat fail and can deregister it.
+# agent of a host, so web sees its heartbeat fail and can deregister it, and marks it
+# stopped (agent.stopped): barbecue photofinish keeps it stopped, a restore entry starts it.
 
 # The agent of vmnwjava01 stops and stays stopped: its heartbeat fails.
 agent-stop-vmnwjava01:
 - set:
     path: hosts[name=vmnwjava01].agent.running
     value: false
+- set:
+    path: hosts[name=vmnwjava01].agent.stopped
+    value: true
 
 # The agent of vmnwjava01 runs again.
 agent-start-vmnwjava01:
 - unset:
     path: hosts[name=vmnwjava01].agent.running
+- unset:
+    path: hosts[name=vmnwjava01].agent.stopped
 
 # Entry java-system: the landscape of sap-system-java as imported. Every agent of it runs.
 java-system:

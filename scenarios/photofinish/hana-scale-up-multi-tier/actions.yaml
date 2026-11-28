@@ -8,40 +8,56 @@
 # and it starts the agents of its hosts. revert-<entry> is the difference back.
 # `barbecue photofinish <entry>` gives the payloads of the entry their base values, then
 # applies the action (scenarios/photofinish/photofinish.yaml). agent-stop-<host> stops the
-# agent of a host, so web sees its heartbeat fail and can deregister it.
+# agent of a host, so web sees its heartbeat fail and can deregister it, and marks it
+# stopped (agent.stopped): barbecue photofinish keeps it stopped, a restore entry starts it.
 
 # The agent of hana2 stops and stays stopped: its heartbeat fails.
 agent-stop-hana2:
 - set:
     path: hosts[name=hana2].agent.running
     value: false
+- set:
+    path: hosts[name=hana2].agent.stopped
+    value: true
 
 # The agent of hana2 runs again.
 agent-start-hana2:
 - unset:
     path: hosts[name=hana2].agent.running
+- unset:
+    path: hosts[name=hana2].agent.stopped
 
 # The agent of hana1 stops and stays stopped: its heartbeat fails.
 agent-stop-hana1:
 - set:
     path: hosts[name=hana1].agent.running
     value: false
+- set:
+    path: hosts[name=hana1].agent.stopped
+    value: true
 
 # The agent of hana1 runs again.
 agent-start-hana1:
 - unset:
     path: hosts[name=hana1].agent.running
+- unset:
+    path: hosts[name=hana1].agent.stopped
 
 # The agent of hana3 stops and stays stopped: its heartbeat fails.
 agent-stop-hana3:
 - set:
     path: hosts[name=hana3].agent.running
     value: false
+- set:
+    path: hosts[name=hana3].agent.stopped
+    value: true
 
 # The agent of hana3 runs again.
 agent-start-hana3:
 - unset:
     path: hosts[name=hana3].agent.running
+- unset:
+    path: hosts[name=hana3].agent.stopped
 
 # Entry hana-scale-up-multi-tier: the landscape of hana-scale-up-multi-tier as imported. Every
 # agent of it runs.

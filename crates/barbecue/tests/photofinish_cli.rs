@@ -26,6 +26,9 @@ hosts:
   - name: b
     ip: 10.10.0.12
     saptune: { status: { tuning: compliant } }
+  - name: c
+    ip: 10.10.0.13
+    agent: { running: false }
 "#;
 
 const ACTIONS: &str = r#"
@@ -40,6 +43,12 @@ b-not-tuned:
   - set: { path: "hosts[name=b].saptune.status.tuning", value: not-tuned }
 agent-stop-a:
   - set: { path: "hosts[name=a].agent.running", value: false }
+  - set: { path: "hosts[name=a].agent.stopped", value: true }
+a-restore:
+  - unset: { path: "hosts[name=a].agent.running" }
+c-entry:
+  - unset: { path: "hosts[name=c].agent.running" }
+  - set: { path: "hosts[name=c].saptune", value: { status: { tuning: compliant } } }
 hidden:
   - set: { path: "hosts[name=a].saptune.status.extra", value: 2 }
 land:
@@ -49,6 +58,14 @@ land:
 
 const CATALOG: &str = r#"
 entries:
+  a-restore:
+    bases: [land]
+    action: a-restore
+    regions: ["a:*"]
+  c-entry:
+    bases: [land]
+    action: c-entry
+    regions: ["c:saptune_discovery"]
   hidden:
     bases: [land]
     action: hidden
@@ -220,48 +237,65 @@ async fn an_entry_replaces_the_entries_on_its_payloads_and_keeps_the_others() {
     assert_eq!(host(&model, "a")["ip"], "172.31.0.11");
 }
 
-/// The action starts the agent of its host, after an agent-stop.
+/// An entry keeps an agent that `agent-stop-<host>` or `barbecue agent stop` stopped: web's
+/// e2e tests stop heartbeats before they load entries and expect them to stay expired.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_entry_starts_the_agents_of_its_hosts() {
+async fn an_entry_keeps_a_stopped_agent_stopped() {
     let stack = Stack::start().await;
     stack.act("agent-stop-a").await;
-    assert_eq!(host(&stack.model().await, "a")["agent"]["running"], false);
     let output = stack.photofinish(&["a-not-tuned"]).await;
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let model = stack.model().await;
+    assert_eq!(host(&model, "a")["agent"]["running"], false);
+    assert_eq!(
+        host(&model, "a")["saptune"]["status"]["tuning"],
+        "not-tuned"
+    );
+
+    let stack = Stack::start().await;
+    let output = barbecue(&stack, &["agent", "stop", "a"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let output = stack.photofinish(&["a-not-tuned"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert_eq!(host(&stack.model().await, "a")["agent"]["running"], false);
+}
+
+/// A restore entry brings its hosts back, and a host that an entry adds for the first time (a
+/// paused host of demo) starts.
+#[tokio::test(flavor = "multi_thread")]
+async fn restore_entries_and_new_hosts_start_their_agents() {
+    let stack = Stack::start().await;
+    let output = barbecue(&stack, &["agent", "stop", "a"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let output = stack.photofinish(&["a-restore"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let model = stack.model().await;
+    let a = &host(&model, "a")["agent"];
     assert!(
-        host(&stack.model().await, "a")["agent"]
+        a.get("running").is_none() && a.get("stopped").is_none(),
+        "{a}"
+    );
+
+    assert_eq!(host(&stack.model().await, "c")["agent"]["running"], false);
+    let output = stack.photofinish(&["c-entry"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(
+        host(&stack.model().await, "c")["agent"]
             .get("running")
             .is_none()
     );
 }
 
-/// The fleet reset goes back to the scenario of the stack, also after a reset to another one
-/// (a `barbecue test` of another scenario on the stack).
+/// Loading one entry twice gives the same model as once.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_fleet_entry_resets_to_the_scenario_of_the_stack() {
+async fn an_entry_twice_is_the_entry_once() {
     let stack = Stack::start().await;
-    let response = stack
-        .http
-        .post(format!("{}/v1/reset", stack.base))
-        .bearer_auth(TOKEN)
-        .json(&json!({ "scenario": "other-land" }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
-    let output = stack.photofinish(&["land"]).await;
+    let output = stack.photofinish(&["a-extra"]).await;
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
-    let state: StateView = stack
-        .http
-        .get(format!("{}/v1/state", stack.base))
-        .bearer_auth(TOKEN)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(state.scenario, "land");
+    let once = stack.model().await;
+    let output = stack.photofinish(&["a-extra"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert_eq!(stack.model().await, once);
 }
 
 /// An entry that web cannot show fails loudly with its reason and notes, and changes nothing.
@@ -343,8 +377,8 @@ async fn the_photofinish_command_line_works_too() {
     );
 }
 
-/// A whole fleet on its own landscape resets the stack: every earlier entry is gone and the
-/// agents run.
+/// A whole fleet on its own landscape resets the stack: every earlier entry is gone. An agent
+/// stopped on purpose stays stopped (a_fleet_reset_keeps_a_stopped_agent_stopped).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fleet_entry_resets_the_stack() {
     let stack = Stack::start().await;
@@ -353,7 +387,6 @@ async fn a_fleet_entry_resets_the_stack() {
         let output = stack.photofinish(&[entry]).await;
         assert_eq!(output.status.code(), Some(0), "{entry}: {}", text(&output));
     }
-    stack.act("agent-stop-a").await;
     let output = stack.photofinish(&["land"]).await;
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     assert!(text(&output).contains("reset"), "{}", text(&output));
@@ -431,4 +464,47 @@ async fn an_unknown_agent_changes_nothing() {
     assert_eq!(output.status.code(), Some(1), "{}", text(&output));
     assert!(text(&output).contains("nobody"), "{}", text(&output));
     assert_eq!(stack.model().await, before);
+}
+
+/// Stopping or starting an agent twice is the same as once.
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_stop_and_start_twice_are_the_same_as_once() {
+    let stack = Stack::start().await;
+    for _ in 0..2 {
+        let output = barbecue(&stack, &["agent", "stop", "a"]).await;
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    }
+    let model = stack.model().await;
+    assert_eq!(host(&model, "a")["agent"]["running"], false);
+    assert_eq!(host(&model, "a")["agent"]["stopped"], true);
+    for _ in 0..2 {
+        let output = barbecue(&stack, &["agent", "start", "a"]).await;
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    }
+    let model = stack.model().await;
+    let a = &host(&model, "a")["agent"];
+    assert!(
+        a.get("running").is_none() && a.get("stopped").is_none(),
+        "{a}"
+    );
+}
+
+/// A whole fleet resets the stack and keeps an agent that was stopped on purpose stopped:
+/// web's sap_systems_overview stops heartbeats, then preloads the fleet.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fleet_reset_keeps_a_stopped_agent_stopped() {
+    let stack = Stack::start().await;
+    let output = barbecue(&stack, &["agent", "stop", "a"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let output = stack.photofinish(&["a-extra"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let output = stack.photofinish(&["land"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let model = stack.model().await;
+    let a = &host(&model, "a");
+    assert_eq!(a["agent"]["running"], false);
+    assert_eq!(a["agent"]["stopped"], true);
+    // The reset gave the payloads back.
+    assert!(a["saptune"]["status"].get("extra").is_none(), "{a}");
+    assert!(running(&model, "b"));
 }

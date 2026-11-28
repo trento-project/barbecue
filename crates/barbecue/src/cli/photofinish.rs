@@ -17,6 +17,11 @@
 //! controller holds a new payload of each host and discovery type of the regions. A paused
 //! host is not waited for. The command line of photofinish (`run ...`) waits by default,
 //! because web's e2e tests check web right after `loadScenario`.
+//!
+//! An agent stopped on purpose (`barbecue agent stop`, `agent-stop-<host>`: `agent.stopped`)
+//! stays stopped when an entry loads, also through the reset of a whole fleet, as web's e2e
+//! tests stop heartbeats before they load entries. A restore entry (`*-restore`) starts it again, and an entry starts a paused host
+//! (demo) that it adds.
 
 use super::{ProjectArg, print_json, progress};
 use crate::controller;
@@ -25,6 +30,7 @@ use crate::spec::model::parse_duration;
 use crate::stack::{ControllerClient, StackDir, StackInfo};
 use anyhow::{Context, Result, bail};
 use barbecue_core::api::{CollectedPayload, Identities};
+use barbecue_core::model::{Patch, Scenario};
 use clap::Args;
 use serde_json::Value;
 use serde_json::json;
@@ -157,9 +163,23 @@ pub async fn run(args: PhotofinishArgs) -> Result<()> {
             plan.restore.len(),
             entry
         ));
-        client.patches(&plan.restore).await?;
     }
-    let state = client.action(&plan.action).await?;
+    // The action and the restore go in one change. An agent stopped on purpose stays stopped.
+    let live = client.state().await?.model;
+    let definition = Scenario::load(&info.scenario, &args.templates, Some(&state.salt))
+        .with_context(|| format!("loading the scenario {}", info.scenario.display()))?;
+    let action = definition
+        .action_patches(&plan.action, &live)?
+        .with_context(|| format!("the scenario has no action {}", plan.action))?;
+    // The agents stopped on purpose before this command: a fleet reset forgets them.
+    let stopped = stopped_hosts(&state.model);
+    let restore = entry.ends_with("-restore");
+    let mut patches = plan.restore.clone();
+    if plan.reset && !restore {
+        patches.extend(stop_patches(&stopped));
+    }
+    patches.extend(keep_stopped(action, &stopped, restore));
+    let state = client.patches(&patches).await?;
     if let Some(bound) = bound {
         let regions = &catalog.entries[&entry].regions;
         let waited = wait_for_entry(
@@ -348,6 +368,66 @@ async fn wait_for_payloads(
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
+}
+
+/// The hosts whose agent was stopped on purpose: `agent.stopped`.
+fn stopped_hosts(model: &Value) -> BTreeSet<String> {
+    model
+        .get("hosts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|h| h.pointer("/agent/stopped") == Some(&Value::Bool(true)))
+        .filter_map(|h| h.get("name").and_then(Value::as_str).map(str::to_string))
+        .collect()
+}
+
+/// Stops the agents of `hosts` on purpose again, after a reset.
+fn stop_patches(hosts: &BTreeSet<String>) -> Vec<Patch> {
+    hosts
+        .iter()
+        .flat_map(|host| {
+            [
+                Patch::Set {
+                    path: format!("hosts[name={host}].agent.running"),
+                    value: serde_json::json!(false),
+                },
+                Patch::Set {
+                    path: format!("hosts[name={host}].agent.stopped"),
+                    value: serde_json::json!(true),
+                },
+            ]
+        })
+        .collect()
+}
+
+/// The patches of an action, where an agent that was stopped on purpose (`agent.stopped`, by
+/// `barbecue agent stop` or `agent-stop-<host>`) stays stopped: web's e2e tests stop
+/// heartbeats and then load entries. A restore entry brings its hosts back, so it starts them
+/// and drops the mark. A paused host (demo) has no mark: the entry that adds it starts it.
+fn keep_stopped(action: Vec<Patch>, stopped: &BTreeSet<String>, restore: bool) -> Vec<Patch> {
+    let mut out = Vec::new();
+    for patch in action {
+        let starts = match &patch {
+            Patch::Unset { path } => path
+                .strip_prefix("hosts[name=")
+                .and_then(|rest| rest.strip_suffix("].agent.running"))
+                .filter(|host| stopped.contains(*host))
+                .map(str::to_string),
+            _ => None,
+        };
+        match starts {
+            Some(_) if !restore => {}
+            Some(host) => {
+                out.push(patch);
+                out.push(Patch::Unset {
+                    path: format!("hosts[name={host}].agent.stopped"),
+                });
+            }
+            None => out.push(patch),
+        }
+    }
+    out
 }
 
 #[cfg(test)]

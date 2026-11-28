@@ -613,15 +613,26 @@ pub fn generate(
             agent_actions.push((
                 format!("agent-stop-{host}"),
                 format!("The agent of {host} stops and stays stopped: its heartbeat fails."),
-                vec![Patch::Set {
-                    path: format!("hosts[name={host}].agent.running"),
-                    value: json!(false),
-                }],
+                vec![
+                    Patch::Set {
+                        path: format!("hosts[name={host}].agent.running"),
+                        value: json!(false),
+                    },
+                    Patch::Set {
+                        path: format!("hosts[name={host}].agent.stopped"),
+                        value: json!(true),
+                    },
+                ],
             ));
             agent_actions.push((
                 format!("agent-start-{host}"),
                 format!("The agent of {host} runs again."),
-                vec![agent_start(&host)],
+                vec![
+                    agent_start(&host),
+                    Patch::Unset {
+                        path: format!("hosts[name={host}].agent.stopped"),
+                    },
+                ],
             ));
         }
         agent_actions.append(&mut base.actions);
@@ -1204,7 +1215,8 @@ fn actions_yaml(base: &Base) -> Result<String> {
 # and it starts the agents of its hosts. revert-<entry> is the difference back.
 # `barbecue photofinish <entry>` gives the payloads of the entry their base values, then
 # applies the action (scenarios/photofinish/photofinish.yaml). agent-stop-<host> stops the
-# agent of a host, so web sees its heartbeat fail and can deregister it.
+# agent of a host, so web sees its heartbeat fail and can deregister it, and marks it
+# stopped (agent.stopped): barbecue photofinish keeps it stopped, a restore entry starts it.
 "
     );
     for (name, comment, patches) in &base.actions {
