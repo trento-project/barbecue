@@ -463,11 +463,13 @@ FB95CD  aws-landscape                                     aws-landscape/vmnwdev0
 
 ## Flip specs
 
-Each gatherer has one spec in `specs/checks/`. A flip spec starts from the baselines, patches
-the value that the gatherer reads, and expects the result of one check to change.
+Each gatherer has one flip spec. A flip spec starts from the baselines, patches the value that
+the gatherer reads, and expects the result of one check to change. Each folder holds the specs
+of one landscape, because a stack runs one landscape and `barbecue test` does not read
+subfolders.
 
-On `hana-scale-up` (kvm, classic HANA scale-up), the check passes first and fails after the
-patch:
+In `specs/checks/`, on `hana-scale-up` (kvm, classic HANA scale-up), the check passes first and
+fails after the patch:
 
 | Spec | Check | Patch | Result |
 |---|---|---|---|
@@ -477,7 +479,8 @@ patch:
 | `ini_files.yaml` | `2A4BEE` | the SAPHanaSR hook of node01 moves to execution order 2 | critical |
 | `sudoers.yaml` | `8F6362` | prdadm loses its sudoers entries on node01 | critical |
 
-On the imported `aws-landscape`, the specs use the ASCS/ERS cluster `netweaver_cluster`: SID
+In `specs/checks/aws-landscape/`, on the imported `aws-landscape`, the specs use the ASCS/ERS
+cluster `netweaver_cluster`: SID
 NWD, ENSA1, file systems that the cluster manages, ASCS00 on vmnwdev01 and ERS10 on vmnwdev02.
 The loader gives it the `aws` and `ascs-ers` baselines.
 
@@ -513,16 +516,14 @@ A stack runs one landscape. Start it, then run the specs of that landscape:
 
 ```text
 barbecue up --with-server
-barbecue test specs/increment-b \
-  specs/checks/{hosts,verify_password,saphostctrl,ini_files,sudoers}.yaml
+barbecue test specs/increment-b specs/checks
 ```
 
 The ASCS/ERS specs need a stack of the imported `aws-landscape`:
 
 ```text
 barbecue up --with-server --scenario scenarios/photofinish/aws-landscape --templates templates
-barbecue test specs/checks/{ascsers_cluster,sap_profiles,sapcontrol,sapservices}.yaml \
-  specs/checks/{groups,dir_scan,fstab,passwd,disp-work}.yaml
+barbecue test specs/checks/aws-landscape
 ```
 
 To see one answer without a stack, render it:

@@ -10,6 +10,7 @@
 # resource-managed file systems) on vmnwdev01 (ASCS00) and vmnwdev02 (ERS10), with the
 # aws and ascs-ers baselines that the loader detects. Run on a stack of that landscape:
 #   barbecue up --with-server --scenario scenarios/photofinish/aws-landscape --templates templates
+#   barbecue test specs/checks/aws-landscape
 # The patch changes the gathered value, and the next execution reads it. Check IDs are
 # quoted: YAML reads some as numbers.
 name: Checks flip disp+work

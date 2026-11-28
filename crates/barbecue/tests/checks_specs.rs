@@ -55,9 +55,37 @@ fn stem(path: &Path) -> String {
     path.file_stem().unwrap().to_string_lossy().into_owned()
 }
 
+/// The flip specs, by folder: one folder per landscape, so `barbecue test <folder>` runs on
+/// one stack.
+const FLIP_FOLDERS: [(&str, &str); 2] = [
+    ("specs/checks", "hana-scale-up"),
+    ("specs/checks/aws-landscape", "aws-landscape"),
+];
+
+fn flip_specs() -> Vec<PathBuf> {
+    FLIP_FOLDERS
+        .iter()
+        .flat_map(|(dir, _)| specs_in(&root().join(dir)))
+        .collect()
+}
+
+/// `barbecue test` reads one folder without its subfolders, and a stack runs one landscape:
+/// every spec of a folder uses the scenario of that folder.
+#[test]
+fn each_flip_folder_holds_the_specs_of_one_landscape() {
+    for (dir, scenario) in FLIP_FOLDERS {
+        let specs = specs_in(&root().join(dir));
+        assert!(!specs.is_empty(), "{dir} has no spec");
+        for path in specs {
+            let spec = Spec::load(&path).unwrap();
+            assert_eq!(spec.scenario_name(), scenario, "{}", path.display());
+        }
+    }
+}
+
 #[test]
 fn every_checks_spec_parses_and_each_gatherer_has_one_flip_or_pending_spec() {
-    let flips = specs_in(&root().join("specs/checks"));
+    let flips = flip_specs();
     let pending = specs_in(&root().join("specs/checks/pending"));
     for path in flips.iter().chain(&pending) {
         Spec::load(path).unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
@@ -161,7 +189,7 @@ fn surface(scenario: &Scenario, model: &serde_json::Value) -> BTreeMap<String, S
 
 #[test]
 fn the_patch_of_each_flip_spec_changes_what_the_agent_reads() {
-    for path in specs_in(&root().join("specs/checks")) {
+    for path in flip_specs() {
         let spec = Spec::load(&path).unwrap();
         let patches_of = |steps: &[barbecue::spec::model::PlannedStep]| -> Vec<Patch> {
             steps

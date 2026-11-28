@@ -158,6 +158,9 @@ The exit code is 0. The full matrix is in `docs/checks-coverage.md`.
 
 ### ASCS/ERS on aws-landscape
 
+The specs were in `specs/checks/` for this run. They moved to `specs/checks/aws-landscape/`
+afterwards, so that `barbecue test specs/checks` runs on one stack.
+
 ```text
 barbecue test --project checks specs/checks/{ascsers_cluster,sap_profiles,sapcontrol,sapservices}.yaml \
   specs/checks/{groups,dir_scan,fstab,passwd,disp-work}.yaml
