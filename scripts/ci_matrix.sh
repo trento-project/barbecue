@@ -16,7 +16,18 @@ set -eu
 
 fixtures=crates/barbecue/tests/fixtures/photofinish
 
+# A folder name goes into JSON, a job name and an artifact name: allow plain characters only.
+check_name() {
+  case "$1" in
+    '' | *[!A-Za-z0-9._-]*)
+      echo "ci_matrix.sh: the folder name $1 has characters outside [A-Za-z0-9._-]" >&2
+      exit 1
+      ;;
+  esac
+}
+
 json_entry() {
+  check_name "$(basename "$1")"
   printf '{"name":"%s","scenario":"%s"}' "$(basename "$1")" "$1"
 }
 
@@ -46,6 +57,7 @@ case "${1:-}" in
     for dir in specs/*/; do
       dir=${dir%/}
       [ "$dir" = specs/import ] && continue
+      check_name "$(basename "$dir")"
       ls "$dir"/*.yaml >/dev/null 2>&1 || continue
       printf '%s ' "$dir"
     done
