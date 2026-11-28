@@ -18,7 +18,9 @@ on:
       - "images/**"
       - "Cargo.*"
       - "rust-toolchain.toml"
-      - "scripts/ci_*.sh"
+      - "scripts/ci_matrix.sh"
+      - "scripts/ci_assert_native.sh"
+      - "scripts/ci_exit_policy.sh"
       - ".github/workflows/e2e.yml"
   workflow_dispatch:
     inputs:
@@ -73,10 +75,12 @@ jobs:
           # A pull request runs every suite. A manual run takes the input.
           suites="${INPUT_SUITES:-specs,photofinish,coverage}"
           suites="${suites// /}"
-          if ! printf '%s' "$suites" | grep -Eq '^[a-z,]+$'; then
-            echo "::error::the input suites must be lowercase names separated by commas, got: $suites"
-            exit 1
-          fi
+          case "$suites" in
+            '' | *[!a-z,]*)
+              echo "::error::the input suites must be lowercase names separated by commas"
+              exit 1
+              ;;
+          esac
           echo "suites=,${suites}," >> "$GITHUB_OUTPUT"
 
       - name: List the spec folders and landscapes
@@ -109,17 +113,24 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
 
-      - name: Cache cargo registry and target
+      - name: Cache the cargo registry
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target
-          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            cargo-${{ runner.os }}-
+            cargo-registry-${{ runner.os }}-
+
+      - name: Cache the release target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: cargo-target-release-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            cargo-target-release-${{ runner.os }}-
 
       - name: Build the barbecue CLI
         run: cargo build --release --locked -p barbecue
