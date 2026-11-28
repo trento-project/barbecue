@@ -247,12 +247,14 @@ async fn a_host_wide_entry_keeps_the_address_of_the_stack() {
 }
 
 /// The command line of photofinish works too: `run`, `--url` and an API key are ignored, so
-/// web can point its `photofinish_binary` at barbecue.
+/// web can point its `photofinish_binary` at barbecue. It waits by default
+/// (photofinish_wait.rs), and this stack has no fake hosts, so `--no-wait`.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_photofinish_command_line_works_too() {
     let stack = Stack::start().await;
     let output = stack
         .photofinish(&[
+            "--no-wait",
             "run",
             "--url",
             "http://localhost:4000/api/v1/collect",
@@ -262,6 +264,7 @@ async fn the_photofinish_command_line_works_too() {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     let output = stack
         .photofinish(&[
+            "--no-wait",
             "run",
             "--url",
             "http://x/api/v1/collect",
