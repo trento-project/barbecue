@@ -360,3 +360,26 @@ fn nested_maps_keep_their_names_first_and_their_trees_last() {
         ]
     );
 }
+
+/// SAPControl on a number that no instance of the host has: a real host has no socket there.
+/// The controller answers with its "no rule" SOAP fault, never with a template error.
+#[tokio::test]
+async fn sapcontrol_on_a_number_without_an_instance_has_no_rule() {
+    let (_out, controller) = controller_of(&photofinish("hana-scale-up-angi")).await;
+    for operation in [
+        "GetInstanceProperties",
+        "GetProcessList",
+        "GetSystemInstanceList",
+    ] {
+        let request = format!(
+            r#"<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/"><SOAP-ENV:Body><ns:{operation} xmlns:ns="urn:SAPControl"/></SOAP-ENV:Body></SOAP-ENV:Envelope>"#
+        );
+        match controller.soap("vmangi02", "77", &request).await {
+            Ok(barbecue::controller::SoapOutcome::NoRule(_)) => {}
+            Ok(barbecue::controller::SoapOutcome::Response(xml)) => {
+                panic!("{operation}: an answer {xml}")
+            }
+            Err(e) => panic!("{operation}: {e:?}"),
+        }
+    }
+}

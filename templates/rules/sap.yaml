@@ -127,17 +127,18 @@ files:
 
 soap:
   # The SAPControl answers of an imported instance, found by its number (the last two
-  # digits of its folder name): the lists of the fixture, field by field.
+  # digits of its folder name): the lists of the fixture, field by field. A number that no
+  # instance of the host has gets no rule, so the SOAP fault, like a missing socket.
   - id: get-instance-properties-imported
-    when: *imported_sap
+    when: &imported_instance host.sap is defined and host.sap.systems is defined and host.sap.systems | sum(attribute="instances", start=[]) | selectattr("name", "endingwith", extra.instance) | list | length > 0
     operation: GetInstanceProperties
     template: soap/get_instance_properties_imported.xml.j2
   - id: get-process-list-imported
-    when: *imported_sap
+    when: *imported_instance
     operation: GetProcessList
     template: soap/get_process_list_imported.xml.j2
   - id: get-system-instance-list-imported
-    when: *imported_sap
+    when: *imported_instance
     operation: GetSystemInstanceList
     template: soap/get_system_instance_list_imported.xml.j2
   - id: get-instance-properties
