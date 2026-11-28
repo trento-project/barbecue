@@ -129,3 +129,49 @@ fn paused_hosts_are_those_with_a_stopped_agent() {
         .collect();
     assert_eq!(paused, ["a", "d"]);
 }
+
+/// Agent 3.2.0: each discovery loop with its agent.yaml key, its default period in seconds
+/// (cmd/start.go) and its minimum (internal/discovery/*.go, checked by cmd/config.go: the
+/// agent does not start with a shorter period).
+const AGENT_3_2_0_DISCOVERIES: [(&str, &str, u64, u64); 6] = [
+    ("ha_cluster_discovery", "cluster-discovery-period", 10, 1),
+    ("sap_system_discovery", "sapsystem-discovery-period", 10, 1),
+    ("cloud_discovery", "cloud-discovery-period", 10, 1),
+    ("host_discovery", "host-discovery-period", 10, 1),
+    (
+        "subscription_discovery",
+        "subscription-discovery-period",
+        900,
+        20,
+    ),
+    ("saptune_discovery", "saptune-discovery-period", 900, 1),
+];
+
+/// The model can change at any time, so a fake agent runs each discovery at most every 10 s,
+/// or at the minimum of the agent when that is longer, and never below the minimum.
+#[test]
+fn the_fake_agents_discover_every_ten_seconds_or_at_the_agent_minimum() {
+    let ours: BTreeMap<&str, (&str, std::time::Duration)> = agent::DISCOVERY_PERIODS
+        .iter()
+        .map(|d| (d.discovery_type, (d.config_key, d.period)))
+        .collect();
+    assert_eq!(ours.len(), AGENT_3_2_0_DISCOVERIES.len());
+    for (kind, key, default, minimum) in AGENT_3_2_0_DISCOVERIES {
+        let (our_key, period) = ours[kind];
+        assert_eq!(our_key, key, "{kind}");
+        let expected = std::time::Duration::from_secs(default.min(10).max(minimum));
+        assert_eq!(period, expected, "{kind}");
+    }
+}
+
+#[test]
+fn the_period_of_a_discovery_type_and_the_longest_period() {
+    let secs = std::time::Duration::from_secs;
+    assert_eq!(agent::discovery_period("saptune_discovery"), Some(secs(10)));
+    assert_eq!(
+        agent::discovery_period("subscription_discovery"),
+        Some(secs(20))
+    );
+    assert_eq!(agent::discovery_period("drbd_cluster"), None);
+    assert_eq!(agent::longest_discovery_period(), secs(20));
+}
