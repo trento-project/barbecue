@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Flip of the disp+work gatherer (agent v3.2.0 gatherers/dispwork.go runs disp+work as
+# <sid>adm). Check 9C7296 wants a SAP kernel that supports systemd (788 or newer) for each
+# clustered instance that systemd starts. The fixture's sapservices lines start sapstartsrv,
+# so the given part first makes vmnwdev01 start ASCS00 with systemd. Kernel 793 of the
+# ascs-ers baseline passes. The patch sets kernel 720, and the check turns warning.
+# The imported aws-landscape: the ASCS/ERS cluster netweaver_cluster (SID NWD, ENSA1,
+# resource-managed file systems) on vmnwdev01 (ASCS00) and vmnwdev02 (ERS10), with the
+# aws and ascs-ers baselines that the loader detects. Run on a stack of that landscape:
+#   barbecue up --with-server --scenario scenarios/photofinish/aws-landscape --templates templates
+# The patch changes the gathered value, and the next execution reads it. Check IDs are
+# quoted: YAML reads some as numbers.
+name: Checks flip disp+work
+scenario: aws-landscape
+given:
+  - hosts_registered: { count: 6, heartbeat: passing }
+  - cluster: { name: netweaver_cluster, type: ascs_ers, provider: aws, within: 120s }
+  - patch:
+      - set: { path: "hosts[name=vmnwdev01].sap.sapservices", value: ["systemctl --no-ask-password start SAPNWD_00 # sapstartsrv pf=/usr/sap/NWD/SYS/profile/NWD_ASCS00_sapnwdas"] }
+  - select_checks: { cluster: netweaver_cluster, checks: ["9C7296"] }
+  - start_checks: { cluster: netweaver_cluster }
+  - check_result: { cluster: netweaver_cluster, check: "9C7296", result: passing, within: 120s }
+when:
+  - patch:
+      - set: { path: "hosts[name=vmnwdev01].sap.disp_work.NWD.kernel_release", value: "720" }
+  - start_checks: { cluster: netweaver_cluster }
+then:
+  - check_result: { cluster: netweaver_cluster, check: "9C7296", result: warning, within: 120s }
+  - no_unmatched_calls: true

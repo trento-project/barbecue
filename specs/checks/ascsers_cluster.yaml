@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Flip of the ascsers_cluster gatherer (agent v3.2.0 gatherers/ascsers_cluster.go reads the
+# CIB and calls GetProcessList). Check 0AA227 reads the cluster SIDs of ascsers_cluster and
+# the CIB, and wants the cluster property priority-fencing-delay=30 on a two-node cluster.
+# The fixture's CIB has no such property, and imported values win, so the check starts as
+# a warning. The patch adds the property to the CIB that both gatherers read, and the check
+# passes.
+# The imported aws-landscape: the ASCS/ERS cluster netweaver_cluster (SID NWD, ENSA1,
+# resource-managed file systems) on vmnwdev01 (ASCS00) and vmnwdev02 (ERS10), with the
+# aws and ascs-ers baselines that the loader detects. Run on a stack of that landscape:
+#   barbecue up --with-server --scenario scenarios/photofinish/aws-landscape --templates templates
+# The patch changes the gathered value, and the next execution reads it. Check IDs are
+# quoted: YAML reads some as numbers.
+name: Checks flip ascsers_cluster
+scenario: aws-landscape
+given:
+  - hosts_registered: { count: 6, heartbeat: passing }
+  - cluster: { name: netweaver_cluster, type: ascs_ers, provider: aws, within: 120s }
+  - select_checks: { cluster: netweaver_cluster, checks: ["0AA227"] }
+  - start_checks: { cluster: netweaver_cluster }
+  - check_result: { cluster: netweaver_cluster, check: "0AA227", result: warning, within: 120s }
+when:
+  - patch:
+      - append: { path: "clusters[name=netweaver_cluster].cib.configuration.crm_config.cluster_property_set[id=cib-bootstrap-options]", value: { tag: nvpair, attrs: { id: cib-bootstrap-options-priority-fencing-delay, name: priority-fencing-delay, value: "30" } } }
+  - start_checks: { cluster: netweaver_cluster }
+then:
+  - check_result: { cluster: netweaver_cluster, check: "0AA227", result: passing, within: 120s }
+  - no_unmatched_calls: true
