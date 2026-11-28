@@ -214,3 +214,43 @@ specs/photofinish/healthy-27-node-SAP-cluster/server`): the 8 restore specs.
 
 Every one of them loads and runs offline with the agent stand-in in
 `crates/barbecue/tests/photofinish_entries.rs`.
+
+## Merge job and fix round 1: one server stack of single-hana-single-app
+
+After the merge of fake-agents and fix round 1, one server stack (images rebuilt once,
+236 s). `barbecue photofinish` with photofinish's command line waits by default, an agent
+stopped on purpose stays stopped through the fleet reset, and two SAP operation specs run
+back to back with salted identities.
+
+```text
+$ barbecue photofinish --project import run --url "http://localhost:25000/api/v1/collect" single-hana-single-app
+barbecue: single-hana-single-app is a whole fleet of single-hana-single-app: resetting the stack
+barbecue: web shows single-hana-single-app after 10.6s
+Applied photofinish entry single-hana-single-app to single-hana-single-app: after a reset, action single-hana-single-app, generation 4.
+web hosts: trento-hana01 passing, trento-vmnetweaver01 passing
+
+$ barbecue agent stop --project import trento-vmnetweaver01
+$ barbecue photofinish --project import --wait single-hana-single-app
+barbecue: web shows single-hana-single-app after 10.6s
+web hosts (20 s later): trento-hana01 passing, trento-vmnetweaver01 critical
+$ barbecue agent start --project import trento-vmnetweaver01
+
+$ barbecue test --project import specs/operations/database-stop.yaml specs/operations/sap-instance-stop.yaml
+PASS Operations database stop (specs/operations/database-stop.yaml, 43.0s)
+  ok      given setup: reset to single-hana-single-app with salt operations-database-stop, wait for the hosts (16.3s)
+  ...
+  ok      then  operation: {"result":"updated","target":{"database":"PRD"}} (20.5s)
+  ok      then  no_unmatched_calls: true (0.0s)
+PASS Operations SAP instance stop (specs/operations/sap-instance-stop.yaml, 24.4s)
+  ok      given setup: reset to single-hana-single-app with salt operations-sap-instance-stop, wait for the hosts (12.2s)
+  ok      given sap_system: {"application_instances":{"contains":{"instance_number":"01","status":"green"}},"sid":"HA1"} (0.0s)
+  ...
+  ok      then  no_unmatched_calls: true (0.0s)
+2 specs: 2 passed, 0 failed, 0 broken (67.3s)
+```
+
+The stack held three identities of the landscape in turn: the fixture one (up and
+photofinish), then one per spec salt. After the second spec web listed two hosts, those of the
+last salt: the setups deregistered the hosts of the earlier identities. The second spec found
+its application instance at once, so web associated it with one database. Unmatched calls 0.
+The stack, its volumes and its two images are gone.
