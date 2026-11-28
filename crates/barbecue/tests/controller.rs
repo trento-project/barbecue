@@ -75,6 +75,11 @@ soap:
   - id: process-list
     operation: GetProcessList
     template: plist.j2
+  - id: start
+    operation: Start
+    template: plist.j2
+    effects:
+      - set: { path: cluster.started, value: true }
 metadata:
   - id: token
     method: PUT
@@ -475,6 +480,45 @@ async fn soap_wraps_envelope() {
     assert_eq!(calls[0].rule.as_deref(), Some("process-list"));
     let execs: Vec<CallRecord> = server.get("/v1/calls?kind=exec").await;
     assert!(execs.is_empty());
+}
+
+/// fakehost holds a SOAP answer until it has written the files of the model that the answer
+/// comes from, so the agent never reads an answer that is ahead of the files.
+#[tokio::test]
+async fn a_soap_answer_names_the_generation_of_the_model_after_the_call() {
+    let server = Server::start().await;
+    let envelope = |operation: &str| {
+        format!(
+            r#"<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/"><SOAP-ENV:Body><SAPControl:{operation} xmlns:SAPControl="urn:SAPControl"/></SOAP-ENV:Body></SOAP-ENV:Envelope>"#
+        )
+    };
+    let generation = |response: &reqwest::Response| -> u64 {
+        response.headers()[barbecue_core::api::GENERATION_HEADER]
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let before: StateView = server.get("/v1/state").await;
+    let read = server
+        .client
+        .post(server.url("/v1/hosts/node01/soap/00"))
+        .body(envelope("GetProcessList"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(generation(&read), before.generation);
+    // The effect of the call changes the model, and the answer names the new generation.
+    let start = server
+        .client
+        .post(server.url("/v1/hosts/node01/soap/00"))
+        .body(envelope("Start"))
+        .send()
+        .await
+        .unwrap();
+    let after: StateView = server.get("/v1/state").await;
+    assert!(after.generation > before.generation);
+    assert_eq!(generation(&start), after.generation);
 }
 
 #[tokio::test]

@@ -28,6 +28,8 @@ pub struct Inner {
     pub agent: AgentLaunch,
     /// How long the host info takes to answer, like a slow controller.
     pub info_delay: Duration,
+    /// The model generation that SOAP answers name, as the controller does.
+    pub soap_generation: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -202,15 +204,19 @@ async fn soap(
     let action = headers
         .get("soapaction")
         .map(|v| v.to_str().unwrap().to_string());
-    s.lock()
-        .unwrap()
+    let mut inner = s.lock().unwrap();
+    inner
         .soap_log
         .push((instance, String::from_utf8_lossy(&body).into(), action));
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "text/xml")],
-        "<reply>pong</reply>",
-    )
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, "text/xml".parse().unwrap());
+    if let Some(generation) = inner.soap_generation {
+        headers.insert(
+            barbecue_core::api::GENERATION_HEADER,
+            generation.to_string().parse().unwrap(),
+        );
+    }
+    (StatusCode::OK, headers, "<reply>pong</reply>")
 }
 
 pub fn wait_for(what: &str, mut f: impl FnMut() -> bool) {

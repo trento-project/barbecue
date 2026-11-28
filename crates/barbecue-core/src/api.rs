@@ -8,6 +8,12 @@ use crate::model::After;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// The header of a SOAP answer of the controller with the model generation after the call.
+/// fakehost holds the answer until it has written the files of that generation, so the agent
+/// never reads an answer that is ahead of the files, such as a new instance status before
+/// the sapcontrol file with that status.
+pub const GENERATION_HEADER: &str = "x-barbecue-generation";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExecRequest {
     pub argv: Vec<String>,

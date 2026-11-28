@@ -16,8 +16,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post, put};
 use axum::{Json, Router};
 use barbecue_core::api::{
-    AgentSettings, CallRecord, CollectedPayload, ExecRequest, ExecResponse, HostFiles, HostInfo,
-    HostNetwork, StateView,
+    AgentSettings, CallRecord, CollectedPayload, ExecRequest, ExecResponse, GENERATION_HEADER,
+    HostFiles, HostInfo, HostNetwork, StateView,
 };
 use barbecue_core::model::Patch;
 use serde::Deserialize;
@@ -180,11 +180,15 @@ async fn soap_call(
         }
         outcome => outcome?,
     };
+    // The generation after the call's effects: fakehost writes the files of that generation
+    // before it hands the answer to the agent.
+    let generation = [(GENERATION_HEADER, c.generation().await.to_string())];
     Ok(match outcome {
-        SoapOutcome::Response(envelope) => (xml_type, envelope).into_response(),
+        SoapOutcome::Response(envelope) => (xml_type, generation, envelope).into_response(),
         SoapOutcome::NoRule(operation) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             xml_type,
+            generation,
             soap::fault(&format!("barbecue: no rule for SOAP operation {operation}")),
         )
             .into_response(),
