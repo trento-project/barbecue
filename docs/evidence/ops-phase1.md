@@ -220,3 +220,63 @@ $ docker rmi barbecue/fakehost:rpm-3.2.0-ops barbecue/controller:local-ops
 ...
 Untagged: barbecue/controller:local-ops
 ```
+
+## 8. After the merge of the checks lane
+
+Commit `503ee25` merges `fake-agents` at `afd50ea` (the checks lane). The merge changes the
+file removal of fakehost: it now removes only the files that fakehost created. A file that
+was there before its first write, such as the image's `/etc/passwd`, stays. The image also
+gains the account copy and the sudo, sysctl and df shims. So I rebuilt the stack and ran the
+operation specs once more:
+
+```text
+$ barbecue up --project ops --with-server --port-base 28000 --subnet 172.31.11.0/24 --build
+...
+Stack barbecue-ops is up.
+$ docker compose -p barbecue-ops exec -T node02 sh -c 'ls -l ...; command -v pgrep; ls /usr/lib/barbecue/accounts'
+lrwxrwxrwx/usr/bin/df -> /usr/local/bin/fakehost
+lrwxrwxrwx/usr/bin/shutdown -> /usr/local/bin/fakehost
+lrwxrwxrwx/usr/bin/sudo -> /usr/local/bin/fakehost
+lrwxrwxrwx/usr/sbin/shutdown -> /usr/local/bin/fakehost
+/usr/bin/pgrep
+group
+passwd
+shadow
+$ barbecue test --project ops specs/operations
+barbecue: spec "Operations cluster maintenance of a child resource": Passed
+barbecue: spec "Operations cluster maintenance of a node": Passed
+barbecue: spec "Operations cluster maintenance of a resource": Passed
+barbecue: spec "Operations cluster resource refresh": Passed
+barbecue: spec "Operations crm cluster start": Passed
+barbecue: spec "Operations crm cluster stop": Passed
+barbecue: spec "Operations host reboot": Passed
+barbecue: spec "Operations pacemaker disable": Passed
+barbecue: spec "Operations pacemaker enable": Passed
+9 specs: 9 passed, 0 failed, 0 broken (161.4s)
+```
+
+The host reboot of this run:
+
+```text
+2026-11-28T00:08:42.311592386Z node02 shutdown -r +1 Host reboot scheduled by automation shutdown-reboot 0
+2026-11-28T00:08:52.337630960Z [fakehost] agent.running is false, stopping the agent
+2026-11-28T00:09:22.353517210Z [fakehost] agent.running is true, starting the agent
+  then host: {"heartbeat":"critical","name":"node02"} (16.1s)
+```
+
+After the specs, node02 had no scheduled file left, and its `/etc/passwd` still held the
+image accounts:
+
+```text
+$ docker compose -p barbecue-ops exec -T node02 sh -c 'ls -la /run/systemd/shutdown/; wc -l /etc/passwd; grep -c messagebus /etc/passwd'
+total 8
+drwxr-xr-x 2 root root 4096 Nov 28 00:08 .
+drwxr-xr-x 3 root root 4096 Nov 28 00:08 ..
+5 /etc/passwd
+1
+$ barbecue calls --project ops --unmatched
+barbecue: no calls
+```
+
+The call log held 1409 calls and no deferred-effect failure. Then I brought the stack down
+with its volumes and removed the two `-ops` images again.
