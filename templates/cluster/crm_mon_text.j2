@@ -1,5 +1,7 @@
-{#- SPDX-FileCopyrightText: SUSE LLC -#}
-{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
 {% if at(cluster.crm_mon, 'nodes.node[name=' ~ host.name ~ '].@online') == 'false' %}
 crm_mon: Error: cluster is not available on this node
 {% else %}

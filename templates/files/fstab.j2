@@ -1,5 +1,7 @@
-{#- SPDX-FileCopyrightText: SUSE LLC -#}
-{#- SPDX-License-Identifier: GPL-3.0-or-later -#}
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
 {% for m in host.os.fstab %}
 {{ m.device }} {{ m.mount_point }} {{ m.fs_type }} {{ m.options | default(["defaults"]) | join(",") }} {{ m.backup | default(0) }} {{ m.check_order | default(0) }}
 {% endfor %}
