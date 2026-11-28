@@ -274,6 +274,14 @@ pub fn import_fixtures(fixtures: &[Fixture], source: &str, name: &str) -> Result
             model.insert("cloud".into(), json!({ "provider": provider }));
         }
     }
+    // A folder without a saptune or cloud payload for a host: the host answers "saptune is
+    // not installed" and "no provider", so every probe of the agent has a rule. The agent then
+    // sends a saptune payload and a cloud payload that the folder has no file to compare with.
+    for host in &mut hosts {
+        host.entry("packages").or_insert_with(|| json!({}));
+        host.entry("cloud")
+            .or_insert_with(|| json!({ "provider": NO_PROVIDER }));
+    }
     for (host, note) in &clusters.notes {
         notes.extend(note_lines(
             host,

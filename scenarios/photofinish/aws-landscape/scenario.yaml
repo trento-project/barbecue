@@ -92,6 +92,7 @@ hosts:
       identifier: sle-module-public-cloud
       status: Registered
       version: '15.3'
+  packages: {}
   sap:
     systems:
     - sid: HDD
@@ -334,6 +335,7 @@ hosts:
       identifier: sle-module-public-cloud
       status: Registered
       version: '15.3'
+  packages: {}
   sap:
     systems:
     - sid: HDD
@@ -725,6 +727,7 @@ hosts:
       identifier: sle-module-public-cloud
       status: Registered
       version: '15.3'
+  packages: {}
   sap:
     systems:
     - sid: NWD
@@ -970,6 +973,7 @@ hosts:
       identifier: sle-module-public-cloud
       status: Registered
       version: '15.3'
+  packages: {}
   sap:
     systems:
     - sid: NWD
@@ -1177,6 +1181,7 @@ hosts:
       identifier: sle-module-public-cloud
       status: Registered
       version: '15.3'
+  packages: {}
   sap:
     systems:
     - sid: NWD
@@ -1422,6 +1427,7 @@ hosts:
       identifier: sle-module-public-cloud
       status: Registered
       version: '15.3'
+  packages: {}
   sap:
     systems:
     - sid: NWD

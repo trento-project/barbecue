@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use state::{
-    ApiError, CollectRequest, Controller, MetadataOutcome, MetadataRequest, SoapOutcome,
+    ApiError, CallFilter, CollectRequest, Controller, MetadataOutcome, MetadataRequest, SoapOutcome,
 };
 
 /// How long a files request waits for a change before it answers with the current files.

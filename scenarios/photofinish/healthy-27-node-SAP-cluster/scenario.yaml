@@ -74,6 +74,8 @@ hosts:
   units:
     pacemaker.service:
       unit_file_state: enabled
+  cloud:
+    provider: xen
   subscription:
     products:
     - arch: x86_64
@@ -4361,6 +4363,8 @@ hosts:
   units:
     pacemaker.service:
       unit_file_state: enabled
+  cloud:
+    provider: xen
   subscription:
     products:
     - arch: x86_64

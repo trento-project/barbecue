@@ -6,7 +6,7 @@
 
 mod common_agent;
 
-use barbecue::controller::{Controller, LONG_POLL};
+use barbecue::controller::{CallFilter, Controller, LONG_POLL};
 use barbecue::import;
 use barbecue::roundtrip::{self, Rules};
 use barbecue_core::api::ExecRequest;
@@ -186,6 +186,19 @@ async fn every_base_folder_comes_back_with_only_its_listed_differences() {
         )
         .unwrap();
         let collected = common_agent::collect(&controller).await;
+        // Every discovery command has a rule: a host without a saptune or cloud payload
+        // answers "not installed" and "no provider".
+        let unmatched = controller
+            .calls(&CallFilter {
+                unmatched: Some(true),
+                ..CallFilter::default()
+            })
+            .await;
+        assert!(
+            unmatched.is_empty(),
+            "{dir}: calls without a rule: {:?}",
+            unmatched.iter().map(|c| &c.summary).collect::<Vec<_>>()
+        );
         let fixtures = roundtrip::load_fixtures(&photofinish(dir)).unwrap();
         let hosts = controller.hosts().await;
         let mapping = roundtrip::map_to_hosts(&fixtures, &hosts).unwrap();

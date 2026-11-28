@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # The rows of the key state panel of `barbecue tui`: a label and a path into the model.
+- label: vmnwqas03 provider
+  path: hosts[name=vmnwqas03].cloud.provider
 - label: vmnwqas03 saptune
   path: hosts[name=vmnwqas03].packages.saptune.version
 - label: vmhdbdev02 provider
@@ -46,6 +48,8 @@
   path: hosts[name=vmiscsi01].cloud.provider
 - label: vmnwdev01 provider
   path: hosts[name=vmnwdev01].cloud.provider
+- label: vmnwqas04 provider
+  path: hosts[name=vmnwqas04].cloud.provider
 - label: vmnwqas04 saptune
   path: hosts[name=vmnwqas04].packages.saptune.version
 - label: vmdrbdprd02 provider

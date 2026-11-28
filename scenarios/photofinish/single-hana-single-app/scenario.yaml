@@ -138,6 +138,7 @@ hosts:
       identifier: sle-module-sap-applications
       status: Registered
       version: '15.4'
+  packages: {}
   sap:
     systems:
     - sid: PRD
@@ -416,6 +417,7 @@ hosts:
       identifier: PackageHub
       status: Registered
       version: '15.4'
+  packages: {}
   sap:
     systems:
     - sid: HA1
