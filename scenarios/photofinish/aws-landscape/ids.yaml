@@ -4,7 +4,9 @@
 # Written by `barbecue import`. Import again rather than edit it by hand.
 #
 # The identities of scenario aws-landscape. The scenario pins every value that agent 3.2.0 hashes
-# into an ID, so these IDs are constants: the salt of a spec run changes none of them.
+# into an ID, so these IDs are constants of the scenario: barbecue up, barbecue photofinish
+# and collector specs keep them. A spec on a Trento server gets identities from its salt
+# instead, unless it says `identities: fixed`.
 #
 # - replace: each web-visible ID of the photofinish fixtures, and the ID that web shows for
 #   the fake hosts. A web e2e test written against photofinish moves to barbecue with this

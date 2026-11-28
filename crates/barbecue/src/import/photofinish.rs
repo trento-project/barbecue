@@ -111,7 +111,7 @@ impl Catalog {
     /// agents stay as they are: the action starts the agents of its hosts.
     ///
     /// A whole fleet (an entry with `directories`) on its own landscape resets the stack
-    /// instead of the patches.
+    /// instead of the patches, and so does a stack whose identities are not the fixture ones.
     pub fn plan(&self, entry: &str, scenario: &str, base: &Value, live: &Value) -> Result<Plan> {
         let found = self
             .entries
@@ -135,10 +135,12 @@ impl Catalog {
             );
         }
         // A whole fleet on its own landscape: a reset gives every value its base value. On a
-        // landscape that holds other fleets (demo), a reset would pause them too.
-        if !found.directories.is_empty()
-            && found.bases.first().map(String::as_str) == Some(scenario)
-        {
+        // landscape that holds other fleets (demo), a reset would pause them too. A stack
+        // whose identities are not the fixture ones (a spec with salted identities ran on it)
+        // resets as well: the entries need the fixture IDs.
+        let fleet = !found.directories.is_empty()
+            && found.bases.first().map(String::as_str) == Some(scenario);
+        if fleet || identities(live) != identities(base) {
             return Ok(Plan {
                 reset: true,
                 restore: Vec::new(),
@@ -167,6 +169,22 @@ impl Entry {
             .iter()
             .any(|a| other.regions.iter().any(|b| region_overlap(a, b)))
     }
+}
+
+/// The values of a model that the agents hash into IDs: the forced agent ID and the machine
+/// ID of each host, the authkey of each cluster.
+fn identities(model: &Value) -> Vec<Option<&Value>> {
+    let list = |key: &str| {
+        model
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    };
+    list("hosts")
+        .flat_map(|h| [h.pointer("/agent/force_id"), h.get("machine_id")])
+        .chain(list("clusters").map(|c| c.get("authkey_hex")))
+        .collect()
 }
 
 fn region_overlap(a: &str, b: &str) -> bool {

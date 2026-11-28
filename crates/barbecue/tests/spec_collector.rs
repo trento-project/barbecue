@@ -335,6 +335,40 @@ async fn a_host_that_never_sends_its_host_payload_breaks_the_setup() {
     );
 }
 
+/// A collector spec compares fixture IDs, so it keeps the pinned identities. A spec on a
+/// Trento server gets identities from its salt unless it says `identities: fixed`.
+#[test]
+fn identities_are_fixed_on_a_collector_and_salted_on_a_server_by_default() {
+    use barbecue_core::api::Identities;
+    let collector = Spec::parse(&matching_spec("1s")).unwrap();
+    assert_eq!(collector.identities, Identities::Fixed);
+    let server = Spec::parse("name: s\nscenario: java\nthen: []\n").unwrap();
+    assert_eq!(server.identities, Identities::Salted);
+    let fixed = Spec::parse("name: s\nscenario: java\nidentities: fixed\nthen: []\n").unwrap();
+    assert_eq!(fixed.identities, Identities::Fixed);
+    let error = Spec::parse(&format!("{}identities: salted\n", matching_spec("1s")))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("identities"), "{error}");
+}
+
+/// The setup of a collector spec keeps the fixture agent IDs of an imported scenario.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_collector_spec_keeps_the_fixture_agent_ids() {
+    let collector = Collector::start().await;
+    let report = collector
+        .run("name: fixed\nscenario: java\nstack: collector\nthen:\n  - no_unmatched_calls: true\n")
+        .await;
+    assert_eq!(
+        report.specs[0].status,
+        Status::Passed,
+        "{:?}",
+        report.specs[0].steps
+    );
+    let hosts = collector.client.hosts().await.unwrap();
+    assert_eq!(hosts[0].agent_id, "a18a203d-4f2f-4d21-b9a5-e300a9c5eeee");
+}
+
 /// A paused agent sends nothing until an entry starts it: the setup does not wait for it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_setup_does_not_wait_for_a_paused_agent() {

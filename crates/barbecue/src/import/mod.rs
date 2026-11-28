@@ -600,11 +600,13 @@ fn header(source: &str, types: &[&str], skipped: &[Skipped], notes: &[NoteLine])
     ));
     out.push_str("#\n");
     out.push_str(&comment(
-        "The identities are fixed: the scenario pins every value that the agent hashes into an \
-         ID (agent.force_id and machine_id of each host, authkey_hex of each cluster, the \
-         landscape_id and the profile of each SAP system), so the salt of a spec run changes \
-         none of them. ids.yaml maps each fixture ID to the ID that the fake hosts send and \
-         web shows, and lists the differences that the round-trip expects.",
+        "The identities are pinned: the scenario holds every value that the agent hashes into \
+         an ID (agent.force_id and machine_id of each host, authkey_hex of each cluster, the \
+         landscape_id and the profile of each SAP system). barbecue up, barbecue photofinish \
+         and collector specs keep them, and ids.yaml maps each fixture ID to the ID that the \
+         fake hosts send and web shows, and lists the differences that the round-trip \
+         expects. A spec on a Trento server gets identities from its salt instead, unless it \
+         says identities: fixed.",
         "#",
         "#",
     ));

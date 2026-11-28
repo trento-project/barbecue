@@ -108,3 +108,51 @@ fn web_sap_system_id_is_uuid5_of_the_tenant_below_the_database() {
     );
     assert_eq!(web_sap_system_id("not a uuid", "HDD"), None);
 }
+
+/// A spec on a Trento server runs an imported scenario with identities from its salt: the
+/// forced agent ID goes, and the machine ID, the cluster authkey and the HANA landscape id
+/// derive from the salt. Hosts of one database keep sharing its landscape id.
+#[test]
+fn salting_replaces_every_pinned_identity() {
+    use barbecue_core::identity::salt_pinned_identities;
+    use serde_json::json;
+    let pinned = json!({
+        "hosts": [
+            {"name": "a", "machine_id": "m-a",
+             "agent": {"force_id": "fixture-a", "prometheus": {"target": "x"}},
+             "sap": {"systems": [{"sid": "PRD", "landscape_id": "L1"}]}},
+            {"name": "b", "machine_id": "m-b", "agent": {"force_id": "fixture-b"},
+             "sap": {"systems": [{"sid": "PRD", "landscape_id": "L1"}, {"sid": "NWP"}]}}
+        ],
+        "clusters": [{"name": "c", "authkey_hex": "00", "nodes": ["a", "b"]}]
+    });
+    let mut model = pinned.clone();
+    salt_pinned_identities(&mut model, "spec-1");
+    let a = &model["hosts"][0];
+    assert!(a["agent"].get("force_id").is_none());
+    assert_eq!(a["agent"]["prometheus"]["target"], "x");
+    assert_eq!(a["machine_id"], machine_id("spec-1", "a"));
+    assert_eq!(
+        model["clusters"][0]["authkey_hex"],
+        hex::encode(authkey("spec-1", "c"))
+    );
+    let landscape = &a["sap"]["systems"][0]["landscape_id"];
+    assert_ne!(landscape, "L1");
+    assert_eq!(
+        landscape,
+        &model["hosts"][1]["sap"]["systems"][0]["landscape_id"]
+    );
+    assert!(
+        model["hosts"][1]["sap"]["systems"][1]
+            .get("landscape_id")
+            .is_none()
+    );
+
+    let mut other = pinned.clone();
+    salt_pinned_identities(&mut other, "spec-2");
+    assert_ne!(other["hosts"][0]["machine_id"], a["machine_id"]);
+    assert_ne!(
+        other["hosts"][0]["sap"]["systems"][0]["landscape_id"],
+        *landscape
+    );
+}

@@ -43,6 +43,27 @@ async fn given_failure_is_broken_exit_2() {
     assert_eq!(statuses, ["passed", "broken", "skipped", "skipped"]);
 }
 
+/// A spec on a Trento server gets identities from its salt, also on an imported scenario,
+/// unless it says `identities: fixed`.
+#[tokio::test]
+async fn a_server_spec_resets_with_salted_identities_unless_it_says_fixed() {
+    let mock = Mock::start().await;
+    let salted = spec("Salted", TWO_HOSTS_UP, "", "");
+    let fixed = spec("Fixed", TWO_HOSTS_UP, "", "").replace(
+        "scenario: hana-scale-up\n",
+        "scenario: hana-scale-up\nidentities: fixed\n",
+    );
+    assert!(fixed.contains("identities: fixed"), "{fixed}");
+    let report = run_specs(&mock, &[&salted, &fixed]).await;
+    assert_eq!(report.exit_code(), 0, "{:?}", report.specs);
+    let identities: Vec<Value> = mock
+        .resets()
+        .iter()
+        .map(|r| r["identities"].clone())
+        .collect();
+    assert_eq!(identities, [json!("salted"), json!("fixed")]);
+}
+
 /// A paused agent (the hosts of demo) never registers: the setup waits for the others.
 #[tokio::test]
 async fn setup_does_not_wait_for_a_paused_agent() {

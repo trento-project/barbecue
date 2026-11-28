@@ -11,9 +11,16 @@
 //! `payloads_match`, which compares the collected payloads with a photofinish fixture folder
 //! (the comparison of `barbecue roundtrip`). Steps that ask Trento are not allowed there.
 //! The default, `stack: server`, needs a stack with a Trento server.
+//!
+//! `identities`: an imported scenario pins the fixture identities (agent IDs, machine IDs,
+//! cluster authkeys, HANA landscape ids). On a Trento server the setup replaces them with
+//! identities from the spec salt (`salted`, the default), so specs never share hosts,
+//! clusters or databases in web. `identities: fixed` keeps the fixture identities. A
+//! collector spec always keeps them: `payloads_match` compares the fixture IDs.
 
 use crate::roundtrip;
 use anyhow::{Context, Result, bail};
+use barbecue_core::api::Identities;
 use barbecue_core::model::Patch;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -43,6 +50,9 @@ pub struct Spec {
     pub scenario: String,
     pub stack: StackKind,
     salt: Option<String>,
+    /// What the reset of the setup does with the pinned identities of an imported scenario:
+    /// `salted` (the default on a Trento server) or `fixed` (always on a collector stack).
+    pub identities: Identities,
     pub given: Vec<PlannedStep>,
     pub when: Vec<PlannedStep>,
     pub then: Vec<PlannedStep>,
@@ -56,6 +66,7 @@ struct RawSpec {
     #[serde(default)]
     stack: StackKind,
     salt: Option<String>,
+    identities: Option<Identities>,
     #[serde(default)]
     given: Vec<Value>,
     #[serde(default)]
@@ -225,6 +236,16 @@ impl Spec {
             bail!("the spec name is empty");
         }
         let stack = raw.stack;
+        // Specs on one Trento server must not share hosts, clusters or databases: an imported
+        // scenario gets identities from the spec salt there. A collector spec compares the
+        // fixture IDs, so it keeps them.
+        let identities = match (stack, raw.identities) {
+            (StackKind::Collector, Some(Identities::Salted)) => bail!(
+                "`identities: salted` does not fit `stack: collector`: payloads_match compares the fixture IDs"
+            ),
+            (StackKind::Collector, _) => Identities::Fixed,
+            (StackKind::Server, chosen) => chosen.unwrap_or(Identities::Salted),
+        };
         let steps = |phase: Phase, values: &[Value]| -> Result<Vec<PlannedStep>> {
             values
                 .iter()
@@ -246,6 +267,7 @@ impl Spec {
             scenario: raw.scenario,
             stack,
             salt: raw.salt,
+            identities,
         })
     }
 

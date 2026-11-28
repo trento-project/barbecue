@@ -8,7 +8,9 @@ pub mod secrets;
 pub use crate::trento;
 
 use anyhow::{Context, Result, bail, ensure};
-use barbecue_core::api::{AgentSettings, CallRecord, CollectedPayload, HostInfo, StateView};
+use barbecue_core::api::{
+    AgentSettings, CallRecord, CollectedPayload, HostInfo, Identities, StateView,
+};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -341,12 +343,27 @@ impl ControllerClient {
     }
 
     /// `POST /v1/reset`: reloads the scenario with a new salt, so the fake hosts take new
-    /// identities.
+    /// identities. An imported scenario keeps its pinned identities.
     pub async fn reset(&self, scenario: &str, salt: &str) -> Result<StateView> {
+        self.reset_with(scenario, salt, Identities::Fixed).await
+    }
+
+    /// `reset`, with `identities: salted` to replace the pinned identities of an imported
+    /// scenario with those of the salt.
+    pub async fn reset_with(
+        &self,
+        scenario: &str,
+        salt: &str,
+        identities: Identities,
+    ) -> Result<StateView> {
         let response = self
             .http
             .post(self.url("/v1/reset"))
-            .json(&serde_json::json!({ "scenario": scenario, "salt": salt }))
+            .json(&serde_json::json!({
+                "scenario": scenario,
+                "salt": salt,
+                "identities": identities,
+            }))
             .send()
             .await?;
         Ok(checked(response, "POST /v1/reset").await?.json().await?)

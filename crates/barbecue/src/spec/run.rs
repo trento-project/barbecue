@@ -316,7 +316,7 @@ impl<'a> Runner<'a> {
         }
         let state = self
             .controller
-            .reset(&spec.scenario_name(), salt)
+            .reset_with(&spec.scenario_name(), salt, spec.identities)
             .await
             .map_err(|e| format!("resetting the controller: {e:#}"))?;
         let hosts = self

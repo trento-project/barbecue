@@ -184,3 +184,22 @@ fn a_file_entry_never_resets() {
     let c = catalog(&[("e", entry(&["a:*"]))]);
     assert!(!c.plan("e", "land", &base(), &live()).unwrap().reset);
 }
+
+/// After specs with salted identities ran on the stack, the hosts have other agent IDs than
+/// the entries expect: the stack resets to the fixture identities first.
+#[test]
+fn a_stack_with_other_identities_resets_first() {
+    let c = catalog(&[("e", entry(&["a:saptune_discovery"]))]);
+    let mut salted = base();
+    salted["hosts"][0]["agent"]
+        .as_object_mut()
+        .unwrap()
+        .remove("force_id");
+    salted["hosts"][0]["machine_id"] = json!("0123");
+    let plan = c.plan("e", "land", &base(), &salted).unwrap();
+    assert!(plan.reset);
+    assert!(plan.restore.is_empty(), "{:?}", plan.restore);
+    let mut other_key = base();
+    other_key["clusters"][0]["authkey_hex"] = json!("00");
+    assert!(c.plan("e", "land", &base(), &other_key).unwrap().reset);
+}
