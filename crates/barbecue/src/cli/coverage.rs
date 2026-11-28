@@ -144,6 +144,108 @@ pub struct Report {
     /// The checks of the allowlist that may apply to no host, see [`load_allowlist`].
     #[serde(default)]
     pub allowed_not_applicable: Vec<String>,
+    /// The envs of each host that decided where the checks apply.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub envs: BTreeMap<String, Vec<Env>>,
+}
+
+/// The application instances (not HANA) that the model puts on the nodes of its clusters, as
+/// `(sid, instance number)` by host: the instances of an imported host (`sap.systems`, an
+/// instance name not starting with HDB) and of a hand-made one (`sap.instances`, features
+/// without HDB). Web gives an ASCS/ERS cluster its ENSA version from the SAP systems with an
+/// application instance on its nodes, and those register from other payloads than the cluster.
+pub fn expected_app_instances(model: &Value) -> BTreeMap<String, Vec<(String, String)>> {
+    let nodes = clustered_hosts(model);
+    let mut out = BTreeMap::new();
+    for host in model
+        .get("hosts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(name) = text(host, "name").filter(|n| nodes.contains(*n)) else {
+            continue;
+        };
+        let list = |key: &str| -> Vec<&Value> {
+            host.pointer(&format!("/sap/{key}"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .collect()
+        };
+        let mut found: Vec<(String, String)> = Vec::new();
+        for system in list("systems") {
+            let Some(sid) = text(system, "sid") else {
+                continue;
+            };
+            for instance in system
+                .get("instances")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let Some(instance_name) = text(instance, "name") else {
+                    continue;
+                };
+                if instance_name.starts_with("HDB") || instance_name.len() < 2 {
+                    continue;
+                }
+                let number = &instance_name[instance_name.len() - 2..];
+                found.push((sid.to_string(), number.to_string()));
+            }
+        }
+        for instance in list("instances") {
+            let hana = text(instance, "features").is_some_and(|f| f.contains("HDB"));
+            if let (false, Some(sid), Some(number)) =
+                (hana, text(instance, "sid"), text(instance, "number"))
+            {
+                found.push((sid.to_string(), number.to_string()));
+            }
+        }
+        if !found.is_empty() {
+            out.insert(name.to_string(), found);
+        }
+    }
+    out
+}
+
+/// The instances of `expected` that web does not list yet as application instances on that
+/// host (`/api/v1/sap_systems`, by the host ID of `/api/v1/hosts`), each as `<host>: <why>`.
+pub fn missing_app_instances(
+    expected: &BTreeMap<String, Vec<(String, String)>>,
+    hosts: &[Value],
+    sap_systems: &[Value],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for (host, instances) in expected {
+        let id = hosts
+            .iter()
+            .find(|h| text(h, "hostname") == Some(host.as_str()))
+            .and_then(|h| text(h, "id"));
+        for (sid, number) in instances {
+            let listed = id.is_some_and(|id| {
+                sap_systems
+                    .iter()
+                    .flat_map(|s| {
+                        s.get("application_instances")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                    })
+                    .any(|a| {
+                        text(a, "host_id") == Some(id)
+                            && text(a, "sid") == Some(sid.as_str())
+                            && text(a, "instance_number") == Some(number.as_str())
+                    })
+            });
+            if !listed {
+                out.push(format!(
+                    "{host}: web does not list the application instance {sid} {number} yet"
+                ));
+            }
+        }
+    }
+    out
 }
 
 /// The checked-in list of checks that may apply to no landscape, each with the reason.
@@ -855,6 +957,7 @@ pub fn matrix_where(
         not_applicable,
         missing_envs: Vec::new(),
         allowed_not_applicable: Vec::new(),
+        envs: envs.cloned().unwrap_or_default(),
     })
 }
 
@@ -1054,19 +1157,36 @@ fn clustered_hosts(model: &Value) -> BTreeSet<String> {
 }
 
 /// The environments of the hosts as web sees them, or `None` for a stack without a server.
-async fn web_envs(info: &crate::stack::StackInfo) -> Result<Option<BTreeMap<String, Vec<Env>>>> {
+/// What web 3.2.0 knows: the envs of each host, and what is not settled yet.
+struct WebView {
+    envs: BTreeMap<String, Vec<Env>>,
+    missing: Vec<String>,
+}
+
+/// The envs of the hosts as web sees them, or `None` for a stack without a server. `missing`
+/// lists the hosts without their envs and the application instances of cluster nodes that web
+/// does not list yet: until then a cluster env may still change (the ENSA version).
+async fn web_view(
+    info: &crate::stack::StackInfo,
+    hosts: &[String],
+    clustered: &BTreeSet<String>,
+    expected: &BTreeMap<String, Vec<(String, String)>>,
+) -> Result<Option<WebView>> {
     if !info.with_server {
         progress("no Trento server: every host counts for every check");
         return Ok(None);
     }
     let trento = info.trento().await?;
-    let hosts = trento.hosts().await?;
+    let web_hosts = trento.hosts().await?;
     let clusters = trento.clusters().await?;
     let sap_systems = match trento.get_json("/api/v1/sap_systems").await? {
         Value::Array(list) => list,
         other => bail!("GET /api/v1/sap_systems: expected a list, got {other}"),
     };
-    Ok(Some(host_envs(&hosts, &clusters, &sap_systems)))
+    let envs = host_envs(&web_hosts, &clusters, &sap_systems);
+    let mut missing = missing_envs(hosts, clustered, &envs);
+    missing.extend(missing_app_instances(expected, &web_hosts, &sap_systems));
+    Ok(Some(WebView { envs, missing }))
 }
 
 async fn coverage(args: CoverageArgs) -> Result<i32> {
@@ -1098,19 +1218,23 @@ async fn coverage(args: CoverageArgs) -> Result<i32> {
     let state = controller.state().await?;
     let landscape = state.scenario;
     let clustered = clustered_hosts(&state.model);
-    // Web attaches each node to its cluster when it handles the node's cluster payload.
+    let expected = expected_app_instances(&state.model);
+    // Web attaches each node to its cluster when it handles the node's cluster payload, and
+    // lists the SAP systems when it handles their own payloads.
     let start = std::time::Instant::now();
-    let mut envs = web_envs(&info).await?;
-    let mut missing = Vec::new();
-    while let Some(found) = &envs {
-        missing = missing_envs(&hosts, &clustered, found);
-        if missing.is_empty() || start.elapsed().as_secs() >= args.web_wait {
+    let mut view = web_view(&info, &hosts, &clustered, &expected).await?;
+    while let Some(found) = &view {
+        if found.missing.is_empty() || start.elapsed().as_secs() >= args.web_wait {
             break;
         }
-        progress(format!("waiting for web: {}", missing.join("; ")));
+        progress(format!("waiting for web: {}", found.missing.join("; ")));
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-        envs = web_envs(&info).await?;
+        view = web_view(&info, &hosts, &clustered, &expected).await?;
     }
+    let (envs, missing) = match view {
+        Some(found) => (Some(found.envs), found.missing),
+        None => (None, Vec::new()),
+    };
     progress(format!(
         "{} checks, hosts {}, compose project {}",
         checks.len(),

@@ -435,7 +435,8 @@ fn the_scratch_folder_is_private_unique_and_removed_on_drop() {
 // with `target_type`, and wanda's metadata match (`Wanda.Catalog.match_metadata`).
 
 use barbecue::cli::coverage::{
-    Env, Report, applies, host_envs, load_allowlist, matrix_where, missing_envs, union,
+    Env, Report, applies, expected_app_instances, host_envs, load_allowlist, matrix_where,
+    missing_app_instances, missing_envs, union,
 };
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -968,4 +969,127 @@ fn a_report_names_its_catalog() {
     ];
     let report = matrix(&checks, &hosts(), &Fake::default()).unwrap();
     assert_eq!(report.catalog, ["BBB222", "AAA111"]);
+}
+
+/// Web gives an ASCS/ERS cluster its ENSA version from the SAP systems with an application
+/// instance on its nodes. Those register from other payloads than the cluster, often later:
+/// in CI run 46184881512 coverage read the env of netweaver_cluster 3 s after the hosts
+/// registered, the ENSA version was still `unknown`, and no ASCS/ERS check applied. So a run
+/// also waits until web lists every application instance that the model puts on a node of a
+/// cluster. HANA instances do not count: no env reads them.
+#[test]
+fn the_application_instances_of_the_cluster_nodes_come_from_the_model() {
+    let model = json!({
+        "hosts": [
+            {"name": "nw1", "sap": {"systems": [{"sid": "NWD", "instances": [{"name": "ASCS00"}]}]}},
+            {"name": "nw2", "sap": {"systems": [{"sid": "NWD", "instances": [{"name": "ERS10"}, {"name": "HDB20"}]}]}},
+            {"name": "app", "sap": {"systems": [{"sid": "NWD", "instances": [{"name": "D01"}]}]}},
+            {"name": "hana", "sap": {"instances": [{"sid": "PRD", "number": "00", "features": "HDB|HDB_WORKER"}]}},
+            {"name": "ha2", "sap": {"instances": [{"sid": "HA1", "number": "01", "features": "MESSAGESERVER|ENQUE"}]}}
+        ],
+        "clusters": [
+            {"name": "nw", "nodes": ["nw1", "nw2"]},
+            {"name": "hana", "nodes": ["hana", "ha2"]}
+        ]
+    });
+    let expected = expected_app_instances(&model);
+    let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+        list.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        expected,
+        BTreeMap::from([
+            ("ha2".to_string(), pairs(&[("HA1", "01")])),
+            ("nw1".to_string(), pairs(&[("NWD", "00")])),
+            ("nw2".to_string(), pairs(&[("NWD", "10")])),
+        ])
+    );
+}
+
+#[test]
+fn an_application_instance_that_web_does_not_list_yet_is_missing() {
+    let expected = BTreeMap::from([
+        (
+            "nw1".to_string(),
+            vec![("NWD".to_string(), "00".to_string())],
+        ),
+        (
+            "nw2".to_string(),
+            vec![("NWD".to_string(), "10".to_string())],
+        ),
+    ]);
+    let hosts = vec![
+        json!({"id": "id-nw1", "hostname": "nw1"}),
+        json!({"id": "id-nw2", "hostname": "nw2"}),
+    ];
+    let systems = |instances: serde_json::Value| {
+        vec![json!({"sid": "NWD", "application_instances": instances})]
+    };
+    // Web lists no SAP system yet.
+    let missing = missing_app_instances(&expected, &hosts, &[]);
+    assert_eq!(missing.len(), 2, "{missing:?}");
+    assert!(
+        missing[0].starts_with("nw1: ") && missing[0].contains("NWD") && missing[0].contains("00"),
+        "{missing:?}"
+    );
+    // Instance 10 on the wrong host does not count.
+    let wrong = systems(json!([
+        {"host_id": "id-nw1", "sid": "NWD", "instance_number": "00"},
+        {"host_id": "id-nw1", "sid": "NWD", "instance_number": "10"}
+    ]));
+    assert_eq!(missing_app_instances(&expected, &hosts, &wrong).len(), 1);
+    let all = systems(json!([
+        {"host_id": "id-nw1", "sid": "NWD", "instance_number": "00"},
+        {"host_id": "id-nw2", "sid": "NWD", "instance_number": "10"}
+    ]));
+    assert!(missing_app_instances(&expected, &hosts, &all).is_empty());
+    // A host that web does not know cannot have its instances listed.
+    assert_eq!(missing_app_instances(&expected, &hosts[..1], &all).len(), 1);
+}
+
+/// The report keeps the envs that decided where each check applies.
+#[test]
+fn a_report_records_the_envs_it_used() {
+    let checks = [check("AAA111", &[("a", "sysctl@v1", None)])];
+    let envs = scale_up_envs();
+    let report = matrix_where(&checks, &hosts(), Some(&envs), &Fake::default()).unwrap();
+    assert_eq!(report.envs, envs);
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["envs"]["node01"][0]["cluster_type"], "hana_scale_up");
+    let without = matrix_where(&checks, &hosts(), None, &Fake::default()).unwrap();
+    assert!(
+        serde_json::to_value(&without)
+            .unwrap()
+            .get("envs")
+            .is_none()
+    );
+}
+
+/// The instances a run waits for on the real landscapes: the ASCS and ERS of aws-landscape,
+/// and none on hana-scale-up, whose only instance is HANA.
+#[test]
+fn the_landscapes_wait_for_their_ascs_and_ers_instances() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let load = |dir: &str| {
+        barbecue_core::model::Scenario::load(&root.join(dir), &root.join("templates"), None)
+            .unwrap()
+            .model
+    };
+    let aws = expected_app_instances(&load("scenarios/photofinish/aws-landscape"));
+    assert_eq!(
+        aws,
+        BTreeMap::from([
+            (
+                "vmnwdev01".to_string(),
+                vec![("NWD".to_string(), "00".to_string())]
+            ),
+            (
+                "vmnwdev02".to_string(),
+                vec![("NWD".to_string(), "10".to_string())]
+            ),
+        ])
+    );
+    assert!(expected_app_instances(&load("scenarios/hana-scale-up")).is_empty());
 }

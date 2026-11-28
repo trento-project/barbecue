@@ -218,9 +218,12 @@ landscapes. Three rules keep the gate from passing by default:
 - A check that applies to no host (one run) or to no landscape (`--merge`) fails the run,
   unless `scenarios/coverage-not-applicable.yaml` names it with its reason. In `--merge`, an
   entry of that list that applies after all fails too. The list is empty now.
-- A run reads the clusters of the model. It waits until web knows every host and has attached
-  each node to its cluster (`--web-wait`, 300 seconds). A host that still lacks its envs fails
-  the run, and `--merge` refuses its report.
+- A run reads the clusters of the model. It waits until web knows every host, has attached
+  each node to its cluster, and lists every application instance that the model puts on a
+  node of a cluster (`--web-wait`, 300 seconds). Web reads the ENSA version of an ASCS/ERS
+  cluster from those SAP systems, which register after the cluster. Anything still missing
+  fails the run, and `--merge` refuses its report. The report keeps the envs it used
+  (`envs`).
 - A run records its catalog. `--merge` takes the catalog (`--checks` or `--checks-image`) and
   refuses a report whose catalog or checks differ from it.
 
