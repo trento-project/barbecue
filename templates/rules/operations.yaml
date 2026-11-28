@@ -43,7 +43,13 @@
 # sap-control-command: Start and Stop select the instance (the key `<hostname>/<nr>` of its
 # current item), StartSystem and StopSystem the items of the instance's GetSystemInstanceList
 # that the option selects. A HANA site lists only its own hosts, so a database start or stop
-# changes one site. An option that the agent never sends gets the SOAP fault.
+# changes one site. An option that the agent never sends gets the SOAP fault. The cluster
+# trees stay as they are: web allows these operations on an instance that runs as a cluster
+# resource only while the cluster or the resource is not managed (web 3.2.0
+# application_instance_policy.ex, database_instance_policy.ex). Trento's own maintenance
+# operation sets maintenance, and Pacemaker pauses the monitors in maintenance, so it does not
+# see the change. A resource that is only unmanaged (is-managed=false) keeps its monitors; that
+# case is not modelled.
 #
 # saptuneapplysolution@v1 and saptunechangesolution@v1 (internal/core/saptune/saptune.go)
 # read the applied solution before and after the change (VERIFY). The solution is the last
