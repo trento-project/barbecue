@@ -24,7 +24,7 @@ use crate::import::photofinish::{CATALOG, Catalog};
 use crate::spec::model::parse_duration;
 use crate::stack::{ControllerClient, StackDir, StackInfo};
 use anyhow::{Context, Result, bail};
-use barbecue_core::api::CollectedPayload;
+use barbecue_core::api::{CollectedPayload, Identities};
 use clap::Args;
 use serde_json::Value;
 use serde_json::json;
@@ -145,7 +145,11 @@ pub async fn run(args: PhotofinishArgs) -> Result<()> {
         progress(format!(
             "{entry} is a whole fleet of {scenario}: resetting the stack"
         ));
-        client.reload().await?;
+        // The scenario of the stack, also after a reset to another one (a `barbecue test`
+        // of another scenario on this stack).
+        client
+            .reset_with(&scenario, &state.salt, Identities::Fixed)
+            .await?;
     }
     if !plan.restore.is_empty() {
         progress(format!(

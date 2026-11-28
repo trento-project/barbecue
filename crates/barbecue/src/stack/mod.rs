@@ -369,18 +369,6 @@ impl ControllerClient {
         Ok(checked(response, "POST /v1/reset").await?.json().await?)
     }
 
-    /// `POST /v1/reset` without a body: reloads the scenario of the stack with its salt. The
-    /// model goes back to the scenario, and the agents start again.
-    pub async fn reload(&self) -> Result<StateView> {
-        let response = self
-            .http
-            .post(self.url("/v1/reset"))
-            .json(&serde_json::json!({}))
-            .send()
-            .await?;
-        Ok(checked(response, "POST /v1/reset").await?.json().await?)
-    }
-
     /// `POST /v1/patches`
     pub async fn patches(&self, patches: &[barbecue_core::model::Patch]) -> Result<StateView> {
         let response = self

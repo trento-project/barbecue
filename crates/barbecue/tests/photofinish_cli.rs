@@ -89,6 +89,13 @@ impl Stack {
         fs::write(scenario.join("scenario.yaml"), SCENARIO).unwrap();
         fs::write(scenario.join("actions.yaml"), ACTIONS).unwrap();
         fs::write(root.join("photofinish.yaml"), CATALOG).unwrap();
+        let other = root.join("other-land");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(
+            other.join("scenario.yaml"),
+            SCENARIO.replace("name: land", "name: other-land"),
+        )
+        .unwrap();
         let templates = workdir.path().join("templates");
         fs::create_dir_all(&templates).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -218,6 +225,35 @@ async fn an_entry_starts_the_agents_of_its_hosts() {
             .get("running")
             .is_none()
     );
+}
+
+/// The fleet reset goes back to the scenario of the stack, also after a reset to another one
+/// (a `barbecue test` of another scenario on the stack).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fleet_entry_resets_to_the_scenario_of_the_stack() {
+    let stack = Stack::start().await;
+    let response = stack
+        .http
+        .post(format!("{}/v1/reset", stack.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({ "scenario": "other-land" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let output = stack.photofinish(&["land"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let state: StateView = stack
+        .http
+        .get(format!("{}/v1/state", stack.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(state.scenario, "land");
 }
 
 /// An entry of another landscape fails and names the scenario to start.
