@@ -11,7 +11,8 @@
 #
 # A photofinish landscape needs a scenario.yaml and a fixture folder for the round-trip.
 # A stack has the hosts of one scenario, so the spec files of one scenario share one stack.
-# `specs/import` is left out: it needs the imported landscape on a collector stack.
+# Spec files are collected below specs/ at any depth. A folder named `pending` and the
+# `specs/import` tree are left out: the import specs need a collector stack.
 set -eu
 
 fixtures=crates/barbecue/tests/fixtures/photofinish
@@ -26,9 +27,10 @@ check_name() {
   esac
 }
 
-# The scenario folder of a name: scenarios/<name> or scenarios/photofinish/<name>.
+# The scenario folder of a name: scenarios/<name>, scenarios/photofinish/<name> or
+# scenarios/variants/<name>.
 scenario_path() {
-  for path in "scenarios/$1" "scenarios/photofinish/$1"; do
+  for path in "scenarios/$1" "scenarios/photofinish/$1" "scenarios/variants/$1"; do
     if [ -f "$path/scenario.yaml" ]; then
       echo "$path"
       return
@@ -67,19 +69,23 @@ photofinish() {
 case "${1:-}" in
   specs)
     list=$(mktemp)
-    trap 'rm -f "$list"' EXIT
-    for dir in specs/*/; do
-      dir=${dir%/}
-      [ "$dir" = specs/import ] && continue
-      for file in "$dir"/*.yaml; do
-        [ -f "$file" ] || continue
-        name=$(sed -n 's/^scenario:[[:space:]]*//p' "$file" | head -n 1 | tr -d "\"'")
-        name=$(basename "${name:-hana-scale-up}")
-        check_name "$name"
-        check_name "$(basename "$file")"
-        echo "$name $file" >> "$list"
-      done
-    done
+    trap 'rm -f "$list" "$list.files"' EXIT
+    # Every spec file below specs/, except the folders named pending and the import tree.
+    find specs \( -name pending -o -path specs/import \) -prune -o -type f -name '*.yaml' -print \
+      | sort > "$list.files"
+    while read -r file; do
+      # The path goes into JSON and an environment variable: check each part of it.
+      oldifs=$IFS
+      IFS=/
+      # shellcheck disable=SC2086
+      for part in $file; do check_name "$part"; done
+      IFS=$oldifs
+      name=$(sed -n 's/^scenario:[[:space:]]*//p' "$file" | head -n 1 | tr -d "\"'")
+      name=$(basename "${name:-hana-scale-up}")
+      check_name "$name"
+      echo "$name $file" >> "$list"
+    done < "$list.files"
+    rm -f "$list.files"
     first=1
     printf '['
     # check_name allowed plain characters only, so splitting on words is safe.
