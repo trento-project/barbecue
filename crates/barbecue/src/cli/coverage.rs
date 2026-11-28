@@ -44,15 +44,16 @@ pub struct CoverageArgs {
     /// A folder of check files, for example `checks/` of trento-project/checks.
     #[arg(
         long,
-        required_unless_present_any = ["checks_image", "merge"],
-        conflicts_with_all = ["checks_image", "merge"]
+        required_unless_present = "checks_image",
+        conflicts_with = "checks_image"
     )]
     pub checks: Option<PathBuf>,
     /// A trento-checks image. The catalog comes from its /virtualroot/usr/share/trento/checks.
-    #[arg(long, conflicts_with = "merge")]
+    #[arg(long)]
     pub checks_image: Option<String>,
     /// Saved `--json` reports of several landscapes: print their union, without a stack. A
-    /// check is covered when one landscape has a clean host where the check applies.
+    /// check is covered when one landscape has a clean host where the check applies. Every
+    /// report must have the checks of the catalog (`--checks` or `--checks-image`).
     #[arg(long, num_args = 1..)]
     pub merge: Vec<PathBuf>,
     /// The checks that may apply to no host (one run) or no landscape (`--merge`), each with
@@ -123,6 +124,9 @@ pub struct Report {
     /// The name of the scenario of the stack.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landscape: Option<String>,
+    /// The ids of the catalog of the run, in catalog order.
+    #[serde(default)]
+    pub catalog: Vec<String>,
     pub rows: Vec<Row>,
     pub checks: usize,
     /// Checks with zero gathering errors and zero facts without value on at least one host.
@@ -593,7 +597,16 @@ impl Union {
 
 /// The union of the reports of several landscapes. Each report needs the environments of
 /// its hosts (a stack with a Trento server).
-pub fn union(reports: &[Report], allowed: &BTreeSet<String>) -> Result<Union> {
+pub fn union(reports: &[Report], catalog: &[String], allowed: &BTreeSet<String>) -> Result<Union> {
+    let want: BTreeSet<&str> = catalog.iter().map(String::as_str).collect();
+    let unknown: Vec<&String> = allowed
+        .iter()
+        .filter(|id| !want.contains(id.as_str()))
+        .collect();
+    ensure!(
+        unknown.is_empty(),
+        "the allowlist names checks that are not in the catalog: {unknown:?}"
+    );
     let mut checks: BTreeMap<String, UnionRow> = BTreeMap::new();
     let mut landscapes = Vec::new();
     for (i, report) in reports.iter().enumerate() {
@@ -607,6 +620,22 @@ pub fn union(reports: &[Report], allowed: &BTreeSet<String>) -> Result<Union> {
             "{landscape}: hosts without envs, so the report cannot say where checks apply: {}",
             report.missing_envs.join("; ")
         );
+        // The catalog that the report names, and the checks of its rows: both must be the
+        // catalog of the merge.
+        let rows: BTreeSet<&str> = report.rows.iter().map(|r| r.check.as_str()).collect();
+        let named: BTreeSet<&str> = report.catalog.iter().map(String::as_str).collect();
+        for (what, have) in [("rows", &rows), ("catalog", &named)] {
+            if what == "catalog" && named.is_empty() {
+                continue;
+            }
+            let missing: Vec<&&str> = want.difference(have).collect();
+            let extra: Vec<&&str> = have.difference(&want).collect();
+            ensure!(
+                missing.is_empty() && extra.is_empty(),
+                "{landscape}: the {what} of the report differ from the catalog of the merge \
+                 (missing {missing:?}, not in the catalog {extra:?})"
+            );
+        }
         for row in &report.rows {
             let applies = row.applies.with_context(|| {
                 format!(
@@ -818,6 +847,7 @@ pub fn matrix_where(
     }
     Ok(Report {
         landscape: None,
+        catalog: checks.iter().map(|c| c.id.clone()).collect(),
         rows,
         checks: checks.len(),
         covered: checks.len() - uncovered.len() - not_applicable.len(),
@@ -984,8 +1014,13 @@ pub fn scratch_dir() -> Result<tempfile::TempDir> {
         .context("creating a temporary folder")
 }
 
-/// The union of saved reports.
-fn merge(paths: &[PathBuf], allowed: &BTreeSet<String>, json: bool) -> Result<i32> {
+/// The union of saved reports, against the catalog.
+fn merge(
+    paths: &[PathBuf],
+    catalog: &[String],
+    allowed: &BTreeSet<String>,
+    json: bool,
+) -> Result<i32> {
     let reports = paths
         .iter()
         .map(|path| {
@@ -995,7 +1030,7 @@ fn merge(paths: &[PathBuf], allowed: &BTreeSet<String>, json: bool) -> Result<i3
                 .with_context(|| format!("{} is not a coverage report", path.display()))
         })
         .collect::<Result<Vec<_>>>()?;
-    let all = union(&reports, allowed)?;
+    let all = union(&reports, catalog, allowed)?;
     if json {
         print_json(&all)?;
     } else {
@@ -1036,9 +1071,6 @@ async fn web_envs(info: &crate::stack::StackInfo) -> Result<Option<BTreeMap<Stri
 
 async fn coverage(args: CoverageArgs) -> Result<i32> {
     let allowed = load_allowlist(&args.allow_not_applicable)?.ids();
-    if !args.merge.is_empty() {
-        return merge(&args.merge, &allowed, args.json);
-    }
     let mut scratch = None;
     let checks_dir = match (&args.checks, &args.checks_image) {
         (Some(dir), _) => dir.clone(),
@@ -1050,6 +1082,10 @@ async fn coverage(args: CoverageArgs) -> Result<i32> {
         (None, None) => bail!("pass --checks <dir> or --checks-image <image>"),
     };
     let checks = load_catalog(&checks_dir)?;
+    if !args.merge.is_empty() {
+        let ids: Vec<String> = checks.iter().map(|c| c.id.clone()).collect();
+        return merge(&args.merge, &ids, &allowed, args.json);
+    }
     let stack = StackDir::open(&args.project.project)?;
     let info = stack.read_info()?;
     let controller = stack.controller()?;

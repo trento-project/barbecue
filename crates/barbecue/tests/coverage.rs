@@ -720,7 +720,12 @@ fn the_union_covers_a_check_clean_on_one_landscape_where_it_applies() {
             ("DDD444", "vmangi01", false, 0),
         ],
     );
-    let all = union(&[aws, angi], &BTreeSet::new()).unwrap();
+    let all = union(
+        &[aws, angi],
+        &ids(&["AAA111", "BBB222", "CCC333", "DDD444"]),
+        &BTreeSet::new(),
+    )
+    .unwrap();
     let rows: Vec<(&str, Vec<&str>, Vec<&str>)> = all
         .checks
         .iter()
@@ -763,7 +768,7 @@ fn the_union_covers_a_check_clean_on_one_landscape_where_it_applies() {
     // A report without envs cannot say where a check applies.
     let mut blind = report("x", &[("AAA111", "h", true, 0)]);
     blind.rows[0].applies = None;
-    assert!(union(&[blind], &BTreeSet::new()).is_err());
+    assert!(union(&[blind], &ids(&["AAA111"]), &BTreeSet::new()).is_err());
 }
 
 /// `barbecue coverage --merge <report.json>...` prints the union of saved `--json` reports
@@ -771,8 +776,17 @@ fn the_union_covers_a_check_clean_on_one_landscape_where_it_applies() {
 #[test]
 fn the_cli_merges_saved_reports() {
     let dir = tempfile::tempdir().unwrap();
-    let aws = report("aws-landscape", &[("AAA111", "vmhdb01", true, 1)]);
-    let angi = report("hana-scale-up-angi", &[("AAA111", "vmangi01", true, 0)]);
+    let aws = report(
+        "aws-landscape",
+        &[("33B87B", "vmnw01", true, 1), ("3AA324", "vmnw01", true, 0)],
+    );
+    let angi = report(
+        "hana-scale-up-angi",
+        &[
+            ("33B87B", "vmangi01", true, 0),
+            ("3AA324", "vmangi01", false, 0),
+        ],
+    );
     let paths: Vec<std::path::PathBuf> = [("aws.json", &aws), ("angi.json", &angi)]
         .iter()
         .map(|(name, r)| {
@@ -787,7 +801,9 @@ fn the_cli_merges_saved_reports() {
         let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_barbecue"));
         cmd.arg("coverage")
             .arg("--allow-not-applicable")
-            .arg(&allow);
+            .arg(&allow)
+            .arg("--checks")
+            .arg(fixtures());
         cmd.arg("--merge").args(files);
         if json {
             cmd.arg("--json");
@@ -798,10 +814,15 @@ fn the_cli_merges_saved_reports() {
     let text = String::from_utf8_lossy(&both.stdout);
     assert_eq!(both.status.code(), Some(0), "{text}");
     assert!(text.contains("hana-scale-up-angi/vmangi01"), "{text}");
+    // A report of another catalog is a setup error.
+    let other = report("other", &[("33B87B", "h", true, 0)]);
+    let other_path = dir.path().join("other.json");
+    std::fs::write(&other_path, serde_json::to_string(&other).unwrap()).unwrap();
+    assert_eq!(run(&[&paths[0], &other_path], false).status.code(), Some(2));
     let json = run(&[&paths[0]], true);
     assert_eq!(json.status.code(), Some(1));
     let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
-    assert_eq!(value["uncovered"], json!(["AAA111"]));
+    assert_eq!(value["uncovered"], json!(["33B87B"]));
     // A file that is not a report is a setup error.
     std::fs::write(dir.path().join("bad.json"), "{}").unwrap();
     let bad = run(&[&dir.path().join("bad.json")], false);
@@ -883,22 +904,68 @@ fn the_union_checks_the_allowlist_both_ways() {
         ],
     );
     let none = BTreeSet::new();
-    let strict = union(std::slice::from_ref(&aws), &none).unwrap();
+    let two = ids(&["AAA111", "DDD444"]);
+    let strict = union(std::slice::from_ref(&aws), &two, &none).unwrap();
     assert_eq!(strict.unexpected_not_applicable, ["DDD444"]);
     assert_eq!(strict.exit_code(), 1);
     assert!(strict.summary().contains("DDD444"), "{}", strict.summary());
     let allowed = BTreeSet::from(["DDD444".to_string()]);
-    let ok = union(std::slice::from_ref(&aws), &allowed).unwrap();
+    let ok = union(std::slice::from_ref(&aws), &two, &allowed).unwrap();
     assert!(ok.unexpected_not_applicable.is_empty());
     assert_eq!(ok.exit_code(), 0, "{}", ok.summary());
     let stale = BTreeSet::from(["DDD444".to_string(), "AAA111".to_string()]);
-    let stale = union(std::slice::from_ref(&aws), &stale).unwrap();
+    let stale = union(std::slice::from_ref(&aws), &two, &stale).unwrap();
     assert_eq!(stale.stale_allowed, ["AAA111"]);
     assert_eq!(stale.exit_code(), 1);
     assert!(stale.summary().contains("AAA111"), "{}", stale.summary());
     // A report with hosts that had no envs cannot count.
     let mut half = aws;
     half.missing_envs = vec!["vmhdb02: no cluster env".into()];
-    let error = union(&[half], &allowed).unwrap_err();
+    let error = union(&[half], &two, &allowed).unwrap_err();
     assert!(format!("{error:#}").contains("vmhdb02"), "{error:#}");
+}
+
+fn ids(list: &[&str]) -> Vec<String> {
+    list.iter().map(ToString::to_string).collect()
+}
+
+/// The union needs the catalog: every report must carry exactly its checks, so a report of
+/// another catalog, or one that lost checks, is refused, and a check that no report has
+/// cannot go unnoticed.
+#[test]
+fn the_union_checks_the_reports_against_the_catalog() {
+    let full = report(
+        "aws-landscape",
+        &[
+            ("AAA111", "vmhdb01", true, 0),
+            ("BBB222", "vmhdb01", true, 0),
+        ],
+    );
+    let catalog = ids(&["AAA111", "BBB222"]);
+    let none = BTreeSet::new();
+    let all = union(std::slice::from_ref(&full), &catalog, &none).unwrap();
+    assert_eq!(all.covered, ["AAA111", "BBB222"]);
+    // The catalog has a check that the report lacks.
+    let bigger = ids(&["AAA111", "BBB222", "CCC333"]);
+    let error = union(std::slice::from_ref(&full), &bigger, &none).unwrap_err();
+    assert!(format!("{error:#}").contains("CCC333"), "{error:#}");
+    // The report has a check that the catalog lacks.
+    let smaller = ids(&["AAA111"]);
+    let error = union(std::slice::from_ref(&full), &smaller, &none).unwrap_err();
+    assert!(format!("{error:#}").contains("BBB222"), "{error:#}");
+    // The catalog that the report names wins over its rows.
+    let mut named = full;
+    named.catalog = ids(&["AAA111", "BBB222", "CCC333"]);
+    assert!(union(&[named], &catalog, &none).is_err());
+}
+
+/// A run records its catalog, so `--merge` can compare it.
+#[test]
+fn a_report_names_its_catalog() {
+    let checks = [
+        check("BBB222", &[("b", "sysctl@v1", None)]),
+        check("AAA111", &[("a", "sysctl@v1", None)]),
+    ];
+    let report = matrix(&checks, &hosts(), &Fake::default()).unwrap();
+    assert_eq!(report.catalog, ["BBB222", "AAA111"]);
 }

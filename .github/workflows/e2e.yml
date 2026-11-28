@@ -329,13 +329,14 @@ jobs:
           chmod +x handoff/barbecue
           echo "$PWD/handoff" >> "$GITHUB_PATH"
 
-      # Coverage runs the agent's own fact gathering inside the host containers. It needs
-      # the controller and the hosts, not the Trento server.
-      - name: Start the landscape in collector mode
+      # Coverage runs the agent's own fact gathering inside the host containers. It reads
+      # from the Trento server where each check applies (the env web gives wanda), which the
+      # coverage-gate job needs.
+      - name: Start the landscape with Trento Server 3.2.0
         env:
           SCENARIO: ${{ matrix.landscape.scenario }}
         run: |
-          barbecue up --project "$PROJECT" --collector \
+          barbecue up --project "$PROJECT" --with-server \
             --scenario "$SCENARIO" --templates templates
 
       - name: Check that the stack runs natively
@@ -370,3 +371,48 @@ jobs:
       - name: Stop the stack
         if: always()
         run: barbecue down --project "$PROJECT" --volumes || true
+
+  # The gate over every landscape: a check of the catalog is covered when one landscape has a
+  # clean host where it applies. A check that applies to no landscape fails the gate unless
+  # scenarios/coverage-not-applicable.yaml names it with its reason. Any exit but 0 fails.
+  coverage-gate:
+    name: Coverage gate
+    needs: [plan, images, coverage]
+    if: ${{ !cancelled() && contains(needs.plan.outputs.suites, ',coverage,') && needs.plan.outputs.coverage != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the images and the CLI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: handoff
+          path: handoff
+
+      - name: Download the coverage reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+          path: reports
+
+      - name: Merge the coverage of every landscape
+        run: |
+          chmod +x handoff/barbecue
+          mkdir -p gate
+          # The table and the summary for people first, then the JSON run decides.
+          handoff/barbecue coverage --checks-image "$CHECKS_IMAGE" \
+            --merge reports/coverage-*.json > gate/coverage.txt || true
+          tail -n 1 gate/coverage.txt
+          handoff/barbecue coverage --checks-image "$CHECKS_IMAGE" \
+            --merge reports/coverage-*.json --json > gate/coverage.json
+
+      - name: Upload the union
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-gate
+          path: gate
+          if-no-files-found: ignore
