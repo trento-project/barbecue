@@ -5,5 +5,6 @@
 //! share it.
 
 mod client;
+pub mod env;
 
 pub use client::{Deregistration, OperationTarget, Trento};
