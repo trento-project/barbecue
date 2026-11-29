@@ -40,6 +40,8 @@ const ACTIONS: &str = r#"
 a-not-tuned:
   - unset: { path: "hosts[name=a].agent.running" }
   - set: { path: "hosts[name=a].saptune.status.tuning", value: not-tuned }
+retune-a:
+  - set: { path: "hosts[name=a].saptune.status.tuning", value: retuned }
 "#;
 
 const CATALOG: &str = r#"
@@ -401,4 +403,51 @@ async fn an_entry_without_a_running_host_does_not_wait() {
         .await;
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     assert!(took < Duration::from_secs(4), "{took:?}");
+}
+
+/// `act` waits for web as photofinish does: it returns once web lists host a, the host that
+/// the action changes, with a passing heartbeat.
+#[tokio::test(flavor = "multi_thread")]
+async fn act_waits_for_web() {
+    let stack = Stack::start(true).await;
+    let id = stack.agent_id("a").await;
+    let web = stack.web.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        web.lock().unwrap().push((id, "passing".into()));
+    });
+    let (output, took) = stack
+        .barbecue(&["act", "--discovery-period=0s", "retune-a"])
+        .await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(took >= Duration::from_millis(1500), "{took:?}");
+
+    // Web never shows host a: exit 2 at the bound, and the message names the host.
+    let stack = Stack::start(true).await;
+    let (output, _) = stack
+        .barbecue(&["act", "--discovery-period=0s", "--wait=2s", "retune-a"])
+        .await;
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("a (not registered)"),
+        "{}",
+        text(&output)
+    );
+
+    // --no-wait does not look at web.
+    let (output, _) = stack.barbecue(&["act", "--no-wait", "retune-a"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+}
+
+/// An action that the scenario does not have is a refusal: exit 1, nothing changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unknown_action_exits_1() {
+    let stack = Stack::start(false).await;
+    let (output, _) = stack.barbecue(&["act", "no-such-action"]).await;
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("no-such-action"),
+        "{}",
+        text(&output)
+    );
 }
