@@ -153,6 +153,13 @@ jobs:
             --build-arg "CARGO_TARGET_CACHE=barbecue-target-amd64-${PROJECT}" \
             -t "barbecue/controller:local-${PROJECT}" .
 
+      # The runs below mount templates/ over /templates, so they never read the copy in the
+      # image, which a stack with prebuilt images and no template folder uses.
+      - name: Check the templates in the controller image
+        run: |
+          docker run --rm --user nobody --entrypoint cat \
+            "barbecue/controller:local-${PROJECT}" /templates/baselines/hana-scale-up.yaml > /dev/null
+
       - name: Save the images and the CLI
         run: |
           mkdir -p handoff

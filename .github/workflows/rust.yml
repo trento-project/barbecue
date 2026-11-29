@@ -16,6 +16,8 @@ on:
       - ".github/workflows/rust.yml"
       # tests/release_workflow.rs holds it to the names in the CLI.
       - ".github/workflows/release.yml"
+      # tests/e2e_workflow.rs holds its smoke step to the templates.
+      - ".github/workflows/e2e.yml"
   workflow_dispatch:
 
 permissions:
