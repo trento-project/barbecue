@@ -119,7 +119,6 @@ fn ids_match_the_barbecue_side_of_ids_yaml() {
 }
 
 #[test]
-#[ignore = "needs B2 include"]
 fn ids_of_an_include_fleet_cover_every_base() {
     let bases = ["hana-scale-up-angi", "healthy-27-node-SAP-cluster"];
     let root = tempfile::tempdir().unwrap();
