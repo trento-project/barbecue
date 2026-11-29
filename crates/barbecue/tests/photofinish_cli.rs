@@ -537,3 +537,32 @@ async fn a_fleet_reset_keeps_a_stopped_agent_stopped() {
     assert!(a["saptune"]["status"].get("extra").is_none(), "{a}");
     assert!(running(&model, "b"));
 }
+
+/// The exit codes of `agent`: an unknown host is a refusal (1, nothing changes), a controller
+/// that is down is a failure (2).
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_exit_codes_follow_the_contract() {
+    let stack = Stack::start().await;
+    let before = stack.model().await;
+    let output = barbecue(&stack, &["agent", "start", "nobody"]).await;
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert_eq!(stack.model().await, before);
+
+    // The same stack folder with a controller address that nobody listens on.
+    let state = StackDir::new(&stack.workdir.path().join(".barbecue"), "down").unwrap();
+    write_private(&state.path(secrets::CONTROLLER_TOKEN), TOKEN.as_bytes()).unwrap();
+    let scenario = stack.workdir.path().join("scenarios/photofinish/land");
+    let info = StackInfo {
+        controller_url: "http://127.0.0.1:1".into(),
+        collector: true,
+        ..StackInfo::new(
+            &state,
+            scenario,
+            Ports::default(),
+            DEFAULT_SUBNET.parse().unwrap(),
+        )
+    };
+    state.write_info(&info).unwrap();
+    let output = barbecue(&stack, &["agent", "stop", "--project", "down", "a"]).await;
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+}

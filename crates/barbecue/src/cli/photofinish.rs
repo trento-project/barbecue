@@ -26,21 +26,21 @@
 //! tests stop heartbeats before they load entries. A restore entry (`*-restore`) starts it again, and an entry starts a paused host
 //! (demo) that it adds.
 
+use super::wait::{self, seconds};
 use super::{ProjectArg, print_json, progress};
 use crate::controller;
 use crate::import::photofinish::{CATALOG, Catalog};
 use crate::spec::model::parse_duration;
-use crate::stack::{ControllerClient, StackDir, StackInfo};
+use crate::stack::StackDir;
 use anyhow::{Context, Result, bail};
-use barbecue_core::agent;
-use barbecue_core::api::{CollectedPayload, Identities};
+use barbecue_core::api::Identities;
 use barbecue_core::model::{Patch, Scenario};
 use clap::Args;
 use serde_json::Value;
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Args, Debug)]
 pub struct PhotofinishArgs {
@@ -75,19 +75,6 @@ pub struct PhotofinishArgs {
     /// the discovery types of the regions of the entry.
     #[arg(long, hide = true)]
     pub discovery_period: Option<String>,
-}
-
-/// What the wait adds to one discovery period: the agent sends after its discovery, and web
-/// takes the payload in.
-const MARGIN: Duration = Duration::from_secs(2);
-
-/// `2s`, or `1.5s`.
-fn seconds(d: Duration) -> String {
-    if d.subsec_millis() == 0 {
-        format!("{}s", d.as_secs())
-    } else {
-        format!("{:.1}s", d.as_secs_f64())
-    }
 }
 
 /// The default bound of `--wait`: web's e2e tests give `loadScenario` 60 s.
@@ -191,16 +178,17 @@ pub async fn run(args: PhotofinishArgs) -> Result<()> {
     if let Some(bound) = bound {
         let regions = &catalog.entries[&entry].regions;
         let period = period_of(args.discovery_period.as_deref(), regions)?;
-        let waited = wait_for_entry(
+        let waited = wait::wait_with(
             &info,
             &client,
-            &entry,
+            &format!("photofinish {entry}"),
             regions,
             state.generation,
             bound,
             period,
         )
-        .await?;
+        .await?
+        .waited;
         match waited {
             Some(waited) => progress(format!("web shows {entry} after {}", seconds(waited))),
             None => progress(format!(
@@ -230,198 +218,11 @@ pub async fn run(args: PhotofinishArgs) -> Result<()> {
     Ok(())
 }
 
-/// The longest discovery period of the regions: `cluster:<name>` is the cluster discovery,
-/// `<host>:<type>` that type, and `<host>:*` every payload of the host. A type that no
-/// discovery sends gets the longest period.
-fn entry_period(regions: &[String]) -> Duration {
-    let longest = agent::longest_discovery_period();
-    regions
-        .iter()
-        .map(|region| match region.split_once(':') {
-            Some(("cluster", _)) => {
-                agent::discovery_period("ha_cluster_discovery").unwrap_or(longest)
-            }
-            Some((_, kind)) if kind != "*" => agent::discovery_period(kind).unwrap_or(longest),
-            _ => longest,
-        })
-        .max()
-        .unwrap_or(longest)
-}
-
 /// The discovery period to wait for: `--discovery-period`, or the one of the entry.
 fn period_of(given: Option<&str>, regions: &[String]) -> Result<Duration> {
     match given {
         Some(text) => parse_duration(text).context("--discovery-period"),
-        None => Ok(entry_period(regions)),
-    }
-}
-
-/// The hosts of `regions` and the discovery types of each: `<host>:<type>` is that type,
-/// `<host>:*` the host discovery, `cluster:<name>` the cluster discovery of its nodes. Paused
-/// hosts are left out: their agents send nothing.
-fn wanted(regions: &[String], model: &Value) -> BTreeMap<String, BTreeSet<String>> {
-    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for region in regions {
-        let Some((left, right)) = region.split_once(':') else {
-            continue;
-        };
-        if left == "cluster" {
-            let nodes = model
-                .get("clusters")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .find(|c| c.get("name").and_then(Value::as_str) == Some(right))
-                .and_then(|c| c.get("nodes"))
-                .and_then(Value::as_array);
-            for node in nodes.into_iter().flatten().filter_map(Value::as_str) {
-                out.entry(node.to_string())
-                    .or_default()
-                    .insert("ha_cluster_discovery".into());
-            }
-        } else {
-            let kind = if right == "*" {
-                "host_discovery"
-            } else {
-                right
-            };
-            out.entry(left.to_string()).or_default().insert(kind.into());
-        }
-    }
-    let paused = barbecue_core::agent::paused_hosts(model);
-    out.retain(|host, _| !paused.contains(host));
-    out
-}
-
-/// Waits until the hosts of the regions show the entry, at most `bound`, and returns how long
-/// it took, or `None` when no host of the entry has a running agent. See the module docs.
-async fn wait_for_entry(
-    info: &StackInfo,
-    client: &ControllerClient,
-    entry: &str,
-    regions: &[String],
-    generation: u64,
-    bound: Duration,
-    period: Duration,
-) -> Result<Option<Duration>> {
-    let start = Instant::now();
-    let deadline = start + bound;
-    let late =
-        |what: String| anyhow::anyhow!("photofinish {entry}: after {}, {what}", seconds(bound));
-    let model = client.state().await?.model;
-    let wanted = wanted(regions, &model);
-    // A paused or stopped agent sends nothing, so web cannot show the entry on its host.
-    if wanted.is_empty() {
-        return Ok(None);
-    }
-    // The hosts apply the files of the action.
-    let hosts = loop {
-        let hosts = client.hosts().await?;
-        let behind: Vec<&str> = hosts
-            .iter()
-            .filter(|h| wanted.contains_key(&h.name))
-            .filter(|h| h.synced_generation.is_none_or(|g| g < generation))
-            .map(|h| h.name.as_str())
-            .collect();
-        if behind.is_empty() {
-            break hosts;
-        }
-        if Instant::now() >= deadline {
-            return Err(late(format!(
-                "{} did not apply generation {generation} of the controller",
-                behind.join(", ")
-            )));
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    };
-    if info.collector {
-        wait_for_payloads(client, &wanted, deadline, &late).await?;
-        return Ok(Some(start.elapsed()));
-    }
-    // The agents discover every period: one period and the margin after the files, each
-    // host has sent what they say.
-    let window = period + MARGIN;
-    let fresh = Instant::now() + window;
-    tokio::time::sleep_until(fresh.min(deadline).into()).await;
-    let trento = info.trento().await?;
-    let ids: BTreeMap<&str, &str> = hosts
-        .iter()
-        .map(|h| (h.name.as_str(), h.agent_id.as_str()))
-        .collect();
-    loop {
-        let listed = trento.hosts().await?;
-        let mut missing = Vec::new();
-        for host in wanted.keys() {
-            let id = ids.get(host.as_str()).copied().unwrap_or_default();
-            let heartbeat = listed
-                .iter()
-                .find(|h| h.get("id").and_then(Value::as_str) == Some(id))
-                .map(|h| {
-                    h.get("heartbeat")
-                        .and_then(Value::as_str)
-                        .unwrap_or("unknown")
-                });
-            match heartbeat {
-                Some("passing") => {}
-                Some(other) => missing.push(format!("{host} ({other})")),
-                None => missing.push(format!("{host} (not registered)")),
-            }
-        }
-        if missing.is_empty() && Instant::now() >= fresh {
-            return Ok(Some(start.elapsed()));
-        }
-        if Instant::now() >= deadline {
-            if missing.is_empty() {
-                // Every host passes, but its agent may not have sent the entry yet.
-                return Err(late(format!(
-                    "web shows these hosts with a passing heartbeat, but they did not have one \
-                     discovery period plus {} ({}) to send the entry: {}",
-                    seconds(MARGIN),
-                    seconds(window),
-                    wanted.keys().cloned().collect::<Vec<_>>().join(", ")
-                )));
-            }
-            return Err(late(format!(
-                "web does not show these hosts with a passing heartbeat: {}",
-                missing.join(", ")
-            )));
-        }
-        tokio::time::sleep(Duration::from_millis(1000)).await;
-    }
-}
-
-/// On a collector stack: waits until the controller holds a newer payload of each wanted host
-/// and discovery type than when the hosts applied the files.
-async fn wait_for_payloads(
-    client: &ControllerClient,
-    wanted: &BTreeMap<String, BTreeSet<String>>,
-    deadline: Instant,
-    late: &dyn Fn(String) -> anyhow::Error,
-) -> Result<()> {
-    let count = |collected: &[CollectedPayload], host: &str, kind: &str| {
-        collected
-            .iter()
-            .find(|c| c.host.as_deref() == Some(host) && c.discovery_type == kind)
-            .map_or(0, |c| c.count)
-    };
-    let before = client.collected().await?;
-    loop {
-        let now = client.collected().await?;
-        let mut missing = Vec::new();
-        for (host, kinds) in wanted {
-            for kind in kinds {
-                if count(&now, host, kind) <= count(&before, host, kind) {
-                    missing.push(format!("{host} {kind}"));
-                }
-            }
-        }
-        if missing.is_empty() {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            return Err(late(format!("no new payload from {}", missing.join(", "))));
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        None => Ok(wait::entry_period(regions)),
     }
 }
 
@@ -519,63 +320,9 @@ mod tests {
     }
 
     #[test]
-    fn the_wait_of_an_entry_is_the_longest_discovery_period_of_its_regions() {
-        let secs = Duration::from_secs;
-        assert_eq!(entry_period(&regions(&["a:saptune_discovery"])), secs(10));
-        assert_eq!(entry_period(&regions(&["cluster:k"])), secs(10));
-        assert_eq!(
-            entry_period(&regions(&[
-                "a:saptune_discovery",
-                "b:subscription_discovery"
-            ])),
-            secs(20)
-        );
-        // Every payload of the host, its subscriptions too.
-        assert_eq!(entry_period(&regions(&["a:*"])), secs(20));
-        // A type that no discovery of agent 3.2.0 sends: the longest period.
-        assert_eq!(entry_period(&regions(&["a:other_discovery"])), secs(20));
-    }
-
-    #[test]
     fn the_discovery_period_flag_overrides_the_period_of_the_entry() {
         let all = regions(&["a:*"]);
         assert_eq!(period_of(Some("0s"), &all).unwrap(), Duration::ZERO);
         assert_eq!(period_of(None, &all).unwrap(), Duration::from_secs(20));
-    }
-
-    #[test]
-    fn the_regions_name_the_hosts_and_types_to_wait_for() {
-        let model = serde_json::json!({
-            "hosts": [{"name": "a"}, {"name": "b"}, {"name": "c", "agent": {"running": false}}],
-            "clusters": [{"name": "k", "nodes": ["a", "b"]}]
-        });
-        let regions: Vec<String> = ["a:saptune_discovery", "b:*", "cluster:k", "c:*"]
-            .iter()
-            .map(|r| r.to_string())
-            .collect();
-        let got = wanted(&regions, &model);
-        let flat: Vec<(String, Vec<String>)> = got
-            .into_iter()
-            .map(|(h, k)| (h, k.into_iter().collect()))
-            .collect();
-        assert_eq!(
-            flat,
-            [
-                (
-                    "a".to_string(),
-                    vec![
-                        "ha_cluster_discovery".to_string(),
-                        "saptune_discovery".to_string()
-                    ]
-                ),
-                (
-                    "b".to_string(),
-                    vec![
-                        "ha_cluster_discovery".to_string(),
-                        "host_discovery".to_string()
-                    ]
-                ),
-            ]
-        );
     }
 }

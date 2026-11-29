@@ -12,6 +12,7 @@ pub mod agent;
 pub mod calls;
 pub mod coverage;
 pub mod down;
+pub mod exit;
 pub mod ids;
 pub mod import;
 pub mod photofinish;
@@ -20,6 +21,7 @@ pub mod status;
 pub mod test;
 pub mod trento;
 pub mod up;
+pub mod wait;
 
 use crate::stack::DEFAULT_PROJECT;
 use clap::Args;
