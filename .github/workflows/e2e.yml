@@ -224,6 +224,17 @@ jobs:
           barbecue calls --project "$PROJECT" --json > reports/calls.json || true
           barbecue calls --project "$PROJECT" --unmatched > reports/unmatched.txt || true
 
+      # The web and wanda logs tell why wanda stored no execution (for example
+      # no_checks_selected). The run is over here, and the stack still runs.
+      - name: Save the web and wanda logs
+        if: always()
+        run: |
+          mkdir -p reports
+          docker compose --project-name "barbecue-$PROJECT" logs --no-color --timestamps web \
+            > reports/web.log 2>&1 || true
+          docker compose --project-name "barbecue-$PROJECT" logs --no-color --timestamps wanda \
+            > reports/wanda.log 2>&1 || true
+
       - name: Upload the reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -359,6 +370,17 @@ jobs:
           mkdir -p reports
           barbecue calls --project "$PROJECT" --json > reports/calls.json || true
           barbecue calls --project "$PROJECT" --unmatched > reports/unmatched.txt || true
+
+      # The web and wanda logs tell why wanda stored no execution (for example
+      # no_checks_selected). The run is over here, and the stack still runs.
+      - name: Save the web and wanda logs
+        if: always()
+        run: |
+          mkdir -p reports
+          docker compose --project-name "barbecue-$PROJECT" logs --no-color --timestamps web \
+            > reports/web.log 2>&1 || true
+          docker compose --project-name "barbecue-$PROJECT" logs --no-color --timestamps wanda \
+            > reports/wanda.log 2>&1 || true
 
       - name: Upload the reports
         if: always()

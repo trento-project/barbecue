@@ -1176,6 +1176,57 @@ async fn a_node_that_never_joins_the_cluster_breaks_the_spec() {
     assert_eq!(mock.starts(), 0, "no execution on a part of the cluster");
 }
 
+const START_AND_RESULT: &str = "  - select_checks: { cluster: hana_cluster, checks: [156F64] }\n  - start_checks: { cluster: hana_cluster }\n";
+
+fn passing_execution() -> Value {
+    json!({
+        "execution_id": "exec-new", "status": "completed", "result": "passing",
+        "check_results": [{ "check_id": "156F64", "result": "passing" }]
+    })
+}
+
+/// CI run 46200737670. Web sends `ensa_version: unknown` for an ascs_ers cluster until the SAP
+/// system of its nodes is registered, and wanda then selects no check and stores no execution.
+/// start_checks waits until web knows the ENSA version.
+#[tokio::test]
+async fn start_checks_waits_until_web_knows_the_ensa_version_of_an_ascs_ers_cluster() {
+    let mock = Mock::start().await;
+    mock.set_app_instance_lag(3);
+    mock.set_execution_after_start(passing_execution());
+    let text = spec(
+        "Start waits for the SAP system",
+        TWO_HOSTS_UP,
+        START_AND_RESULT,
+        "  - check_result: { cluster: hana_cluster, check: 156F64, result: passing, within: 200ms, every: 20ms }\n",
+    );
+    let report = run_specs(&mock, &[&text]).await;
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    assert_eq!(mock.starts(), 1);
+    assert_eq!(
+        mock.starts_before_app_instances(),
+        0,
+        "no execution before web lists the SAP system"
+    );
+}
+
+#[tokio::test]
+async fn an_ascs_ers_cluster_without_its_sap_system_breaks_start_checks() {
+    let mock = Mock::start().await;
+    mock.set_app_instance_lag(u32::MAX);
+    let report = run_specs(&mock, &[&select_and_start("SAP system never registers")]).await;
+    assert_eq!(report.exit_code(), 2, "{report:#?}");
+    assert_eq!(report.specs[0].status, Status::Broken);
+    let message = first_problem(&report);
+    assert!(
+        message.contains("hana_cluster")
+            && message.contains("ensa_version")
+            && message.contains("unknown")
+            && message.contains("sap_systems"),
+        "{message}"
+    );
+    assert_eq!(mock.starts(), 0, "no execution that wanda would drop");
+}
+
 #[tokio::test]
 async fn a_scenario_the_stack_does_not_serve_tells_how_to_start_one() {
     let mock = Mock::start().await;
