@@ -1,0 +1,117 @@
+// SPDX-FileCopyrightText: SUSE LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The release workflow publishes what `barbecue up --images` pulls. Nothing runs the
+//! workflow before the first tag, so these tests hold it to the names in the CLI.
+
+use barbecue::stack::compose::AGENT_VERSION;
+use barbecue::stack::images::{CONTROLLER_REPOSITORY, FAKEHOST_REPOSITORY};
+use serde_json::{Value, json};
+use std::path::Path;
+
+fn workflow() -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/release.yml");
+    let text = std::fs::read_to_string(&path).expect("release.yml exists");
+    serde_yaml_ng::from_str(&text).expect("release.yml is YAML")
+}
+
+fn job<'a>(workflow: &'a Value, name: &str) -> &'a Value {
+    workflow
+        .pointer(&format!("/jobs/{name}"))
+        .unwrap_or_else(|| panic!("no job {name}"))
+}
+
+/// A `v*` tag publishes a release, `main` publishes images, and nothing else triggers it.
+#[test]
+fn only_tags_and_main_publish() {
+    let workflow = workflow();
+    assert_eq!(
+        workflow["on"],
+        json!({ "push": { "branches": ["main"], "tags": ["v*"] } })
+    );
+}
+
+/// The release job writes the release, the image job pushes and signs. No other job and
+/// no other scope gets write access.
+#[test]
+fn write_permissions_stay_with_the_jobs_that_publish() {
+    let workflow = workflow();
+    assert_eq!(workflow["permissions"], json!({}));
+    let jobs = workflow["jobs"].as_object().unwrap();
+    for (name, job) in jobs {
+        let permissions = &job["permissions"];
+        let expected = match name.as_str() {
+            "release" => json!({ "contents": "write" }),
+            "images" => json!({
+                "contents": "read",
+                "packages": "write",
+                "id-token": "write"
+            }),
+            _ => {
+                let scopes = permissions.as_object().cloned().unwrap_or_default();
+                assert!(
+                    scopes.values().all(|v| v == "read"),
+                    "job {name}: {permissions}"
+                );
+                continue;
+            }
+        };
+        assert_eq!(permissions, &expected, "job {name}");
+    }
+}
+
+/// Each image is published under the repository name and tag that `barbecue up --images`
+/// pulls, and the fake-host image installs the agent version its tag names.
+#[test]
+fn the_images_carry_the_names_the_cli_pulls() {
+    let workflow = workflow();
+    let entries = job(&workflow, "images")
+        .pointer("/strategy/matrix/include")
+        .and_then(Value::as_array)
+        .expect("the images job has a matrix of images");
+    let entry = |repository: &str| {
+        entries
+            .iter()
+            .find(|e| e["repository"] == repository)
+            .unwrap_or_else(|| panic!("no matrix entry for {repository}"))
+    };
+    assert_eq!(entries.len(), 2);
+
+    let fakehost = entry(FAKEHOST_REPOSITORY);
+    assert_eq!(fakehost["dockerfile"], "images/fakehost/Dockerfile");
+    assert_eq!(
+        fakehost["tag-suffix"],
+        Value::from(format!("-agent-{AGENT_VERSION}"))
+    );
+    let args: Vec<&str> = fakehost["build-args"]
+        .as_str()
+        .unwrap_or_default()
+        .lines()
+        .collect();
+    let agent_version = format!("AGENT_VERSION={AGENT_VERSION}");
+    assert_eq!(args, ["AGENT_SOURCE=rpm", agent_version.as_str()]);
+
+    let controller = entry(CONTROLLER_REPOSITORY);
+    assert_eq!(controller["dockerfile"], "images/controller/Dockerfile");
+    assert_eq!(controller["tag-suffix"], "");
+}
+
+/// The CLI reads its version and revision with `option_env!` (`barbecue::release`).
+#[test]
+fn the_cli_build_passes_the_version_and_revision() {
+    let workflow = workflow();
+    let steps = job(&workflow, "cli")["steps"]
+        .as_array()
+        .expect("the cli job has steps");
+    let build = steps
+        .iter()
+        .find(|s| {
+            s["run"]
+                .as_str()
+                .is_some_and(|run| run.contains("cargo build --release --locked -p barbecue"))
+        })
+        .expect("a step builds the CLI");
+    for name in ["BARBECUE_BUILD_VERSION", "BARBECUE_BUILD_REVISION"] {
+        assert!(build["env"].get(name).is_some(), "{name}: {build}");
+    }
+}
