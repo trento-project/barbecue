@@ -3,6 +3,7 @@
 
 //! `barbecue ids <scenario>`: the web IDs of a scenario, from the model alone. No stack.
 
+use barbecue_core::model::Scenario;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -82,6 +83,24 @@ fn ids_match_the_barbecue_side_of_ids_yaml() {
         let expected: Value =
             serde_yaml_ng::from_str(&fs::read_to_string(dir.join("ids.yaml")).unwrap()).unwrap();
         let got = ids_of(&dir);
+        // Every host of the scenario is listed, also those that ids.yaml omits.
+        let model = Scenario::load(&dir, &repo_root().join("templates"), None)
+            .unwrap()
+            .model;
+        let names: Vec<&str> = model["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            got["hosts"].as_object().unwrap().len(),
+            names.len(),
+            "{shown}"
+        );
+        for name in names {
+            assert!(got["hosts"][name].is_string(), "{shown}: host {name}");
+        }
         for (section, key, field, output) in [
             ("hosts", "name", "id", "hosts"),
             ("clusters", "name", "web_id", "clusters"),

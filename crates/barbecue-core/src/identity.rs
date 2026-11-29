@@ -118,6 +118,26 @@ pub struct WebIds {
     pub sap_systems: std::collections::BTreeMap<String, String>,
 }
 
+/// Adds `key -> id` to `map`. The same ID again is fine (several hosts of one system); another
+/// ID for a key that is there is an error that names the map, the key and both IDs.
+fn put(
+    map: &mut std::collections::BTreeMap<String, String>,
+    what: &str,
+    key: &str,
+    id: String,
+) -> anyhow::Result<()> {
+    match map.get(key) {
+        Some(known) if *known != id => {
+            anyhow::bail!("{what}: {key} is {known} and {id}: the scenario defines it twice")
+        }
+        Some(_) => {}
+        None => {
+            map.insert(key.to_string(), id);
+        }
+    }
+    Ok(())
+}
+
 fn str_at<'a>(value: &'a serde_json::Value, key: &str) -> &'a str {
     value
         .get(key)
@@ -211,7 +231,8 @@ fn resolve_db_host(hosts: &[serde_json::Value], db_host: &str) -> Option<String>
 /// - SAP system: its tenant, `dbs/hdb/dbname` of the profile, below the web ID of the database
 ///   that web finds by address (`SAPDBHOST`) and tenant.
 ///
-/// An application whose database is not in the model has no SAP system ID.
+/// An application whose database is not in the model has no SAP system ID. A name that two
+/// hosts, clusters, databases or SAP systems share with different IDs is an error.
 pub fn web_ids(model: &serde_json::Value) -> anyhow::Result<WebIds> {
     use anyhow::Context;
     let hosts: Vec<serde_json::Value> = model
@@ -221,25 +242,22 @@ pub fn web_ids(model: &serde_json::Value) -> anyhow::Result<WebIds> {
         .unwrap_or_default();
     let mut ids = WebIds::default();
     for host in &hosts {
-        ids.hosts
-            .entry(str_at(host, "name").to_string())
-            .or_insert_with(|| crate::agent::agent_id_of(host));
+        let id = crate::agent::agent_id_of(host);
+        put(&mut ids.hosts, "hosts", str_at(host, "name"), id)?;
     }
     let clusters = model.get("clusters").and_then(|c| c.as_array());
     for cluster in clusters.into_iter().flatten() {
         let name = str_at(cluster, "name");
         let key = hex::decode(str_at(cluster, "authkey_hex"))
             .with_context(|| format!("cluster {name}: authkey_hex is not hex"))?;
-        ids.clusters
-            .entry(name.to_string())
-            .or_insert_with(|| web_cluster_id(&key));
+        put(&mut ids.clusters, "clusters", name, web_cluster_id(&key))?;
     }
     // Databases: (sid, web id, tenants, addresses of the host).
     let mut databases = Vec::new();
     for host in &hosts {
         for (sid, landscape, tenants) in host_databases(host) {
             let web = web_id(&cluster_id(landscape.as_bytes()));
-            ids.databases.entry(sid).or_insert_with(|| web.clone());
+            put(&mut ids.databases, "databases", &sid, web.clone())?;
             databases.push((web, tenants, host_addresses(host)));
         }
     }
@@ -264,9 +282,12 @@ pub fn web_ids(model: &serde_json::Value) -> anyhow::Result<WebIds> {
             if let Some((web, _, _)) = database
                 && let Some(id) = web_sap_system_id(web, &tenant)
             {
-                ids.sap_systems
-                    .entry(str_at(system, "sid").to_string())
-                    .or_insert(id);
+                put(
+                    &mut ids.sap_systems,
+                    "sap_systems",
+                    str_at(system, "sid"),
+                    id,
+                )?;
             }
         }
     }
