@@ -2,6 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `barbecue act <action>`: apply a named action of the scenario.
+//!
+//! A refusal (exit 1) changes nothing: an unknown action (404) and an action whose patches
+//! fail to apply (400, the controller applies them all or none). Any other error exits 2.
+//!
+//! `--wait` waits for the immediate part of the action only. The hosts to wait for come from
+//! the difference between the model read just before the action and the model that the action
+//! returns, so a change from another command between the two can widen or narrow them. A
+//! deferred effect (`after:`) may fire later or never within the bound, so it is not waited
+//! for: the output says how many deferred effects are pending.
 
 use super::exit::Refusal;
 use super::wait::{self, seconds};
@@ -29,7 +38,10 @@ pub struct ActArgs {
     #[arg(long)]
     pub json: bool,
     /// Wait until web shows the change on the hosts that it touches, at most this long
-    /// (default 50s). Without a Trento server, until the controller holds new payloads.
+    /// (default 50s). Without a Trento server, until the controller holds new payloads. It
+    /// waits for the immediate part of the action only, not for deferred effects, and a
+    /// change from another command between the two reads of the model can widen or narrow the
+    /// hosts it waits for.
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = DEFAULT_WAIT, value_name = "TIMEOUT")]
     pub wait: Option<String>,
     /// Do not wait.
@@ -109,7 +121,12 @@ pub async fn run(args: ActArgs) -> Result<()> {
     let before = client.state().await?.model;
     let state = match client.action(&args.action).await {
         Ok(state) => state,
-        Err(e) if http_status(&e) == Some(StatusCode::NOT_FOUND) => {
+        Err(e)
+            if matches!(
+                http_status(&e),
+                Some(StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST)
+            ) =>
+        {
             return Err(Refusal(format!("{e:#}")).into());
         }
         Err(e) => return Err(e),
@@ -148,15 +165,22 @@ pub async fn run(args: ActArgs) -> Result<()> {
             )),
         }
     }
+    let pending = state.pending.len();
     if args.json {
         return print_json(&json!({
             "action": args.action,
             "scenario": state.scenario,
             "generation": state.generation,
+            "pending": pending,
         }));
     }
+    let deferred = if pending > 0 {
+        format!("; {pending} deferred effects pending")
+    } else {
+        String::new()
+    };
     println!(
-        "Applied {} to {}: generation {}.",
+        "Applied {} to {}: generation {}{deferred}.",
         args.action, state.scenario, state.generation
     );
     Ok(())

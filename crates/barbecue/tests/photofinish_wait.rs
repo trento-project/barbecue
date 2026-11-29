@@ -42,6 +42,19 @@ a-not-tuned:
   - set: { path: "hosts[name=a].saptune.status.tuning", value: not-tuned }
 retune-a:
   - set: { path: "hosts[name=a].saptune.status.tuning", value: retuned }
+broken:
+  - set: { path: "hosts[name=a].saptune.status.tuning", value: half-applied }
+  - remove: { path: "hosts[name=a].saptune.status.nothing" }
+tune-later:
+  use: tune-then-later
+  with: { host: a }
+"#;
+
+const LIBRARY: &str = r#"
+tune-then-later:
+  - set: { path: "hosts[name={{ params.host }}].saptune.status.tuning", value: now }
+  - set: { path: "hosts[name={{ params.host }}].saptune.status.tuning", value: later }
+    after: { seconds: 3600 }
 "#;
 
 const CATALOG: &str = r#"
@@ -106,7 +119,8 @@ impl Stack {
         fs::write(scenario.join("actions.yaml"), ACTIONS).unwrap();
         fs::write(root.join("photofinish.yaml"), CATALOG).unwrap();
         let templates = workdir.path().join("templates");
-        fs::create_dir_all(&templates).unwrap();
+        fs::create_dir_all(templates.join("actions/library")).unwrap();
+        fs::write(templates.join("actions/library/test.yaml"), LIBRARY).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let config = Config {
@@ -196,6 +210,18 @@ impl Stack {
                 }
             });
         }
+    }
+
+    async fn state(&self) -> Value {
+        self.http
+            .get(format!("{}/v1/state", self.base))
+            .bearer_auth(TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
     }
 
     async fn agent_id(&self, host: &str) -> String {
@@ -450,4 +476,44 @@ async fn an_unknown_action_exits_1() {
         "{}",
         text(&output)
     );
+}
+
+/// An action whose patches fail is refused as a whole: exit 1, and not even its first patch
+/// is applied (the controller applies the patches of an action all or none).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_that_fails_to_apply_exits_1_and_changes_nothing() {
+    let stack = Stack::start(false).await;
+    let before: Value = stack.state().await;
+    let (output, _) = stack.barbecue(&["act", "--no-wait", "broken"]).await;
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    let after = stack.state().await;
+    assert_eq!(after["generation"], before["generation"]);
+    assert_eq!(after["model"], before["model"]);
+}
+
+/// A deferred part is not waited for: `act` says how many deferred effects wait.
+#[tokio::test(flavor = "multi_thread")]
+async fn act_reports_the_deferred_effects_that_wait() {
+    let stack = Stack::start(false).await;
+    let (output, _) = stack.barbecue(&["act", "--no-wait", "tune-later"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(
+        text(&output).contains("; 1 deferred effects pending"),
+        "{}",
+        text(&output)
+    );
+    let (output, _) = stack
+        .barbecue(&["act", "--no-wait", "--json", "tune-later"])
+        .await;
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["pending"], 2, "{}", text(&output));
+    // With nothing deferred: no note, and 0 in the JSON.
+    let stack = Stack::start(false).await;
+    let (output, _) = stack.barbecue(&["act", "--no-wait", "retune-a"]).await;
+    assert!(!text(&output).contains("deferred"), "{}", text(&output));
+    let (output, _) = stack
+        .barbecue(&["act", "--no-wait", "--json", "retune-a"])
+        .await;
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["pending"], 0, "{}", text(&output));
 }
