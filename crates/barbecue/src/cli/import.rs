@@ -31,15 +31,18 @@ pub struct ImportArgs {
     #[arg(long, requires = "photofinish")]
     pub specs: Option<PathBuf>,
     /// With --photofinish, the template library: the actions are differences of the models
-    /// with their baselines, as a stack loads them.
-    #[arg(long, default_value = "templates")]
-    pub templates: PathBuf,
+    /// with their baselines, as a stack loads them. Defaults to `BARBECUE_TEMPLATES`, then to
+    /// `templates/` two levels above --out (as for scenarios/photofinish), then to the
+    /// templates built into barbecue.
+    #[arg(long)]
+    pub templates: Option<PathBuf>,
 }
 
 pub fn run(args: ImportArgs) -> Result<()> {
     if args.photofinish {
         let specs = args.specs.clone().context("--photofinish needs --specs")?;
-        let generated = photofinish::generate(&args.fixtures, &specs, &args.out, &args.templates)?;
+        let templates = crate::templates::resolve(args.templates.as_deref(), &args.out)?;
+        let generated = photofinish::generate(&args.fixtures, &specs, &args.out, templates.path())?;
         photofinish::write(&generated, &args.out, &specs)?;
         progress(format!(
             "imported {} scenarios and {} specs from {}",

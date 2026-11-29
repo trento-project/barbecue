@@ -4,7 +4,7 @@
 //! `barbecue render`: shows what a host would answer, without running a stack.
 
 use crate::controller::{ApiError, Controller, LONG_POLL, SoapOutcome};
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use barbecue_core::api::ExecRequest;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 pub struct RenderArgs {
     pub scenario: PathBuf,
-    /// The shared template library. Defaults to `templates/` next to the `scenarios/` folder.
+    /// The shared template library. Defaults as for `up`, see `crate::templates::resolve`.
     pub templates: Option<PathBuf>,
     pub salt: Option<String>,
     pub host: String,
@@ -28,13 +28,11 @@ pub struct RenderArgs {
 }
 
 pub async fn run(args: RenderArgs) -> Result<()> {
-    let templates = match args.templates {
-        Some(dir) => dir,
-        None => default_templates(&args.scenario)?,
-    };
+    // Held to the end: the controller renders from the folder.
+    let templates = crate::templates::resolve(args.templates.as_deref(), &args.scenario)?;
     let controller = Controller::load(
         &args.scenario,
-        &templates,
+        templates.path(),
         args.salt.as_deref(),
         None,
         LONG_POLL,
@@ -98,17 +96,6 @@ pub async fn run(args: RenderArgs) -> Result<()> {
         std::process::exit(exit_code);
     }
     Ok(())
-}
-
-fn default_templates(scenario: &std::path::Path) -> Result<PathBuf> {
-    let dir = scenario
-        .canonicalize()
-        .with_context(|| format!("scenario {}", scenario.display()))?;
-    let root = dir
-        .parent()
-        .and_then(std::path::Path::parent)
-        .context("the scenario folder has no repository root")?;
-    Ok(root.join("templates"))
 }
 
 fn with_newline(mut text: String) -> String {

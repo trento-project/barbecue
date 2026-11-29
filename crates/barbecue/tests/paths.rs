@@ -590,3 +590,67 @@ async fn photofinish_takes_the_templates_of_the_stack() {
         text(&output)
     );
 }
+
+/// `barbecue ids` and `barbecue render` read a scenario folder that has no templates
+/// nearby with the copy built into barbecue, and give what they give in the checkout.
+#[test]
+fn ids_and_render_work_outside_a_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let scenario = tmp.path().join("fleet/hana-scale-up");
+    copy_dir(&repo().join("scenarios/hana-scale-up"), &scenario);
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_barbecue"))
+            .current_dir(tmp.path())
+            .env("XDG_CACHE_HOME", tmp.path().join("cache"))
+            .env_remove("BARBECUE_TEMPLATES")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {}", text(&output));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let outside = scenario.display().to_string();
+    let inside = repo().join("scenarios/hana-scale-up").display().to_string();
+
+    let ids = run(&["ids", &outside, "--json"]);
+    assert!(ids.contains("node01"), "{ids}");
+    assert_eq!(ids, run(&["ids", &inside, "--json"]));
+
+    let render = |scenario: &str| {
+        run(&[
+            "render",
+            "--scenario",
+            scenario,
+            "--host",
+            "node01",
+            "--files",
+        ])
+    };
+    let rendered = render(&outside);
+    assert!(!rendered.is_empty());
+    assert_eq!(rendered, render(&inside));
+}
+
+/// Without a home and without XDG_CACHE_HOME there is no cache: the command extracts the
+/// templates into a private folder of its run and removes it when it ends.
+#[test]
+fn without_a_cache_a_command_leaves_no_templates_behind() {
+    let tmp = tempfile::tempdir().unwrap();
+    let scenario = tmp.path().join("fleet/hana-scale-up");
+    copy_dir(&repo().join("scenarios/hana-scale-up"), &scenario);
+    let temp = tmp.path().join("temp");
+    fs::create_dir_all(&temp).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_barbecue"))
+        .current_dir(tmp.path())
+        .env_remove("HOME")
+        .env_remove("XDG_CACHE_HOME")
+        .env_remove("BARBECUE_TEMPLATES")
+        .env("TMPDIR", &temp)
+        .args(["ids", &scenario.display().to_string()])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("node01"));
+    let left: Vec<_> = fs::read_dir(&temp).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+}

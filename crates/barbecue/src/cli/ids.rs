@@ -15,7 +15,8 @@ use std::path::PathBuf;
 pub struct IdsArgs {
     /// The scenario folder.
     pub scenario: PathBuf,
-    /// The template library. Defaults to `<scenario>/../../templates`, as `up` does.
+    /// The template library. Defaults to `BARBECUE_TEMPLATES`, then to `templates/` beside
+    /// `scenarios/`, then to the templates built into barbecue, as `up` does.
     #[arg(long)]
     pub templates: Option<PathBuf>,
     /// Print JSON instead of YAML.
@@ -24,10 +25,8 @@ pub struct IdsArgs {
 }
 
 pub fn run(args: IdsArgs) -> Result<()> {
-    let templates = args
-        .templates
-        .unwrap_or_else(|| args.scenario.join("../../templates"));
-    let scenario = Scenario::load(&args.scenario, &templates, None)?;
+    let templates = crate::templates::resolve(args.templates.as_deref(), &args.scenario)?;
+    let scenario = Scenario::load(&args.scenario, templates.path(), None)?;
     let ids = web_ids(&scenario.model)?;
     if args.json {
         print_json(&ids)

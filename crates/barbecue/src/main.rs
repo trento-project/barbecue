@@ -62,7 +62,8 @@ struct RenderCmdArgs {
     /// The scenario folder.
     #[arg(long)]
     scenario: PathBuf,
-    /// The shared template library. Defaults to `templates/` beside `scenarios/`.
+    /// The shared template library. Defaults to `BARBECUE_TEMPLATES`, then to `templates/`
+    /// beside `scenarios/`, then to the templates built into barbecue.
     #[arg(long)]
     templates: Option<PathBuf>,
     /// Seed of the host identities. Defaults to the scenario name.
