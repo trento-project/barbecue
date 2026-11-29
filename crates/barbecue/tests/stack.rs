@@ -112,6 +112,7 @@ fn compose_spec(stack: &StackDir) -> ComposeSpec {
         with_server: true,
         collector: false,
         arm64: false,
+        external: None,
     }
 }
 

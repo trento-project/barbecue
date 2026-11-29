@@ -6,20 +6,24 @@
 //! Started under another name (a symlink such as `crm_mon`), it acts as a shim and asks the
 //! controller for the answer. Started as `fakehost run`, it syncs files, serves the SAPControl
 //! sockets and supervises the agent. `fakehost install-shims` creates the symlinks.
+//! `fakehost preflight` checks that a fake host reaches an external Trento server.
 
 mod ctl;
 mod dbus;
+mod docker_hosts;
 mod install;
 mod launch;
 mod mask;
 mod metadata;
 mod net;
+mod preflight;
 mod run;
 mod shim;
 mod soap;
 mod su;
 mod supervise;
 mod sync;
+mod trust;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -43,6 +47,19 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some("preflight") => match preflight::parse(&rest[1..]) {
+            Some((url, address)) => match preflight::run(&url, &address) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("fakehost: preflight: {e:#}");
+                    ExitCode::FAILURE
+                }
+            },
+            None => {
+                eprintln!("{}", preflight::USAGE);
+                ExitCode::from(2)
+            }
+        },
         Some("install-shims") => {
             let dir = match rest.as_slice() {
                 [_, flag, dir] if flag == "--dir" => dir.as_str(),
@@ -60,6 +77,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!("usage: fakehost run | fakehost install-shims [--dir <root>]");
+            eprintln!("       {}", preflight::USAGE.trim_start_matches("usage: "));
             ExitCode::from(2)
         }
     }

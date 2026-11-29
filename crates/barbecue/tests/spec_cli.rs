@@ -40,6 +40,7 @@ fn workdir(mock: &Mock) -> tempfile::TempDir {
             port_base: 24000,
             subnet: "172.31.0.0/24".into(),
             collector: false,
+            ca_file: None,
         })
         .unwrap();
     dir

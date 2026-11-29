@@ -128,6 +128,7 @@ fn write_rendered(root: &Path, file: &RenderedFile) -> Result<()> {
     {
         content = merge_accounts(&image, model).into_bytes();
     }
+    let content = crate::docker_hosts::amend(root, &file.path, content);
     write_file(&under(root, &file.path), &content, file.mode)
 }
 

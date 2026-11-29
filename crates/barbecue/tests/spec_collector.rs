@@ -515,6 +515,7 @@ async fn barbecue_test_runs_collector_specs_without_trento() {
             port_base: 24000,
             subnet: "172.31.0.0/24".into(),
             collector: true,
+            ca_file: None,
         })
         .unwrap();
     fs::write(dir.join("java.yaml"), matching_spec("10s")).unwrap();

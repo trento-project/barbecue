@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: SUSE LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use barbecue::stack::compose::{self, AgentSource, ComposeSpec, FakeHost, Ports, Subnet};
+use barbecue::stack::compose::{self, AgentSource, ComposeSpec, External, FakeHost, Ports, Subnet};
 use barbecue_core::model::Scenario;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -34,6 +34,7 @@ fn spec(with_server: bool, arm64: bool) -> ComposeSpec {
         with_server,
         collector: false,
         arm64,
+        external: None,
     }
 }
 
@@ -150,6 +151,7 @@ fn compose_binds_localhost_only() {
         [
             "127.0.0.1:24000:4000",
             "127.0.0.1:24001:4000",
+            "127.0.0.1:24002:5672",
             "127.0.0.1:24900:24900"
         ]
     );
@@ -342,8 +344,8 @@ fn two_projects_share_no_port_and_no_subnet() {
 
     let first_ports = published_ports(&first);
     let second_ports = published_ports(&second);
-    assert_eq!(first_ports, [24000, 24001, 24900]);
-    assert_eq!(second_ports, [25000, 25001, 25900]);
+    assert_eq!(first_ports, [24000, 24001, 24002, 24900]);
+    assert_eq!(second_ports, [25000, 25001, 25002, 25900]);
 
     let subnet = |c: &Value| {
         c.pointer("/networks/barbecue/ipam/config/0/subnet")
@@ -373,6 +375,7 @@ fn every_published_port_follows_the_port_base() {
         [
             "127.0.0.1:25000:4000",
             "127.0.0.1:25001:4000",
+            "127.0.0.1:25002:5672",
             "127.0.0.1:25900:24900"
         ]
     );
@@ -392,6 +395,7 @@ fn every_published_port_follows_the_port_base() {
 fn port_bases_leave_room_for_every_offset() {
     assert_eq!(Ports::default().web(), 24000);
     assert_eq!(Ports::default().wanda(), 24001);
+    assert_eq!(Ports::default().amqp(), 24002);
     assert_eq!(Ports::default().controller(), 24900);
     for bad in ["80", "1023", "64636", "nope"] {
         assert!(bad.parse::<Ports>().is_err(), "{bad} was accepted");
@@ -503,4 +507,142 @@ fn fake_hosts_may_change_their_own_network() {
         );
     }
     assert!(service(&compose, "controller").get("cap_add").is_none());
+}
+
+/// A stack whose agents talk to a Trento server outside the stack: `up --server-url`.
+fn external_stack(ca: bool) -> ComposeSpec {
+    let mut s = spec(false, false);
+    s.external = Some(External {
+        extra_hosts: vec![
+            "host.docker.internal:host-gateway".into(),
+            "trento.127.0.0.1.sslip.io:host-gateway".into(),
+        ],
+        ca_file: ca.then(|| PathBuf::from("/src/barbecue/.barbecue/demo/ca.pem")),
+        server_url: "https://trento.127.0.0.1.sslip.io:31443".into(),
+        amqp_address: "host.docker.internal:31002".into(),
+    });
+    s
+}
+
+/// The agents reach a server on this machine through the names compose maps to the docker
+/// host.
+#[test]
+fn an_external_stack_maps_the_server_names_to_the_docker_host() {
+    let compose = generate(&external_stack(false));
+    for host in hosts() {
+        let extra = strings(&service(&compose, &host.name)["extra_hosts"]);
+        for name in [
+            "host.docker.internal:host-gateway",
+            "trento.127.0.0.1.sslip.io:host-gateway",
+            "node01:172.31.0.11",
+            "metadata.google.internal:169.254.169.254",
+        ] {
+            assert!(
+                extra.contains(&name.to_string()),
+                "{}: {extra:?}",
+                host.name
+            );
+        }
+        // fakehost writes the /etc/hosts of the model: it keeps docker's lines for these.
+        assert_eq!(
+            service(&compose, &host.name).pointer("/environment/BARBECUE_KEEP_HOSTS"),
+            Some(&Value::from(
+                "host.docker.internal,trento.127.0.0.1.sslip.io"
+            )),
+            "{}",
+            host.name
+        );
+    }
+    let plain = generate(&spec(false, false));
+    assert_eq!(
+        service(&plain, "node01").pointer("/environment/BARBECUE_KEEP_HOSTS"),
+        None
+    );
+}
+
+/// The CA goes read-only into every fake host, and fakehost puts it in the trust store
+/// before the agent starts.
+#[test]
+fn an_external_stack_with_a_ca_mounts_it_into_every_fake_host() {
+    let compose = generate(&external_stack(true));
+    for host in hosts() {
+        let s = service(&compose, &host.name);
+        assert_eq!(
+            strings(&s["volumes"]),
+            ["/src/barbecue/.barbecue/demo/ca.pem:/run/barbecue/ca.pem:ro"],
+            "{}",
+            host.name
+        );
+        assert_eq!(
+            s.pointer("/environment/BARBECUE_CA_FILE"),
+            Some(&Value::from("/run/barbecue/ca.pem"))
+        );
+    }
+    let without = generate(&external_stack(false));
+    let node = service(&without, "node01");
+    assert!(node.get("volumes").is_none());
+    assert_eq!(node.pointer("/environment/BARBECUE_CA_FILE"), None);
+}
+
+/// `up` runs the preflight before the hosts start: the fake-host image, the same names and
+/// the same CA, on demand only (a profile), and without a static IP of a host.
+#[test]
+fn an_external_stack_has_a_preflight_on_demand() {
+    let compose = generate(&external_stack(true));
+    let preflight = service(&compose, "preflight");
+    let node = service(&compose, "node01");
+    assert_eq!(preflight["image"], node["image"]);
+    assert_eq!(preflight["build"], node["build"]);
+    assert_eq!(preflight["platform"], "linux/amd64");
+    assert_eq!(strings(&preflight["profiles"]), ["preflight"]);
+    assert_eq!(
+        strings(&preflight["entrypoint"]),
+        ["/usr/local/bin/fakehost", "preflight"]
+    );
+    assert_eq!(
+        strings(&preflight["command"]),
+        [
+            "--http",
+            "https://trento.127.0.0.1.sslip.io:31443",
+            "--tcp",
+            "host.docker.internal:31002"
+        ]
+    );
+    assert_eq!(preflight["extra_hosts"], node["extra_hosts"]);
+    assert_eq!(preflight["volumes"], node["volumes"]);
+    assert_eq!(
+        preflight.pointer("/environment/BARBECUE_CA_FILE"),
+        Some(&Value::from("/run/barbecue/ca.pem"))
+    );
+    assert_eq!(
+        preflight.pointer("/networks/barbecue/ipv4_address"),
+        None,
+        "a static IP would collide with a running host"
+    );
+    assert!(preflight.get("ports").is_none());
+
+    // Stacks without an external server have no preflight.
+    for s in [spec(false, false), spec(true, false)] {
+        assert!(generate(&s).pointer("/services/preflight").is_none());
+    }
+}
+
+#[test]
+fn a_host_may_not_take_the_name_of_the_preflight() {
+    let mut s = external_stack(false);
+    s.hosts[0].name = "preflight".into();
+    let error = compose::render(&s).unwrap_err().to_string();
+    assert!(error.contains("preflight"), "{error}");
+}
+
+/// `down --deregister` stops the agents first: it reads the fake hosts back from the file.
+#[test]
+fn the_fake_host_services_come_back_from_the_compose_file() {
+    for s in [external_stack(true), spec(true, false)] {
+        let text = compose::render(&s).unwrap();
+        assert_eq!(
+            compose::fake_host_services(&text).unwrap(),
+            ["node01", "node02"]
+        );
+    }
 }

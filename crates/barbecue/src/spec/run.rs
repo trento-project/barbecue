@@ -7,7 +7,7 @@ use super::model::{Phase, PlannedStep, Spec, StackKind};
 use super::report::{Report, SpecResult, Status, StepResult, StepStatus};
 use super::steps::{self, Env, Fail, Scope};
 use crate::stack::ControllerClient;
-use crate::trento::Trento;
+use crate::trento::{Deregistration, Trento};
 use barbecue_core::api::Identities;
 use serde_json::Value;
 use std::future::Future;
@@ -429,10 +429,16 @@ impl<'a> Runner<'a> {
                         waiting.push(format!("{name} ({id}, heartbeat passing)"));
                         continue;
                     }
-                    if let Err(e) = trento.deregister_host(id).await {
-                        waiting.push(format!("{name} ({id}, deregistration: {e:#})"));
-                    } else {
-                        waiting.push(format!("{name} ({id}, deregistered, still listed)"));
+                    match trento.deregister_host(id).await {
+                        Ok(Deregistration::Removed | Deregistration::Gone) => {
+                            waiting.push(format!("{name} ({id}, deregistered, still listed)"));
+                        }
+                        Ok(Deregistration::Alive) => waiting.push(format!(
+                            "{name} ({id}, deregistration: heartbeat too recent, 422)"
+                        )),
+                        Err(e) => {
+                            waiting.push(format!("{name} ({id}, deregistration: {e:#})"));
+                        }
                     }
                 }
                 if waiting.is_empty() {

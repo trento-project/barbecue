@@ -7,7 +7,7 @@
 use super::model::{CallPattern, Fields, Matcher, Step, Target};
 use crate::roundtrip;
 use crate::stack::{CallQuery, ControllerClient, StatusError};
-use crate::trento::{OperationTarget, Trento};
+use crate::trento::{Deregistration, OperationTarget, Trento};
 use barbecue_core::api::{CallKind, CallRecord, HostInfo};
 use barbecue_core::identity::{authkey, web_cluster_id};
 use serde_json::Value;
@@ -364,7 +364,15 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
         }
         Step::DeregisterHost(name) => {
             let id = scope.host_id(name)?;
-            io(env.trento()?.deregister_host(id).await)
+            match io(env.trento()?.deregister_host(id).await)? {
+                Deregistration::Removed => Ok(()),
+                Deregistration::Gone => Err(Fail::Infra(format!(
+                    "DELETE /api/v1/hosts/{id}: Trento does not know host {name} (404)"
+                ))),
+                Deregistration::Alive => Err(Fail::Infra(format!(
+                    "DELETE /api/v1/hosts/{id}: Trento refuses to deregister host {name}, its heartbeat is too recent (422)"
+                ))),
+            }
         }
         Step::HostDeregistered { name } => {
             let id = scope.host_id(name)?;

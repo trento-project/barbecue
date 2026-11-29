@@ -48,5 +48,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# A TLS server with a private CA, for the tests of `--ca-file`.
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 # A paused tokio clock tests the timers of deferred effects without sleeping.
 tokio = { version = "1.54.1", features = ["test-util"] }
