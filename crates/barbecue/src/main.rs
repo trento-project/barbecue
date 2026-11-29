@@ -34,6 +34,8 @@ enum Command {
     Status(cli::status::StatusArgs),
     /// Apply a named action of the scenario, for example `failover`.
     Act(cli::act::ActArgs),
+    /// Put the fleet back to its scenario as it loads and wait until web shows it.
+    Reset(cli::reset::ResetArgs),
     /// List the calls the agents made.
     Calls(cli::calls::CallsArgs),
     /// Open the terminal UI: hosts, key state, actions and the call log.
@@ -145,6 +147,7 @@ async fn main() -> Result<()> {
         Command::Down(args) => cli::down::run(args).await,
         Command::Status(args) => cli::status::run(args).await,
         Command::Act(args) => std::process::exit(cli::exit::code_of(cli::act::run(args).await)),
+        Command::Reset(args) => std::process::exit(cli::exit::code_of(cli::reset::run(args).await)),
         Command::Calls(args) => cli::calls::run(args).await,
         Command::Tui(args) => barbecue::tui::run(args).await,
         Command::Trento(args) => cli::trento::run(args).await,

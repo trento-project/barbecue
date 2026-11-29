@@ -475,3 +475,39 @@ fn an_include_that_is_no_map_is_refused() {
     let message = bases.error("base");
     assert!(message.contains("extra"), "{message}");
 }
+
+/// `barbecue reset` checks the hosts of a fleet against the containers of a stack before it
+/// asks the controller to load it, with no template library at hand: the names of the fleet,
+/// its own hosts and those of its includes, from the `scenario.yaml` files alone.
+#[test]
+fn the_host_names_of_a_fleet_need_no_templates() {
+    let bases = Bases::new();
+    bases.write("extra", EXTRA).write(
+        "base",
+        "
+name: the-fleet
+hosts:
+  - name: base01
+    ip: 172.31.0.11
+include:
+  - scenario: extra
+",
+    );
+    std::fs::remove_dir(bases.templates()).unwrap();
+
+    let (name, hosts) = barbecue_core::scenario::host_names(&bases.folder("base")).unwrap();
+
+    assert_eq!(name, "the-fleet");
+    assert_eq!(hosts, ["base01", "extra01"]);
+    // Without a `name` key, the folder names the scenario, as for a load.
+    let (name, hosts) = barbecue_core::scenario::host_names(&bases.folder("extra")).unwrap();
+    assert_eq!(
+        (name.as_str(), hosts),
+        ("extra", vec!["extra01".to_string()])
+    );
+    let missing = barbecue_core::scenario::host_names(&bases.folder("nowhere")).unwrap_err();
+    assert!(
+        format!("{missing:#}").contains("scenario.yaml"),
+        "{missing:#}"
+    );
+}

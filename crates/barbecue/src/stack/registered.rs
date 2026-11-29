@@ -6,14 +6,16 @@
 //! Every reset of `barbecue test` gives the hosts new identities, and Trento keeps every
 //! identity that registered. So the stack keeps a ledger: `.barbecue/<project>/agents.json`
 //! maps each agent ID it ever ran to its host name. `barbecue down --deregister` removes
-//! these hosts from Trento, and only these: it matches by agent ID.
+//! these hosts from Trento, and only these: it matches by agent ID. `barbecue reset` removes
+//! the paused hosts of the fleet among them, and records the agent IDs of the scenario that
+//! it loads.
 
 use super::StackDir;
 use crate::trento::{Deregistration, Trento};
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The ledger file in the state folder.
 pub const LEDGER: &str = "agents.json";
@@ -83,7 +85,25 @@ pub async fn deregister(
     timeout: Duration,
     every: Duration,
 ) -> Result<Vec<Removed>> {
-    let deadline = tokio::time::Instant::now() + timeout;
+    let late = |hosts: String| {
+        anyhow::anyhow!(
+            "these fake hosts are still registered after {}s: {hosts}; web removes a host only after its heartbeat stops, so run `barbecue down --deregister` again in a moment",
+            timeout.as_secs()
+        )
+    };
+    deregister_until(trento, ids, Instant::now() + timeout, every, &late).await
+}
+
+/// [`deregister`] until `deadline`. At the deadline, the error is `late` of the hosts that
+/// web still lists: `<hostname> (<agent ID>, heartbeat <state>)`, comma separated, and the
+/// last error of the listing.
+pub async fn deregister_until(
+    trento: &Trento,
+    ids: &BTreeSet<String>,
+    deadline: Instant,
+    every: Duration,
+    late: &dyn Fn(String) -> anyhow::Error,
+) -> Result<Vec<Removed>> {
     let mut removed: Vec<Removed> = Vec::new();
     // Removed or gone: web may list a host a moment longer than it keeps it.
     let mut done: BTreeSet<String> = BTreeSet::new();
@@ -129,7 +149,7 @@ pub async fn deregister(
             }
             Err(e) => (Vec::new(), Some(e)),
         };
-        if tokio::time::Instant::now() >= deadline {
+        if Instant::now() >= deadline {
             let hosts: Vec<String> = left
                 .iter()
                 .filter(|(id, ..)| !done.contains(id))
@@ -140,15 +160,12 @@ pub async fn deregister(
             let cause = last_error
                 .map(|e| format!(" (last error: {e:#})"))
                 .unwrap_or_default();
-            anyhow::bail!(
-                "these fake hosts are still registered after {}s: {}{cause}; web removes a host only after its heartbeat stops, so run `barbecue down --deregister` again in a moment",
-                timeout.as_secs(),
-                if hosts.is_empty() {
-                    "unknown".to_string()
-                } else {
-                    hosts.join(", ")
-                }
-            );
+            let hosts = if hosts.is_empty() {
+                "unknown".to_string()
+            } else {
+                hosts.join(", ")
+            };
+            return Err(late(format!("{hosts}{cause}")));
         }
         tokio::time::sleep(every).await;
     }
