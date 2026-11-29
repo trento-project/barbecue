@@ -22,20 +22,10 @@ impl Scenario {
     /// id there are an error. Library actions (`templates_dir/actions/library/*.yaml`) used
     /// by `actions.yaml` are expanded here. The salt for the generated identities defaults
     /// to the scenario name. The baselines that `scenario.yaml` lists (`baselines: [kvm]`)
-    /// merge under the scenario's own values, see [`apply_baselines`].
+    /// merge under the scenario's own values, see [`apply_baselines`]. The sibling folders
+    /// that `include` lists add their hosts and clusters, see [`include_bases`].
     pub fn load(scenario_dir: &Path, templates_dir: &Path, salt: Option<&str>) -> Result<Scenario> {
-        let mut model: Value = read_yaml(&scenario_dir.join("scenario.yaml"))?
-            .context("scenario.yaml is missing or empty")?;
-        let name = model
-            .get("name")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .or_else(|| {
-                scenario_dir
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-            })
-            .context("the scenario has no name")?;
+        let (name, mut model, includes) = read_scenario(scenario_dir)?;
         let actions_file = scenario_dir.join("actions.yaml");
         let definitions: BTreeMap<String, ActionDef> =
             read_yaml(&actions_file)?.unwrap_or_default();
@@ -46,10 +36,16 @@ impl Scenario {
         let rules = merge_rules(library, own);
         rules.validate()?;
 
-        apply_baselines(&mut model, templates_dir)?;
-        validate_sap_instances(&model)?;
-        crate::agent::validate(&model)?;
-        fill_identities(&mut model, salt.unwrap_or(&name))?;
+        let salt = salt.unwrap_or(&name);
+        prepare(&mut model, templates_dir, salt)?;
+        include_bases(
+            &mut model,
+            scenario_dir,
+            &name,
+            templates_dir,
+            salt,
+            &includes,
+        )?;
 
         for (action, definition) in &definitions {
             if let ActionDef::Use(use_action) = definition {
@@ -98,6 +94,254 @@ impl Scenario {
                 .map(Some),
         }
     }
+}
+
+/// One item of `include` in `scenario.yaml`: a sibling scenario folder whose hosts and
+/// clusters join the fleet, with their agents paused unless `paused: false`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Include {
+    scenario: String,
+    #[serde(default = "paused_by_default")]
+    paused: bool,
+}
+
+fn paused_by_default() -> bool {
+    true
+}
+
+/// `scenario.yaml` of a folder: the scenario name (the `name` key, else the folder name),
+/// the model without `include`, and the includes.
+fn read_scenario(dir: &Path) -> Result<(String, Value, Vec<Include>)> {
+    let file = dir.join("scenario.yaml");
+    let mut model: Value =
+        read_yaml(&file)?.with_context(|| format!("{} is missing or empty", file.display()))?;
+    let name = model
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| dir.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .context("the scenario has no name")?;
+    let includes = match model.as_object_mut().and_then(|m| m.remove("include")) {
+        None => Vec::new(),
+        Some(list) => serde_json::from_value(list).with_context(|| {
+            format!(
+                "{}: `include` must be a list like [{{scenario: <folder>, paused: true}}]",
+                file.display()
+            )
+        })?,
+    };
+    Ok((name, model, includes))
+}
+
+/// The model of one folder as a stack holds it: baselines merged, checked, and the
+/// identities that it does not pin filled from `salt`.
+fn prepare(model: &mut Value, templates_dir: &Path, salt: &str) -> Result<()> {
+    apply_baselines(model, templates_dir)?;
+    validate_sap_instances(model)?;
+    crate::agent::validate(model)?;
+    fill_identities(model, salt)
+}
+
+/// Appends the hosts and clusters of each folder that `include` lists, in list order.
+///
+/// - An include is a sibling folder of `scenario_dir`. It loads as it does alone, with its
+///   own baselines, and its own name as the salt for the identities that it does not pin. A
+///   `salt` other than the fleet's name (a spec's salt) gives it `<salt>/<its name>`, so that
+///   two specs never share its hosts and two bases never share a generated identity. Its
+///   actions, rules and templates stay out of the fleet.
+/// - Its hosts get `agent.running: false` unless `paused: false`.
+/// - Its host IPs move up by the number of hosts that come before it in the fleet. An
+///   imported folder numbers its hosts from 172.31.0.11, so a fleet of imported folders
+///   numbers them on, as one import of all the folders does (the `demo` union).
+/// - A host name, cluster name or host IP that two scenarios of the fleet hold is an error.
+///   So is an include that includes, and a folder listed twice.
+fn include_bases(
+    model: &mut Value,
+    scenario_dir: &Path,
+    name: &str,
+    templates_dir: &Path,
+    salt: &str,
+    includes: &[Include],
+) -> Result<()> {
+    if includes.is_empty() {
+        return Ok(());
+    }
+    let own = scenario_dir
+        .file_name()
+        .map_or_else(|| name.to_string(), |n| n.to_string_lossy().into_owned());
+    let parent = scenario_dir.parent().unwrap_or(Path::new(""));
+    let mut seen = FleetNames::default();
+    seen.add(&own, model, 0)?;
+    let mut listed: Vec<&str> = Vec::new();
+    for include in includes {
+        let folder = include.scenario.as_str();
+        if !plain_name(folder) {
+            bail!(
+                "include {folder:?} of {own}: name a sibling folder, with only letters, digits, `.`, `_` and `-`"
+            );
+        }
+        if listed.contains(&folder) {
+            bail!("{own} lists include {folder:?} twice");
+        }
+        listed.push(folder);
+        let context = || format!("include {folder:?} of {own}");
+        let (included_name, mut included, nested) =
+            read_scenario(&parent.join(folder)).with_context(context)?;
+        if !included.is_object() {
+            bail!("include {folder:?} of {own}: its scenario.yaml must be a map");
+        }
+        if !nested.is_empty() {
+            bail!("include {folder:?} of {own} has includes of its own: includes do not nest");
+        }
+        let included_salt = if salt == name {
+            included_name
+        } else {
+            format!("{salt}/{included_name}")
+        };
+        prepare(&mut included, templates_dir, &included_salt).with_context(context)?;
+
+        let fleet = model
+            .as_object_mut()
+            .context("scenario.yaml must be a map")?;
+        let before = fleet
+            .get("hosts")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let mut hosts = match included.get_mut("hosts").map(Value::take) {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(hosts)) => hosts,
+            Some(_) => bail!("include {folder:?} of {own}: hosts must be a list"),
+        };
+        for host in &mut hosts {
+            let label = host
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+                .to_string();
+            if let Some(ip) = host.get("ip").and_then(Value::as_str) {
+                host["ip"] = Value::from(
+                    moved_ip(ip, before)
+                        .with_context(|| format!("include {folder:?} of {own}: host {label}"))?,
+                );
+            }
+            if include.paused {
+                let agent = host
+                    .as_object_mut()
+                    .with_context(|| format!("include {folder:?} of {own}: a host is no map"))?
+                    .entry("agent")
+                    .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                agent
+                    .as_object_mut()
+                    .with_context(|| {
+                        format!("include {folder:?} of {own}: host {label}: agent must be a map")
+                    })?
+                    .insert("running".into(), Value::Bool(false));
+            }
+        }
+        included["hosts"] = Value::Array(hosts);
+        seen.add(folder, &included, before)?;
+        for key in ["hosts", "clusters"] {
+            let Some(Value::Array(items)) = included.get_mut(key).map(Value::take) else {
+                continue;
+            };
+            let slot = fleet.entry(key).or_insert_with(|| Value::Array(Vec::new()));
+            if slot.is_null() {
+                *slot = Value::Array(Vec::new());
+            }
+            slot.as_array_mut()
+                .with_context(|| format!("{own}: {key} must be a list"))?
+                .extend(items);
+        }
+    }
+    Ok(())
+}
+
+/// `ip` moved up by `by` addresses.
+fn moved_ip(ip: &str, by: usize) -> Result<String> {
+    let addr: std::net::Ipv4Addr = ip
+        .parse()
+        .with_context(|| format!("ip {ip:?} is not an IPv4 address"))?;
+    let moved = u32::try_from(by)
+        .ok()
+        .and_then(|by| u32::from(addr).checked_add(by))
+        .with_context(|| format!("ip {ip} moved up by {by} is past 255.255.255.255"))?;
+    Ok(std::net::Ipv4Addr::from(moved).to_string())
+}
+
+/// The host names, cluster names and host IPs of a fleet, with the scenario of each.
+#[derive(Default)]
+struct FleetNames {
+    hosts: BTreeMap<String, String>,
+    clusters: BTreeMap<String, String>,
+    /// IP to scenario and host.
+    ips: BTreeMap<String, (String, String)>,
+}
+
+impl FleetNames {
+    /// Adds the names of `scenario`, whose IPs moved up by `moved`. A value that another
+    /// scenario holds is an error. Within one folder the folder's own checks apply.
+    fn add(&mut self, scenario: &str, model: &Value, moved: usize) -> Result<()> {
+        let items = |key: &str| {
+            model
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+        };
+        let text =
+            |item: &Value, key: &str| item.get(key).and_then(Value::as_str).map(str::to_string);
+        for host in items("hosts") {
+            let Some(name) = text(host, "name") else {
+                continue;
+            };
+            if let Some(first) = self.hosts.get(&name).filter(|s| *s != scenario) {
+                bail!(
+                    "host {name:?} is in both scenarios {first:?} and {scenario:?}: a fleet has one host per name"
+                );
+            }
+            self.hosts.insert(name.clone(), scenario.to_string());
+            let Some(ip) = text(host, "ip") else {
+                continue;
+            };
+            if let Some((first, other)) = self.ips.get(&ip).filter(|(s, _)| s != scenario) {
+                let how = if moved > 0 {
+                    format!(
+                        ", its IP in {scenario} moved up by the {moved} hosts before it in the fleet"
+                    )
+                } else {
+                    String::new()
+                };
+                bail!(
+                    "IP address {ip} is in both scenarios {first:?} (host {other}) and {scenario:?} (host {name}{how})"
+                );
+            }
+            self.ips.insert(ip, (scenario.to_string(), name));
+        }
+        for cluster in items("clusters") {
+            let Some(name) = text(cluster, "name") else {
+                continue;
+            };
+            if let Some(first) = self.clusters.get(&name).filter(|s| *s != scenario) {
+                bail!(
+                    "cluster {name:?} is in both scenarios {first:?} and {scenario:?}: a fleet has one cluster per name"
+                );
+            }
+            self.clusters.insert(name, scenario.to_string());
+        }
+        Ok(())
+    }
+}
+
+/// A file or folder name with only letters, digits, `.`, `_` and `-`, that does not start
+/// with `.`.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
 /// The uses of the library in rule effects: each names a library action, gives exactly its
@@ -379,12 +623,7 @@ fn apply_baselines(model: &mut Value, templates_dir: &Path) -> Result<()> {
 }
 
 fn load_baseline(templates_dir: &Path, name: &str) -> Result<Baseline> {
-    let safe = !name.starts_with('.')
-        && !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
-    if !safe {
+    if !plain_name(name) {
         bail!("baseline {name:?}: a name has only letters, digits, `.`, `_` and `-`");
     }
     let path = templates_dir.join("baselines").join(format!("{name}.yaml"));

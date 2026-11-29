@@ -74,3 +74,42 @@ async fn salted_identities_leave_a_hand_made_scenario_as_it_is() {
         .unwrap();
     assert_eq!(c.state().await.model, plain);
 }
+
+/// A fleet that includes an imported base: with ids.yaml in the fleet folder, a salted reset
+/// gives the included hosts the identities of the salt too, as it did for the hosts of the
+/// generated demo union. A fixed reset gives the pinned ones back.
+#[tokio::test]
+async fn salted_identities_reach_the_hosts_of_an_include() {
+    let dir = tempfile::tempdir().unwrap();
+    let java = dir.path().join("sap-system-java");
+    std::fs::create_dir(&java).unwrap();
+    std::fs::copy(
+        repo_root().join("scenarios/photofinish/sap-system-java/scenario.yaml"),
+        java.join("scenario.yaml"),
+    )
+    .unwrap();
+    let fleet = dir.path().join("fleet");
+    std::fs::create_dir(&fleet).unwrap();
+    std::fs::write(
+        fleet.join("scenario.yaml"),
+        "include:\n  - scenario: sap-system-java\n",
+    )
+    .unwrap();
+    std::fs::write(fleet.join("ids.yaml"), "").unwrap();
+
+    let c = controller(&fleet);
+    assert_eq!(agent_of(&c, "vmnwjava01").await, JAVA_AGENT);
+
+    c.reset(reset("spec-1", Some(Identities::Salted)))
+        .await
+        .unwrap();
+    assert_eq!(
+        agent_of(&c, "vmnwjava01").await,
+        agent_id(&machine_id("spec-1", "vmnwjava01"))
+    );
+
+    c.reset(reset("spec-1", Some(Identities::Fixed)))
+        .await
+        .unwrap();
+    assert_eq!(agent_of(&c, "vmnwjava01").await, JAVA_AGENT);
+}
