@@ -213,12 +213,13 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 /// The folder name of the embedded copy in the cache: the version and the revision of
-/// this build.
+/// this build, and the hash of its templates.
 fn embedded_name() -> String {
     format!(
-        "{}-{}",
+        "{}-{}-{}",
         barbecue::release::VERSION.unwrap_or(env!("CARGO_PKG_VERSION")),
-        barbecue::release::REVISION.unwrap_or("unknown")
+        barbecue::release::REVISION.unwrap_or("unknown"),
+        templates::hash()
     )
 }
 
@@ -237,7 +238,7 @@ fn templates_resolve_in_order() {
     }
     let canonical = |dir: &Path| TemplatesDir::Folder(dir.canonicalize().unwrap());
     let resolve = |flag: Option<&Path>, env: Option<&Path>| {
-        templates::resolve_with(flag, env, &scenario, &cache).unwrap()
+        templates::resolve_with(flag, env, &scenario, Some(&cache)).unwrap()
     };
 
     assert_eq!(resolve(Some(&flag), Some(&env)), canonical(&flag));
@@ -277,28 +278,27 @@ fn a_missing_templates_folder_names_itself() {
     ] {
         let error = format!(
             "{:#}",
-            templates::resolve_with(flag, env, &scenario, &tmp.path().join("cache")).unwrap_err()
+            templates::resolve_with(flag, env, &scenario, Some(&tmp.path().join("cache")))
+                .unwrap_err()
         );
         assert!(error.contains("no-such-templates"), "{error}");
     }
 }
 
-/// The copy is extracted once: a second resolve takes the folder that is there, and no
-/// temporary folder stays behind.
+/// The copy is extracted once: a second resolve takes the intact folder that is there (the
+/// same folder, not a new one with the same name), and no temporary folder stays behind.
 #[test]
 fn the_embedded_copy_is_extracted_once() {
+    use std::os::unix::fs::MetadataExt;
     let tmp = tempfile::tempdir().unwrap();
     let scenario = tmp.path().join("fleet/s");
     fs::create_dir_all(&scenario).unwrap();
     let cache = tmp.path().join("cache");
-    let first = templates::resolve_with(None, None, &scenario, &cache).unwrap();
-    fs::write(first.path().join("marker"), "kept").unwrap();
-    let second = templates::resolve_with(None, None, &scenario, &cache).unwrap();
+    let first = templates::resolve_with(None, None, &scenario, Some(&cache)).unwrap();
+    let inode = fs::metadata(first.path()).unwrap().ino();
+    let second = templates::resolve_with(None, None, &scenario, Some(&cache)).unwrap();
     assert_eq!(first, second);
-    assert_eq!(
-        fs::read_to_string(second.path().join("marker")).unwrap(),
-        "kept"
-    );
+    assert_eq!(fs::metadata(second.path()).unwrap().ino(), inode);
     let names: Vec<String> = fs::read_dir(cache.join("barbecue/templates"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -313,7 +313,8 @@ fn embedded_templates_load_a_scenario() {
     let tmp = tempfile::tempdir().unwrap();
     let scenario = tmp.path().join("fleet/hana-scale-up");
     copy_dir(&repo().join("scenarios/hana-scale-up"), &scenario);
-    let dir = templates::resolve_with(None, None, &scenario, &tmp.path().join("cache")).unwrap();
+    let dir =
+        templates::resolve_with(None, None, &scenario, Some(&tmp.path().join("cache"))).unwrap();
     assert!(matches!(dir, TemplatesDir::Embedded(_)), "{dir:?}");
 
     let loaded = Scenario::load(&scenario, dir.path(), None).unwrap();
@@ -352,8 +353,12 @@ fn the_embedded_copy_holds_the_template_library() {
     let tmp = tempfile::tempdir().unwrap();
     let scenario = tmp.path().join("fleet/s");
     fs::create_dir_all(&scenario).unwrap();
-    let dir = templates::resolve_with(None, None, &scenario, &tmp.path().join("cache")).unwrap();
-    let embedded = files(dir.path());
+    let dir =
+        templates::resolve_with(None, None, &scenario, Some(&tmp.path().join("cache"))).unwrap();
+    let mut embedded = files(dir.path());
+    // The marker that says the copy is complete holds the hash of the templates.
+    let marker = embedded.remove(Path::new(templates::MARKER));
+    assert_eq!(marker, Some(templates::hash().as_bytes().to_vec()));
     let checkout = files(&repo().join("templates"));
     assert_eq!(
         embedded.keys().collect::<Vec<_>>(),

@@ -34,6 +34,8 @@ base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 crossterm = "0.29.0"
 include_dir.workspace = true
+# The user ID, to tell whether the template cache is private (crate::templates).
+nix = { version = "0.30", default-features = false, features = ["user"] }
 quick-xml = "0.42.0"
 ratatui = "0.30.2"
 regex = "1.13.2"
@@ -41,6 +43,8 @@ reqwest = { version = "0.13.5", default-features = false, features = ["json", "q
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 serde_yaml_ng = "0.10.0"
+# The hash of the embedded templates, in the name of their cached copy.
+sha2 = "0.11.2"
 tempfile = "3.27.0"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "signal"] }
