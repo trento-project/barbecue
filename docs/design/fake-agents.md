@@ -239,6 +239,8 @@ The fake-host image installs the agent from one of these sources:
 
 The agent starts with `trento-agent start` and a generated `/etc/trento/agent.yaml`. There is no systemd in the container.
 
+The agent.yaml sets every discovery period, because the model can change at any time and web must see a change within one short period. Agent 3.2.0 runs the cluster, SAP system, cloud and host discoveries every 10 s, and the subscription and saptune discoveries every 900 s. The fake agents run saptune every 10 s too, and subscription every 20 s, the shortest period the agent accepts for it (`barbecue_core::agent::DISCOVERY_PERIODS`).
+
 ## 10. Security
 
 - Scenarios hold no secrets. The API key and the RabbitMQ URL reach the controller at run time, and the fake hosts fetch them from it.

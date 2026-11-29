@@ -15,9 +15,70 @@ use crate::api::AgentLaunch;
 use crate::identity::agent_id;
 use anyhow::{Result, bail};
 use serde_json::Value;
+use std::time::Duration;
 
 /// The folder of the fake /proc files of a host with `hardware`.
 pub const PROC_DIR: &str = "/var/lib/barbecue/proc";
+
+/// A discovery loop of the agent and how often the fake agents run it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiscoveryPeriod {
+    /// The `discovery_type` of its payloads.
+    pub discovery_type: &'static str,
+    /// Its key in agent.yaml.
+    pub config_key: &'static str,
+    pub period: Duration,
+}
+
+const fn every(
+    discovery_type: &'static str,
+    config_key: &'static str,
+    secs: u64,
+) -> DiscoveryPeriod {
+    DiscoveryPeriod {
+        discovery_type,
+        config_key,
+        period: Duration::from_secs(secs),
+    }
+}
+
+/// The discovery loops of agent 3.2.0 and the periods the fake agents run them at. The agent
+/// (`cmd/start.go`) runs the cluster, SAP system, cloud and host discoveries every 10 s, and
+/// the subscription and saptune discoveries every 900 s. The model can change at any time (an
+/// action, a patch, an operation effect), so every change must reach web within one short
+/// period: saptune runs every 10 s too, and subscription every 20 s, the shortest period the
+/// agent accepts for it (`SubscriptionDiscoveryMinPeriod`, internal/discovery/subscription.go;
+/// the other minimums are 1 s). The controller writes these into agent.yaml, and
+/// `barbecue photofinish --wait` waits one period after a change.
+pub const DISCOVERY_PERIODS: [DiscoveryPeriod; 6] = [
+    every("ha_cluster_discovery", "cluster-discovery-period", 10),
+    every("sap_system_discovery", "sapsystem-discovery-period", 10),
+    every("cloud_discovery", "cloud-discovery-period", 10),
+    every("host_discovery", "host-discovery-period", 10),
+    every(
+        "subscription_discovery",
+        "subscription-discovery-period",
+        20,
+    ),
+    every("saptune_discovery", "saptune-discovery-period", 10),
+];
+
+/// The period of the discovery that sends payloads of `discovery_type`.
+pub fn discovery_period(discovery_type: &str) -> Option<Duration> {
+    DISCOVERY_PERIODS
+        .iter()
+        .find(|d| d.discovery_type == discovery_type)
+        .map(|d| d.period)
+}
+
+/// The longest period of [`DISCOVERY_PERIODS`].
+pub fn longest_discovery_period() -> Duration {
+    DISCOVERY_PERIODS
+        .iter()
+        .map(|d| d.period)
+        .max()
+        .unwrap_or_default()
+}
 
 fn text<'a>(host: &'a Value, pointer: &str) -> Option<&'a str> {
     host.pointer(pointer).and_then(Value::as_str)
