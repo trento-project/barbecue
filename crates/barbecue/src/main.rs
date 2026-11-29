@@ -12,7 +12,7 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(
     name = "barbecue",
-    version,
+    version = barbecue::release::version(),
     about = "Fake Trento agents on fake SAP hosts"
 )]
 struct Cli {
