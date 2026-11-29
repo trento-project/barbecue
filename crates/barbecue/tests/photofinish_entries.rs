@@ -570,3 +570,71 @@ fn demo_starts_paused_and_entries_start_their_hosts() {
     let all = applied(&scenario, &scenario.model, "demo");
     assert_eq!(running(&all, &names), names);
 }
+
+/// The fixture folders of the photofinish entry demo, in the order that it loads them.
+const DEMO_FOLDERS: [&str; 8] = [
+    "healthy-27-node-SAP-cluster",
+    "hana-scale-out",
+    "hana-diskless-sbd",
+    "multi-tenant",
+    "hana-scale-up-angi",
+    "sap-system-java",
+    "hana-scale-up-cost-opt",
+    "hana-scale-up-multi-tier",
+];
+
+/// demo holds no copy of the hosts of its folders: it includes their scenarios, paused.
+#[test]
+fn demo_is_a_short_include_list_of_its_folders() {
+    let path = scenarios_root().join("demo/scenario.yaml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.len() < 10_000, "{} bytes", text.len());
+    let raw: serde_json::Value = serde_yaml_ng::from_str(&text).unwrap();
+    assert!(raw.get("hosts").is_none() && raw.get("clusters").is_none());
+    let include: Vec<(&str, bool)> = raw["include"]
+        .as_array()
+        .expect("an include list")
+        .iter()
+        .map(|i| {
+            (
+                i["scenario"].as_str().unwrap(),
+                i.get("paused").is_none_or(|p| p == true),
+            )
+        })
+        .collect();
+    let want: Vec<(&str, bool)> = DEMO_FOLDERS.iter().map(|f| (*f, true)).collect();
+    assert_eq!(include, want);
+}
+
+/// One import of all eight folders numbered the 49 hosts from 172.31.0.11 in folder order,
+/// and each host kept the agent ID of its fixture. The include list keeps both, so web sees
+/// the same hosts as with the generated union.
+#[test]
+fn demo_numbers_its_hosts_as_one_import_of_all_its_folders() {
+    let demo = Scenario::load(&scenarios_root().join("demo"), &templates(), None).unwrap();
+    let hosts = demo.model["hosts"].as_array().unwrap();
+    let ips: Vec<&str> = hosts.iter().map(|h| h["ip"].as_str().unwrap()).collect();
+    let want: Vec<String> = (11..=59).map(|n| format!("172.31.0.{n}")).collect();
+    assert_eq!(ips, want);
+
+    let mut alone = Vec::new();
+    for folder in DEMO_FOLDERS {
+        let scenario = Scenario::load(&scenarios_root().join(folder), &templates(), None).unwrap();
+        for host in scenario.model["hosts"].as_array().unwrap() {
+            alone.push((
+                host["name"].as_str().unwrap().to_string(),
+                barbecue_core::agent::agent_id_of(host),
+            ));
+        }
+    }
+    let composed: Vec<(String, String)> = hosts
+        .iter()
+        .map(|h| {
+            (
+                h["name"].as_str().unwrap().to_string(),
+                barbecue_core::agent::agent_id_of(h),
+            )
+        })
+        .collect();
+    assert_eq!(composed, alone);
+}

@@ -9,7 +9,7 @@
 //! (`directories`) or single files (`files`).
 //!
 //! - An entry that loads one folder is the scenario of that folder. `demo` loads eight, and
-//!   gets one scenario with all their hosts.
+//!   gets one scenario that includes the scenarios of the eight folders.
 //! - An entry that loads files is a named action on the scenario that holds their hosts
 //!   (healthy-27-node-SAP-cluster when it is one of them): the model difference between
 //!   that landscape and the same landscape with the entry's payloads in place, written as
@@ -646,10 +646,15 @@ pub fn generate(
             base.import.expected(),
             base.entries.clone(),
         )?;
+        let scenario = if base.folders.len() > 1 {
+            include_yaml(base)
+        } else {
+            base.import.scenario.clone()
+        };
         scenarios.push((
             base.name.clone(),
             Imported {
-                scenario: base.import.scenario.clone(),
+                scenario,
                 actions: actions_yaml(base)?,
                 tui: base.import.tui.clone(),
                 ids: ids::ids_yaml(&ids)?,
@@ -1203,6 +1208,35 @@ fn region_of(p: &Patch) -> Option<String> {
         _ => "host_discovery",
     };
     Some(format!("{}:{kind}", host.trim_matches('"')))
+}
+
+/// `scenario.yaml` of a landscape of several folders (demo): it includes the scenario of each
+/// folder, every agent paused. Loaded, it is the model that the import of all the folders
+/// gives (`Base::new`): the hosts keep the names and identities of their folder, and the
+/// loader numbers their IPs on from folder to folder, as the import does.
+fn include_yaml(base: &Base) -> String {
+    let mut out = format!(
+        "{SPDX}
+# Written by `barbecue import --photofinish` for the photofinish entry {entry}, which loads
+# the fixture folders below. Import again rather than edit it by hand.
+#
+# The fleet holds the hosts and clusters of the scenario of each folder, every agent paused:
+# an entry starts the agents of its hosts. Each host keeps the identities of its folder. The
+# IPs of a folder move up by the number of hosts before it, so the hosts are numbered from
+# 172.31.0.11 in folder order.
+name: {name}
+include:
+",
+        entry = base.name,
+        name = yaml_text(&base.name),
+    );
+    for folder in &base.folders {
+        out.push_str(&format!(
+            "- scenario: {}\n  paused: true\n",
+            yaml_text(folder)
+        ));
+    }
+    out
 }
 
 fn actions_yaml(base: &Base) -> Result<String> {
