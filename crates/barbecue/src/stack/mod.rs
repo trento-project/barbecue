@@ -42,7 +42,35 @@ pub fn state_root() -> PathBuf {
 /// `<state root>/<project>/`: the compose file, generated secrets and env files. Mode 0700.
 pub struct StackDir {
     project: String,
+    /// The state root as given, made absolute: the place that `NoStack` names.
+    root: PathBuf,
     dir: PathBuf,
+}
+
+/// There is no stack of `project` in `root`: the folder of the project is missing, or it
+/// has no stack.json (a failed `up` can leave one). A command that needs a stack refuses
+/// before any change, so the fleet commands exit 1 on it (`cli::exit`).
+#[derive(Debug)]
+pub struct NoStack {
+    pub project: String,
+    pub root: PathBuf,
+}
+
+impl std::fmt::Display for NoStack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "no stack {} in {}: run `barbecue up` first, or set {STATE_DIR_ENV} to the folder that holds it",
+            self.project,
+            self.root.display()
+        )
+    }
+}
+
+impl std::error::Error for NoStack {}
+
+fn absolute(root: &Path) -> PathBuf {
+    std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf())
 }
 
 fn validate_project(project: &str) -> Result<()> {
@@ -75,26 +103,28 @@ impl StackDir {
             .context("resolving the state folder")?;
         Ok(StackDir {
             project: project.to_string(),
+            root: absolute(root),
             dir,
         })
     }
 
     /// The existing stack of a project below the state root (`state_root`). It creates
-    /// nothing: without the folder of the project, there is no stack to read.
+    /// nothing: without the folder of the project, it fails with `NoStack`.
     pub fn open(project: &str) -> Result<StackDir> {
         validate_project(project)?;
-        let root = state_root();
+        let root = absolute(&state_root());
         let dir = root.join(project);
         if !dir.is_dir() {
-            let shown = std::path::absolute(&root).unwrap_or(root);
-            bail!(
-                "no stack {project} in {}: run `barbecue up` first, or set {STATE_DIR_ENV} to the folder that holds it",
-                shown.display()
-            );
+            return Err(NoStack {
+                project: project.to_string(),
+                root,
+            }
+            .into());
         }
         let dir = dir.canonicalize().context("resolving the state folder")?;
         Ok(StackDir {
             project: project.to_string(),
+            root,
             dir,
         })
     }
@@ -120,15 +150,20 @@ impl StackDir {
         self.path("compose.yaml")
     }
 
+    /// stack.json. Without it, there is no stack: `NoStack`.
     pub fn read_info(&self) -> Result<StackInfo> {
         let path = self.path("stack.json");
-        let text = fs::read_to_string(&path).with_context(|| {
-            format!(
-                "no stack for project {:?} here ({} is missing): run `barbecue up` first",
-                self.project,
-                path.display()
-            )
-        })?;
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(NoStack {
+                    project: self.project.clone(),
+                    root: self.root.clone(),
+                }
+                .into());
+            }
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        };
         serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
     }
 

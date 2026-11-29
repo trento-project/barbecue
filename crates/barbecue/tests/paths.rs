@@ -118,42 +118,41 @@ async fn the_state_dir_comes_from_the_environment() {
     assert!(!cwd.join(".barbecue").exists());
 }
 
-/// Only `up` creates the state folder. A command that reads a stack refuses before it
-/// creates anything, both below `BARBECUE_STATE_DIR` and below `.barbecue` of the current
-/// folder. `status` and `calls` exit 1. The fleet commands `act` and `agent` have their own
-/// exit codes, so only their failure counts here.
+/// The read commands, and the fleet commands that web calls.
+const READ_COMMANDS: [&[&str]; 4] = [
+    &["status"],
+    &["calls"],
+    &["act", "a-extra"],
+    &["agent", "stop", "a"],
+];
+
+/// Only `up` creates the state folder. A command that reads a stack refuses with exit 1
+/// before it creates anything, both below `BARBECUE_STATE_DIR` and below `.barbecue` of the
+/// current folder: for the fleet commands, a missing stack is a refusal, not a failure.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_read_command_does_not_create_the_state_dir() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");
     let cwd = tmp.path().join("elsewhere");
     fs::create_dir_all(&cwd).unwrap();
-    let exits = |args: &[&str], output: &Output| {
-        let code = output.status.code();
-        if matches!(args[0], "status" | "calls") {
-            assert_eq!(code, Some(1), "{args:?}: {}", text(output));
-        } else {
-            assert!(code.is_some_and(|c| c != 0), "{args:?}: {}", text(output));
-        }
-    };
-    for args in [
-        &["status"][..],
-        &["calls"],
-        &["act", "a-extra"],
-        &["agent", "stop", "a"],
-    ] {
+    for args in READ_COMMANDS {
         let output = barbecue(&cwd, Some(&state), args).await;
-        exits(args, &output);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {}", text(&output));
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             stderr.contains(&format!("no stack default in {}", state.display())),
             "{args:?}: {}",
             text(&output)
         );
+        assert!(
+            stderr.contains("BARBECUE_STATE_DIR"),
+            "{args:?}: {}",
+            text(&output)
+        );
         assert!(!state.exists(), "{args:?} created {}", state.display());
 
         let output = barbecue(&cwd, None, args).await;
-        exits(args, &output);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {}", text(&output));
         assert!(
             String::from_utf8_lossy(&output.stderr).contains("no stack default in "),
             "{args:?}: {}",
@@ -162,6 +161,32 @@ async fn a_read_command_does_not_create_the_state_dir() {
         assert!(
             !cwd.join(".barbecue").exists(),
             "{args:?} created .barbecue"
+        );
+    }
+}
+
+/// A failed `up` can leave the folder of the project without stack.json. That is no stack
+/// either, with the same message and exit code.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_folder_without_stack_json_is_no_stack() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    StackDir::new(&state, "default").unwrap();
+    let cwd = tmp.path().join("elsewhere");
+    fs::create_dir_all(&cwd).unwrap();
+    for args in READ_COMMANDS {
+        let output = barbecue(&cwd, Some(&state), args).await;
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {}", text(&output));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&format!("no stack default in {}", state.display())),
+            "{args:?}: {}",
+            text(&output)
+        );
+        assert!(
+            stderr.contains("BARBECUE_STATE_DIR"),
+            "{args:?}: {}",
+            text(&output)
         );
     }
 }

@@ -5,8 +5,11 @@
 //! a refusal before any change, 2 for any other error.
 //!
 //! A command returns a [`Refusal`] (or an error that wraps one) for a request that it refused
-//! before it changed anything: an unknown host, an unknown action, a catalog error. Every
-//! other error, such as a controller that is down, a timeout or a bad stack, is a failure.
+//! before it changed anything: an unknown host, an unknown action, a catalog error. A
+//! missing stack ([`NoStack`]) is a refusal too. Every other error, such as a controller
+//! that is down, a timeout or a bad stack file, is a failure.
+
+use crate::stack::NoStack;
 
 use anyhow::Result;
 
@@ -28,7 +31,10 @@ pub fn code_of(result: Result<()>) -> i32 {
         Ok(()) => 0,
         Err(error) => {
             eprintln!("barbecue: {error:#}");
-            if error.chain().any(|cause| cause.is::<Refusal>()) {
+            if error
+                .chain()
+                .any(|cause| cause.is::<Refusal>() || cause.is::<NoStack>())
+            {
                 1
             } else {
                 2
@@ -49,5 +55,17 @@ mod tests {
         let wrapped: Result<()> = Err(Refusal("no".into())).context("acting");
         assert_eq!(code_of(wrapped), 1);
         assert_eq!(code_of(Err(anyhow::anyhow!("down"))), 2);
+    }
+
+    /// A missing stack is refused before any change.
+    #[test]
+    fn a_missing_stack_exits_1() {
+        let missing = || NoStack {
+            project: "default".into(),
+            root: "/tmp/state".into(),
+        };
+        assert_eq!(code_of(Err(missing().into())), 1);
+        let wrapped: Result<()> = Err(missing()).context("acting");
+        assert_eq!(code_of(wrapped), 1);
     }
 }
