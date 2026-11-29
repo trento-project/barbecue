@@ -7,6 +7,7 @@
 use super::model::{CallPattern, Fields, Matcher, Step, Target};
 use crate::roundtrip;
 use crate::stack::{CallQuery, ControllerClient, StatusError};
+use crate::trento::env::{ensa_version, text};
 use crate::trento::{Deregistration, OperationTarget, Trento};
 use barbecue_core::api::{CallKind, CallRecord, HostInfo};
 use barbecue_core::identity::{authkey, web_cluster_id};
@@ -220,6 +221,9 @@ pub struct Env<'a> {
     /// `start_checks` retries web's "no checks selected" answer, and how often they look.
     pub checks_timeout: Duration,
     pub checks_every: Duration,
+    /// How long `start_checks` waits until web knows the ENSA version of an `ascs_ers`
+    /// cluster.
+    pub ensa_timeout: Duration,
 }
 
 impl<'a> Env<'a> {
@@ -420,6 +424,7 @@ pub async fn attempt(env: &Env<'_>, scope: &Scope, step: &Step) -> Result<(), Fa
         Step::StartChecks { cluster } => {
             let id = scope.cluster_id(cluster);
             wait_members(env, scope, cluster, &id).await?;
+            wait_ensa_version(env, cluster, &id).await?;
             // The execution that exists now is the one a later read must not accept.
             let before = io(env.trento()?.last_execution(&id).await)?
                 .as_ref()
@@ -729,6 +734,75 @@ async fn wait_for_members(
             )));
         }
         tokio::time::sleep(env.checks_every).await;
+    }
+}
+
+/// Waits until the ENSA version that web computes for the `ascs_ers` cluster `id` is `ensa1` or
+/// `ensa2`. Web takes it from the SAP systems that have an application instance on a node of
+/// the cluster, and sends `unknown` before such a system is registered. Wanda 2.2.0 then
+/// filters out every check (they apply to `ensa1` and `ensa2` only), stores no execution, and
+/// web has answered 202 already (CI run 46200737670). Other cluster types need no wait.
+async fn wait_ensa_version(env: &Env<'_>, name: &str, id: &str) -> Result<(), Fail> {
+    let start = Instant::now();
+    loop {
+        let trento = env.trento()?;
+        let clusters = io(trento.clusters().await)?;
+        let Some(cluster) = clusters
+            .iter()
+            .find(|c| c.get("id").and_then(Value::as_str) == Some(id))
+            .filter(|c| c.get("type").and_then(Value::as_str) == Some("ascs_ers"))
+        else {
+            return Ok(());
+        };
+        let hosts = io(trento.hosts().await)?;
+        let sap_systems = io(trento.sap_systems().await)?;
+        let version = ensa_version(cluster, &hosts, &sap_systems);
+        if matches!(version.as_str(), "ensa1" | "ensa2") {
+            return Ok(());
+        }
+        if start.elapsed() >= env.ensa_timeout {
+            return Err(Fail::Infra(format!(
+                "web computes ensa_version {version} for cluster {name} after {}, so wanda would \
+                 drop an execution as no_checks_selected (the checks apply to ensa1 and ensa2). \
+                 /api/v1/sap_systems lists for its nodes: {}",
+                super::run::human(env.ensa_timeout),
+                sap_systems_of_nodes(id, &hosts, &sap_systems)
+            )));
+        }
+        tokio::time::sleep(env.checks_every).await;
+    }
+}
+
+/// The SAP systems of `/api/v1/sap_systems` that have an application instance on a node of
+/// the cluster `id`, as `SID (ensa_version)`, for a message.
+fn sap_systems_of_nodes(id: &str, hosts: &[Value], sap_systems: &[Value]) -> String {
+    let nodes: Vec<&str> = hosts
+        .iter()
+        .filter(|h| text(h, "cluster_id") == Some(id))
+        .filter_map(|h| text(h, "id"))
+        .collect();
+    let listed: Vec<String> = sap_systems
+        .iter()
+        .filter(|system| {
+            system
+                .get("application_instances")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|a| text(a, "host_id").is_some_and(|h| nodes.contains(&h)))
+        })
+        .map(|system| {
+            format!(
+                "{} ({})",
+                text(system, "sid").unwrap_or("?"),
+                text(system, "ensa_version").unwrap_or("no ensa_version")
+            )
+        })
+        .collect();
+    if listed.is_empty() {
+        "no SAP system".into()
+    } else {
+        listed.join(", ")
     }
 }
 

@@ -89,6 +89,11 @@ struct Inner {
     operation_404s: u32,
     /// Cluster operations still to answer 404 although every node is a member.
     operation_404s_left: u32,
+    /// The cluster is an `ascs_ers` cluster, and web lists the SAP system of its nodes (with
+    /// ENSA version `ensa2`) only after this many reads of `/api/v1/sap_systems`.
+    app_instance_lag: Option<u32>,
+    /// Checks executions requested while web still did not list the SAP system.
+    starts_before_app_instances: u32,
 }
 
 #[derive(Clone)]
@@ -267,6 +272,16 @@ impl Mock {
             i.member_lag = Some((host.to_string(), reads));
         })
     }
+    /// The cluster is of type `ascs_ers`, and web omits its SAP system from the next `reads`
+    /// reads of `/api/v1/sap_systems`. Like wanda 2.2.0, `request_execution` stores no
+    /// execution while the SAP system is missing (the ENSA version is `unknown`).
+    pub fn set_app_instance_lag(&self, reads: u32) {
+        self.with(|i| i.app_instance_lag = Some(reads))
+    }
+    /// The `request_execution` posts made while web did not list the SAP system yet.
+    pub fn starts_before_app_instances(&self) -> u32 {
+        self.with(|i| i.starts_before_app_instances)
+    }
     /// The `request_execution` posts made while a node was not a member of the cluster yet.
     pub fn starts_before_members(&self) -> u32 {
         self.with(|i| i.starts_before_members)
@@ -353,6 +368,7 @@ async fn run_specs_full(
         sync_every: Duration::from_millis(10),
         checks_timeout: Duration::from_millis(300),
         checks_every: Duration::from_millis(10),
+        ensa_timeout: Duration::from_millis(300),
         fail_fast,
         filter: filter.map(str::to_string),
         progress: false,
@@ -469,7 +485,7 @@ async fn web_clusters(State(i): Shared, headers: HeaderMap) -> Response {
         .iter()
         .map(|(salt, health)| {
             let id = web_cluster_id(&authkey(salt, "hana_cluster"));
-            json!({
+            let mut cluster = json!({
                 "selected_checks": i.selected.get(&id).cloned().unwrap_or_default(),
                 "id": id,
                 "name": "hana_cluster",
@@ -478,7 +494,13 @@ async fn web_clusters(State(i): Shared, headers: HeaderMap) -> Response {
                     "sr_health_state": "4",
                     "nodes": [{ "name": "node01" }, { "name": "node02" }],
                 },
-            })
+            });
+            if i.app_instance_lag.is_some() {
+                cluster["type"] = json!("ascs_ers");
+                cluster["additional_sids"] = json!(["HA1"]);
+                cluster["sap_instances"] = json!([{ "instance_number": "00" }]);
+            }
+            cluster
         })
         .collect();
     Json(clusters).into_response()
@@ -511,7 +533,15 @@ async fn web_sap_systems(State(i): Shared, headers: HeaderMap) -> Response {
     if !authorized(&headers) {
         return unauthorized();
     }
-    let i = i.lock().unwrap();
+    let mut i = i.lock().unwrap();
+    let with_ensa = match i.app_instance_lag.as_mut() {
+        Some(left) if *left > 0 => {
+            *left -= 1;
+            return Json(Vec::<Value>::new()).into_response();
+        }
+        Some(_) => true,
+        None => false,
+    };
     let systems: Vec<Value> = known(&i)
         .iter()
         .map(|(salt, _)| {
@@ -519,9 +549,10 @@ async fn web_sap_systems(State(i): Shared, headers: HeaderMap) -> Response {
                 "id": format!("sys-{salt}"),
                 "sid": "HA1",
                 "health": "passing",
+                "ensa_version": with_ensa.then_some("ensa2"),
                 "application_instances": hosts_of(salt)
                     .iter()
-                    .map(|h| json!({ "host_id": h.agent_id, "instance_number": "00", "status": "green" }))
+                    .map(|h| json!({ "host_id": h.agent_id, "sid": "HA1", "instance_number": "00", "status": "green" }))
                     .collect::<Vec<_>>(),
             })
         })
@@ -570,7 +601,9 @@ async fn web_post(
         if i.member_lag.as_ref().is_some_and(|(_, left)| *left > 0) {
             i.starts_before_members += 1;
         }
-        if let Some(next) = i.execution_after_start.take() {
+        if i.app_instance_lag.is_some_and(|left| left > 0) {
+            i.starts_before_app_instances += 1;
+        } else if let Some(next) = i.execution_after_start.take() {
             i.last_execution = Some(next);
         }
     } else if let Some(checks) = body["checks"].as_array() {

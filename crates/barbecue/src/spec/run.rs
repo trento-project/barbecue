@@ -25,12 +25,20 @@ pub struct Options {
     /// `start_checks` retries web's "no checks selected" answer, and how often they look.
     pub checks_timeout: Duration,
     pub checks_every: Duration,
+    /// How long `start_checks` waits until web knows the ENSA version of an `ascs_ers`
+    /// cluster.
+    pub ensa_timeout: Duration,
     pub fail_fast: bool,
     /// Run only the specs whose name or file contains this text, ignoring case.
     pub filter: Option<String>,
     /// Print one line per step to stderr.
     pub progress: bool,
 }
+
+/// The default bound of the wait for the ENSA version. The application instances of a new
+/// identity register at the next SAP discovery of their hosts, which runs every 10 s, so the
+/// bound covers two periods and the time web needs to handle the discovery.
+pub const ENSA_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl Default for Options {
     fn default() -> Options {
@@ -41,6 +49,7 @@ impl Default for Options {
             sync_every: Duration::from_millis(100),
             checks_timeout: Duration::from_secs(10),
             checks_every: Duration::from_millis(250),
+            ensa_timeout: ENSA_TIMEOUT,
             fail_fast: false,
             filter: None,
             progress: false,
@@ -192,6 +201,7 @@ impl<'a> Runner<'a> {
             sync_every: self.options.sync_every,
             checks_timeout: self.options.checks_timeout,
             checks_every: self.options.checks_every,
+            ensa_timeout: self.options.ensa_timeout,
         };
         let mut steps = Vec::new();
         let mut status = Status::Passed;
