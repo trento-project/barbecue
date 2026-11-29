@@ -115,3 +115,40 @@ fn the_cli_build_passes_the_version_and_revision() {
         assert!(build["env"].get(name).is_some(), "{name}: {build}");
     }
 }
+
+/// The CLI links against the glibc of its runner. A fixed image keeps that floor where
+/// web's runners are, and `ubuntu-latest` would move it.
+#[test]
+fn the_cli_builds_on_a_pinned_runner() {
+    let workflow = workflow();
+    let entries = job(&workflow, "cli")
+        .pointer("/strategy/matrix/include")
+        .and_then(Value::as_array)
+        .expect("the cli job has a matrix of targets");
+    let linux = entries
+        .iter()
+        .find(|e| e["target"] == "x86_64-unknown-linux-gnu")
+        .expect("a matrix entry for x86_64-unknown-linux-gnu");
+    assert_eq!(linux["runner"], "ubuntu-24.04");
+}
+
+/// `cosign verify` of these signatures needs a v3 client, so the signing client is pinned.
+#[test]
+fn the_images_are_signed_with_cosign_v3() {
+    let workflow = workflow();
+    let steps = job(&workflow, "images")["steps"]
+        .as_array()
+        .expect("the images job has steps");
+    let installer = steps
+        .iter()
+        .find(|s| {
+            s["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.starts_with("sigstore/cosign-installer@"))
+        })
+        .expect("a step installs cosign");
+    assert_eq!(
+        installer.pointer("/with/cosign-release"),
+        Some(&json!("v3.1.4"))
+    );
+}

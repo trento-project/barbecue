@@ -90,8 +90,9 @@ jobs:
         # binary. The asset name barbecue-<target>.tar.gz has the arch and the OS, which is
         # what jaxxstorm/action-install-gh-release matches without settings.
         include:
+          # A fixed image, not ubuntu-latest: the CLI needs the glibc of its runner or newer.
           - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -188,6 +189,9 @@ jobs:
       # https://github.com/sigstore/cosign-installer
       - name: Install cosign
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          # `cosign verify` of these signatures needs a v3 client too.
+          cosign-release: v3.1.4
 
       - name: Setup Docker buildx
         uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003
