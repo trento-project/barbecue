@@ -12,6 +12,7 @@ pub mod agent;
 pub mod calls;
 pub mod coverage;
 pub mod down;
+pub mod ids;
 pub mod import;
 pub mod photofinish;
 pub mod roundtrip;

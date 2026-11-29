@@ -104,3 +104,192 @@ pub fn salt_pinned_identities(model: &mut serde_json::Value, salt: &str) {
         }
     }
 }
+
+/// The IDs that web shows for a scenario, by the name that a test author knows.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct WebIds {
+    /// Host name to agent ID.
+    pub hosts: std::collections::BTreeMap<String, String>,
+    /// Cluster name to web cluster ID.
+    pub clusters: std::collections::BTreeMap<String, String>,
+    /// HANA SID to web database ID.
+    pub databases: std::collections::BTreeMap<String, String>,
+    /// Application SID to web SAP system ID.
+    pub sap_systems: std::collections::BTreeMap<String, String>,
+}
+
+/// Adds `key -> id` to `map`. The same ID again is fine (several hosts of one system); another
+/// ID for a key that is there is an error that names the map, the key and both IDs.
+fn put(
+    map: &mut std::collections::BTreeMap<String, String>,
+    what: &str,
+    key: &str,
+    id: String,
+) -> anyhow::Result<()> {
+    match map.get(key) {
+        Some(known) if *known != id => {
+            anyhow::bail!("{what}: {key} is {known} and {id}: the scenario defines it twice")
+        }
+        Some(_) => {}
+        None => {
+            map.insert(key.to_string(), id);
+        }
+    }
+    Ok(())
+}
+
+fn str_at<'a>(value: &'a serde_json::Value, key: &str) -> &'a str {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+}
+
+/// The database `(sid, landscape id)` pairs of a host: imported `sap.systems[]` entries with a
+/// `landscape_id`, and the `sap.hana` of a hand-made host. `nameserver.ini` renders the
+/// landscape id (`templates/sap/imported_nameserver.j2`, `templates/files/nameserver.ini.j2`).
+fn host_databases(host: &serde_json::Value) -> Vec<(String, String, Vec<String>)> {
+    let mut out = Vec::new();
+    let systems = host.pointer("/sap/systems").and_then(|s| s.as_array());
+    for system in systems.into_iter().flatten() {
+        let landscape = str_at(system, "landscape_id");
+        if landscape.is_empty() {
+            continue;
+        }
+        let tenants = system
+            .get("databases")
+            .and_then(|d| d.as_array())
+            .into_iter()
+            .flatten()
+            .map(|d| str_at(d, "Database").to_string())
+            .collect();
+        out.push((
+            str_at(system, "sid").to_string(),
+            landscape.to_string(),
+            tenants,
+        ));
+    }
+    if let Some(hana) = host.pointer("/sap/hana") {
+        let landscape = str_at(hana, "landscape_id");
+        if !landscape.is_empty() {
+            let sid = str_at(hana, "sid").to_string();
+            out.push((sid.clone(), landscape.to_string(), vec![sid]));
+        }
+    }
+    out
+}
+
+/// The addresses of a model host: `ip`, `network.addresses` without the prefix length.
+fn host_addresses(host: &serde_json::Value) -> Vec<String> {
+    let mut out: Vec<String> = host
+        .get("ip")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .into_iter()
+        .collect();
+    let listed = host
+        .pointer("/network/addresses")
+        .and_then(|a| a.as_array());
+    for address in listed.into_iter().flatten().filter_map(|a| a.as_str()) {
+        out.push(address.split('/').next().unwrap_or(address).to_string());
+    }
+    out
+}
+
+/// The address that an application's `SAPDBHOST` resolves to: itself when it is an address,
+/// else the address of the host of that name, else the `network.hosts` entry that lists it
+/// (sapsystem.go GetDBAddress).
+fn resolve_db_host(hosts: &[serde_json::Value], db_host: &str) -> Option<String> {
+    if db_host.parse::<std::net::IpAddr>().is_ok() {
+        return Some(db_host.to_string());
+    }
+    if let Some(host) = hosts.iter().find(|h| str_at(h, "name") == db_host) {
+        return host_addresses(host).into_iter().next();
+    }
+    hosts
+        .iter()
+        .flat_map(|h| {
+            h.pointer("/network/hosts")
+                .and_then(|a| a.as_array())
+                .into_iter()
+                .flatten()
+        })
+        .find(|entry| {
+            entry
+                .get("names")
+                .and_then(|n| n.as_array())
+                .is_some_and(|names| names.iter().any(|n| n.as_str() == Some(db_host)))
+        })
+        .map(|entry| str_at(entry, "ip").to_string())
+}
+
+/// The web IDs of a loaded scenario model, from the model alone. Each value comes from what
+/// the agent reads, which the scenario pins or fills (`Scenario::load`):
+/// - host: `agent.force_id`, or the UUIDv5 of `machine_id`;
+/// - cluster: the MD5 of the corosync authkey, `authkey_hex`;
+/// - database: the MD5 of the landscape id in `nameserver.ini`, `landscape_id`;
+/// - SAP system: its tenant, `dbs/hdb/dbname` of the profile, below the web ID of the database
+///   that web finds by address (`SAPDBHOST`) and tenant.
+///
+/// An application whose database is not in the model has no SAP system ID. A name that two
+/// hosts, clusters, databases or SAP systems share with different IDs is an error.
+pub fn web_ids(model: &serde_json::Value) -> anyhow::Result<WebIds> {
+    use anyhow::Context;
+    let hosts: Vec<serde_json::Value> = model
+        .get("hosts")
+        .and_then(|h| h.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut ids = WebIds::default();
+    for host in &hosts {
+        let id = crate::agent::agent_id_of(host);
+        put(&mut ids.hosts, "hosts", str_at(host, "name"), id)?;
+    }
+    let clusters = model.get("clusters").and_then(|c| c.as_array());
+    for cluster in clusters.into_iter().flatten() {
+        let name = str_at(cluster, "name");
+        let key = hex::decode(str_at(cluster, "authkey_hex"))
+            .with_context(|| format!("cluster {name}: authkey_hex is not hex"))?;
+        put(&mut ids.clusters, "clusters", name, web_cluster_id(&key))?;
+    }
+    // Databases: (sid, web id, tenants, addresses of the host).
+    let mut databases = Vec::new();
+    for host in &hosts {
+        for (sid, landscape, tenants) in host_databases(host) {
+            let web = web_id(&cluster_id(landscape.as_bytes()));
+            put(&mut ids.databases, "databases", &sid, web.clone())?;
+            databases.push((web, tenants, host_addresses(host)));
+        }
+    }
+    for host in &hosts {
+        let systems = host.pointer("/sap/systems").and_then(|s| s.as_array());
+        for system in systems.into_iter().flatten() {
+            let profile = system.get("profile");
+            let text = |key: &str| {
+                profile
+                    .map(|p| str_at(p, key))
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let tenant = text("dbs/hdb/dbname");
+            if !str_at(system, "landscape_id").is_empty() || tenant.is_empty() {
+                continue;
+            }
+            let address = resolve_db_host(&hosts, &text("SAPDBHOST"));
+            let database = databases.iter().find(|(_, tenants, addresses)| {
+                tenants.contains(&tenant) && address.as_ref().is_some_and(|a| addresses.contains(a))
+            });
+            if let Some((web, _, _)) = database
+                && let Some(id) = web_sap_system_id(web, &tenant)
+            {
+                put(
+                    &mut ids.sap_systems,
+                    "sap_systems",
+                    str_at(system, "sid"),
+                    id,
+                )?;
+            }
+        }
+    }
+    Ok(ids)
+}

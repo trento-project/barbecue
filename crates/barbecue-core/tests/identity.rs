@@ -156,3 +156,95 @@ fn salting_replaces_every_pinned_identity() {
         *landscape
     );
 }
+
+mod web_ids {
+    use barbecue_core::identity::web_ids;
+    use serde_json::{Value, json};
+
+    fn host(name: &str, ip: &str, machine_id: &str, systems: Value) -> Value {
+        json!({"name": name, "ip": ip, "machine_id": machine_id, "sap": {"systems": systems}})
+    }
+
+    fn database(sid: &str, landscape: &str) -> Value {
+        json!({"sid": sid, "landscape_id": landscape, "databases": [{"Database": "TEN"}]})
+    }
+
+    fn application(sid: &str, db_host: &str) -> Value {
+        json!({"sid": sid, "profile": {"SAPDBHOST": db_host, "dbs/hdb/dbname": "TEN"}})
+    }
+
+    fn refusal(model: &Value) -> String {
+        format!("{:#}", web_ids(model).unwrap_err())
+    }
+
+    #[test]
+    fn a_host_without_force_id_gets_the_uuid5_of_its_machine_id() {
+        let model = json!({"hosts": [host("node01", "10.0.0.1", "0123456789abcdef0123456789abcdef", json!([]))]});
+        let ids = web_ids(&model).unwrap();
+        // uuid5(fb92284e-aa5e-47f6-a883-bf9469e7a0dc, machine_id), computed outside the crate.
+        assert_eq!(ids.hosts["node01"], "24edc50d-fd80-5dcf-bbe2-ec1ee1abccaf");
+    }
+
+    #[test]
+    fn one_system_on_several_hosts_is_not_a_duplicate() {
+        let model = json!({"hosts": [
+            host("a", "10.0.0.1", "aa", json!([database("HDD", "L1")])),
+            host("b", "10.0.0.2", "bb", json!([database("HDD", "L1")])),
+        ]});
+        assert_eq!(web_ids(&model).unwrap().databases.len(), 1);
+    }
+
+    #[test]
+    fn two_databases_with_one_sid_are_refused() {
+        let model = json!({"hosts": [
+            host("a", "10.0.0.1", "aa", json!([database("HDD", "L1")])),
+            host("b", "10.0.0.2", "bb", json!([database("HDD", "L2")])),
+        ]});
+        let message = refusal(&model);
+        assert!(
+            message.contains("databases") && message.contains("HDD"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn two_sap_systems_with_one_sid_are_refused() {
+        let model = json!({"hosts": [
+            host("a", "10.0.0.1", "aa", json!([database("HD1", "L1")])),
+            host("b", "10.0.0.2", "bb", json!([database("HD2", "L2")])),
+            host("c", "10.0.0.3", "cc", json!([application("NWD", "10.0.0.1")])),
+            host("d", "10.0.0.4", "dd", json!([application("NWD", "10.0.0.2")])),
+        ]});
+        let message = refusal(&model);
+        assert!(
+            message.contains("sap_systems") && message.contains("NWD"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn two_hosts_with_one_name_are_refused() {
+        let model = json!({"hosts": [
+            host("a", "10.0.0.1", "aa", json!([])),
+            host("a", "10.0.0.2", "bb", json!([])),
+        ]});
+        let message = refusal(&model);
+        assert!(
+            message.contains("hosts") && message.contains('a'),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn two_clusters_with_one_name_are_refused() {
+        let model = json!({"hosts": [], "clusters": [
+            {"name": "c", "authkey_hex": "00"},
+            {"name": "c", "authkey_hex": "01"},
+        ]});
+        let message = refusal(&model);
+        assert!(
+            message.contains("clusters") && message.contains('c'),
+            "{message}"
+        );
+    }
+}
