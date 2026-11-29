@@ -45,6 +45,8 @@ enum Command {
     Coverage(cli::coverage::CoverageArgs),
     /// Compare the payloads the agents sent (collector mode) with a fixture folder.
     Roundtrip(cli::roundtrip::RoundtripArgs),
+    /// Print the web IDs (hosts, clusters, databases, SAP systems) that a scenario produces.
+    Ids(cli::ids::IdsArgs),
     /// Turn a photofinish fixture folder into a scenario folder.
     Import(cli::import::ImportArgs),
     /// Put the stack in the state of a photofinish entry of web 3.2.0.
@@ -142,13 +144,14 @@ async fn main() -> Result<()> {
         Command::Up(args) => cli::up::run(args).await,
         Command::Down(args) => cli::down::run(args).await,
         Command::Status(args) => cli::status::run(args).await,
-        Command::Act(args) => cli::act::run(args).await,
+        Command::Act(args) => std::process::exit(cli::exit::code_of(cli::act::run(args).await)),
         Command::Calls(args) => cli::calls::run(args).await,
         Command::Tui(args) => barbecue::tui::run(args).await,
         Command::Trento(args) => cli::trento::run(args).await,
         Command::Import(args) => cli::import::run(args),
+        Command::Ids(args) => cli::ids::run(args),
         Command::Photofinish(args) => cli::photofinish::run(args).await,
-        Command::Agent(args) => cli::agent::run(args).await,
+        Command::Agent(args) => std::process::exit(cli::exit::code_of(cli::agent::run(args).await)),
         Command::Test(args) => match cli::test::run(args).await {
             Ok(code) => std::process::exit(code),
             Err(e) => {

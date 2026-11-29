@@ -10,9 +10,10 @@
 //! also sets `agent.stopped`, so a later photofinish entry keeps the agent stopped (a restore
 //! entry starts it).
 
+use super::exit::Refusal;
 use super::{ProjectArg, print_json};
 use crate::stack::StackDir;
-use anyhow::{Result, bail};
+use anyhow::Result;
 use barbecue_core::model::Patch;
 use clap::{Args, Subcommand};
 use serde_json::json;
@@ -69,7 +70,7 @@ pub async fn run(args: AgentArgs) -> Result<()> {
             }
         }
         if !unknown.is_empty() {
-            bail!(
+            return Err(Refusal(format!(
                 "no host or agent ID {} in the stack (hosts: {})",
                 unknown.join(", "),
                 hosts
@@ -77,7 +78,8 @@ pub async fn run(args: AgentArgs) -> Result<()> {
                     .map(|h| h.name.as_str())
                     .collect::<Vec<_>>()
                     .join(", ")
-            );
+            ))
+            .into());
         }
         names
     };
