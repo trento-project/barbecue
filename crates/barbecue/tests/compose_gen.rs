@@ -29,7 +29,7 @@ fn spec(with_server: bool, arm64: bool) -> ComposeSpec {
         repo: PathBuf::from("/src/barbecue"),
         scenarios_root: PathBuf::from("/src/barbecue/scenarios"),
         scenario: "hana-scale-up".into(),
-        templates: PathBuf::from("/src/barbecue/templates"),
+        templates: Some(PathBuf::from("/src/barbecue/templates")),
         state_dir: PathBuf::from("/src/barbecue/.barbecue/demo"),
         agent_source: AgentSource::Rpm,
         images: Images::Build,
@@ -204,6 +204,26 @@ fn compose_mounts_scenarios_and_templates_read_only() {
         command
             .windows(2)
             .any(|w| w == ["--scenario", "/scenarios/hana-scale-up"])
+    );
+}
+
+/// A stack on the templates built into barbecue mounts none: the controller image carries
+/// them at `/templates`.
+#[test]
+fn without_a_template_folder_the_controller_uses_the_templates_of_its_image() {
+    let mut spec = spec(false, false);
+    spec.templates = None;
+    let compose = generate(&spec);
+    let controller = service(&compose, "controller");
+    assert_eq!(
+        strings(&controller["volumes"]),
+        ["/src/barbecue/scenarios:/scenarios:ro"]
+    );
+    let command = strings(&controller["command"]);
+    assert!(
+        command
+            .windows(2)
+            .any(|w| w == ["--templates", "/templates"])
     );
 }
 

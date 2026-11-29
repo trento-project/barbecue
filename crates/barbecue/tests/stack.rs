@@ -107,7 +107,7 @@ fn compose_spec(stack: &StackDir) -> ComposeSpec {
         repo: PathBuf::from("/src"),
         scenarios_root: PathBuf::from("/src/scenarios"),
         scenario: "s".into(),
-        templates: PathBuf::from("/src/templates"),
+        templates: Some(PathBuf::from("/src/templates")),
         state_dir: stack.dir().to_path_buf(),
         agent_source: AgentSource::Rpm,
         images: Images::Build,

@@ -23,30 +23,47 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-/// The folder that holds the state of every stack, relative to the current directory.
+/// The folder that holds the state of every stack, relative to the current directory, when
+/// `BARBECUE_STATE_DIR` is not set.
 pub const STATE_ROOT: &str = ".barbecue";
+/// The environment variable that names the folder of the stack states.
+pub const STATE_DIR_ENV: &str = "BARBECUE_STATE_DIR";
 pub const DEFAULT_PROJECT: &str = "default";
 
-/// `.barbecue/<project>/`: the compose file, generated secrets and env files. Mode 0700.
+/// The folder that holds the state of every stack: `BARBECUE_STATE_DIR`, else `.barbecue`
+/// in the current directory. An empty value counts as unset.
+pub fn state_root() -> PathBuf {
+    std::env::var_os(STATE_DIR_ENV)
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(STATE_ROOT))
+}
+
+/// `<state root>/<project>/`: the compose file, generated secrets and env files. Mode 0700.
 pub struct StackDir {
     project: String,
     dir: PathBuf,
 }
 
+fn validate_project(project: &str) -> Result<()> {
+    let valid = project
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && project
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'));
+    ensure!(
+        valid,
+        "project {project:?}: use lowercase letters, digits, - and _, starting with a letter or digit"
+    );
+    Ok(())
+}
+
 impl StackDir {
     /// Creates the folder if needed. A project name is a lowercase compose name.
     pub fn new(root: &Path, project: &str) -> Result<StackDir> {
-        let valid = project
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && project
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'));
-        ensure!(
-            valid,
-            "project {project:?}: use lowercase letters, digits, - and _, starting with a letter or digit"
-        );
+        validate_project(project)?;
         for dir in [root.to_path_buf(), root.join(project)] {
             fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
             fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
@@ -62,9 +79,29 @@ impl StackDir {
         })
     }
 
-    /// The stack of a project below `.barbecue/` in the current directory.
+    /// The existing stack of a project below the state root (`state_root`). It creates
+    /// nothing: without the folder of the project, there is no stack to read.
     pub fn open(project: &str) -> Result<StackDir> {
-        StackDir::new(Path::new(STATE_ROOT), project)
+        validate_project(project)?;
+        let root = state_root();
+        let dir = root.join(project);
+        if !dir.is_dir() {
+            let shown = std::path::absolute(&root).unwrap_or(root);
+            bail!(
+                "no stack {project} in {}: run `barbecue up` first, or set {STATE_DIR_ENV} to the folder that holds it",
+                shown.display()
+            );
+        }
+        let dir = dir.canonicalize().context("resolving the state folder")?;
+        Ok(StackDir {
+            project: project.to_string(),
+            dir,
+        })
+    }
+
+    /// The stack of a project below the state root, created if needed, for `barbecue up`.
+    pub fn create(project: &str) -> Result<StackDir> {
+        StackDir::new(&state_root(), project)
     }
 
     pub fn project(&self) -> &str {
@@ -138,6 +175,12 @@ pub struct StackInfo {
     /// The CA of an external server (`up --ca-file`), copied into the state folder.
     #[serde(default)]
     pub ca_file: Option<PathBuf>,
+    /// The template folder of the stack (absolute), which the controller mounts at
+    /// `/templates`. `None`: the templates built into barbecue, and the controller uses the
+    /// copy in its image. The commands that load the scenario on this machine take the
+    /// templates from here, see `crate::templates::of_stack`.
+    #[serde(default)]
+    pub templates: Option<PathBuf>,
 }
 
 fn default_port_base() -> u16 {
@@ -169,6 +212,7 @@ impl StackInfo {
             subnet: subnet.to_string(),
             collector: false,
             ca_file: None,
+            templates: None,
         }
     }
 

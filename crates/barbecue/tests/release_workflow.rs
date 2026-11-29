@@ -21,6 +21,22 @@ fn job<'a>(workflow: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no job {name}"))
 }
 
+/// These tests read release.yml, so a pull request that changes it runs the Rust workflow.
+#[test]
+fn a_change_to_the_release_workflow_runs_these_tests() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/rust.yml");
+    let text = std::fs::read_to_string(&path).expect("rust.yml exists");
+    let rust: Value = serde_yaml_ng::from_str(&text).expect("rust.yml is YAML");
+    let paths = rust
+        .pointer("/on/pull_request/paths")
+        .and_then(Value::as_array)
+        .expect("rust.yml filters pull requests by path");
+    assert!(
+        paths.contains(&json!(".github/workflows/release.yml")),
+        "{paths:?}"
+    );
+}
+
 /// A `v*` tag publishes a release, `main` publishes images, and nothing else triggers it.
 #[test]
 fn only_tags_and_main_publish() {

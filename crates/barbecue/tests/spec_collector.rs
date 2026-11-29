@@ -516,6 +516,7 @@ async fn barbecue_test_runs_collector_specs_without_trento() {
             subnet: "172.31.0.0/24".into(),
             collector: true,
             ca_file: None,
+            templates: None,
         })
         .unwrap();
     fs::write(dir.join("java.yaml"), matching_spec("10s")).unwrap();

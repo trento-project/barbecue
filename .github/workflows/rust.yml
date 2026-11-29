@@ -14,6 +14,8 @@ on:
       - "Cargo.*"
       - "rust-toolchain.toml"
       - ".github/workflows/rust.yml"
+      # tests/release_workflow.rs holds it to the names in the CLI.
+      - ".github/workflows/release.yml"
   workflow_dispatch:
 
 permissions:

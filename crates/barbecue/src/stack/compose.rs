@@ -341,13 +341,15 @@ pub struct ComposeSpec {
     pub ports: Ports,
     /// The hosts with their IPs in `subnet`, see `relocate_hosts`.
     pub hosts: Vec<FakeHost>,
-    /// The barbecue checkout: the build context of both images.
+    /// The barbecue checkout: the build context of both images, when the stack builds them.
     pub repo: PathBuf,
     /// Mounted at `/scenarios`. A reset may load any scenario below it.
     pub scenarios_root: PathBuf,
     /// The folder name of the scenario below `scenarios_root`.
     pub scenario: String,
-    pub templates: PathBuf,
+    /// A template folder mounted over `/templates` of the controller. `None`: the controller
+    /// uses the templates in its image.
+    pub templates: Option<PathBuf>,
     /// `.barbecue/<project>/`: env files, the postgres init script, the agent build context.
     pub state_dir: PathBuf,
     pub agent_source: AgentSource,
@@ -562,10 +564,13 @@ fn controller(spec: &ComposeSpec) -> Service {
         environment: BTreeMap::from([("BARBECUE_SUBNET".to_string(), spec.subnet.to_string())]),
         env_file: vec![spec.state_file("barbecue.env")],
         ports: vec![localhost_port(spec.ports.controller(), CONTROLLER_PORT)],
-        volumes: vec![
-            format!("{}:/scenarios:ro", path_text(&spec.scenarios_root)),
-            format!("{}:/templates:ro", path_text(&spec.templates)),
-        ],
+        volumes: std::iter::once(format!("{}:/scenarios:ro", path_text(&spec.scenarios_root)))
+            .chain(
+                spec.templates
+                    .iter()
+                    .map(|dir| format!("{}:/templates:ro", path_text(dir))),
+            )
+            .collect(),
         networks: on_network(),
         ..Service::default()
     }

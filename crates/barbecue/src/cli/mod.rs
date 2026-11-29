@@ -26,8 +26,8 @@ use serde::Serialize;
 
 #[derive(Args, Debug, Clone)]
 pub struct ProjectArg {
-    /// The stack name. Its state lives in `.barbecue/<project>/`, its compose project is
-    /// `barbecue-<project>`.
+    /// The stack name. Its state lives in `<project>/` of `BARBECUE_STATE_DIR`, else of
+    /// `.barbecue/` in the current folder. Its compose project is `barbecue-<project>`.
     #[arg(long, env = "BARBECUE_PROJECT", default_value = DEFAULT_PROJECT)]
     pub project: String,
 }

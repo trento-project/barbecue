@@ -41,6 +41,7 @@ fn workdir(mock: &Mock) -> tempfile::TempDir {
             subnet: "172.31.0.0/24".into(),
             collector: false,
             ca_file: None,
+            templates: None,
         })
         .unwrap();
     dir

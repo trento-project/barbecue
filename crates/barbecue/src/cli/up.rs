@@ -12,6 +12,7 @@ use crate::stack::secrets::{self, Secrets};
 use crate::stack::trento::Trento;
 use crate::stack::{StackDir, StackInfo, compose as docker_compose, docker_is_arm64, read_secret};
 use crate::stack::{reach, registered};
+use crate::templates::{self, TemplatesDir};
 use anyhow::{Context, Result, bail, ensure};
 use barbecue_core::api::{AgentSettings, HostInfo};
 use barbecue_core::model::Scenario;
@@ -31,7 +32,8 @@ pub struct UpArgs {
     /// The scenario folder.
     #[arg(long, default_value = "scenarios/hana-scale-up")]
     pub scenario: PathBuf,
-    /// The shared template library. Defaults to `templates/` beside `scenarios/`.
+    /// The shared template library. Defaults to `BARBECUE_TEMPLATES`, then to `templates/`
+    /// beside `scenarios/`, then to the templates built into barbecue.
     #[arg(long)]
     pub templates: Option<PathBuf>,
     /// Also run a Trento Server 3.2.0 (web, wanda, PostgreSQL, RabbitMQ) in the stack.
@@ -78,8 +80,7 @@ pub struct UpArgs {
     #[arg(long)]
     pub build: bool,
     /// Pull prebuilt images from this registry instead of building them, for example
-    /// ghcr.io/trento-project. The stack then needs no checkout, only the scenarios and the
-    /// templates.
+    /// ghcr.io/trento-project. The stack then needs no checkout, only the scenarios.
     #[arg(long, env = "BARBECUE_IMAGES")]
     pub images: Option<String>,
     /// The tag of the prebuilt images, for example 0.1.0 or main. A released barbecue
@@ -119,24 +120,23 @@ struct HostReport {
 
 struct Paths {
     scenario: PathBuf,
-    templates: PathBuf,
+    templates: TemplatesDir,
     scenarios_root: PathBuf,
     scenario_name: String,
     repo: PathBuf,
 }
 
-/// `checkout`: the stack builds its images, so the templates must sit in a barbecue checkout.
-fn resolve_paths(scenario: &Path, templates: Option<&Path>, checkout: bool) -> Result<Paths> {
+/// `templates` comes from `templates::resolve`. `checkout`: the stack builds its images, so
+/// the templates must be a folder in a barbecue checkout.
+fn resolve_paths(scenario: &Path, templates: TemplatesDir, checkout: bool) -> Result<Paths> {
     let scenario = scenario
         .canonicalize()
         .with_context(|| format!("scenario folder {}", scenario.display()))?;
-    let templates = match templates {
-        Some(dir) => dir.to_path_buf(),
-        None => scenario.join("../../templates"),
-    };
-    let templates = templates
-        .canonicalize()
-        .with_context(|| format!("template folder {}", templates.display()))?;
+    ensure!(
+        !checkout || templates.folder().is_some(),
+        "the images build from a barbecue checkout, and there is none here (no --templates, no {}, no templates/ beside scenarios/): pass --templates from a checkout, or --images to pull prebuilt images",
+        templates::ENV
+    );
     let scenarios_root = scenario
         .parent()
         .context("the scenario folder has no parent")?
@@ -148,6 +148,7 @@ fn resolve_paths(scenario: &Path, templates: Option<&Path>, checkout: bool) -> R
         .into_owned();
     // The images build from the checkout that holds the template library.
     let repo = templates
+        .path()
         .parent()
         .context("the template folder has no parent")?
         .to_path_buf();
@@ -359,9 +360,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
         args.build,
         &args.agent_source,
     )?;
-    let stack = StackDir::open(&args.project.project)?;
-    let paths = resolve_paths(&args.scenario, args.templates.as_deref(), images.build())?;
-    let scenario = Scenario::load(&paths.scenario, &paths.templates, None)?;
+    let stack = StackDir::create(&args.project.project)?;
+    let templates = templates::resolve(args.templates.as_deref(), &args.scenario)?;
+    let paths = resolve_paths(&args.scenario, templates, images.build())?;
+    let scenario = Scenario::load(&paths.scenario, paths.templates.path(), None)?;
+    let templates_folder = paths.templates.folder().map(Path::to_path_buf);
     let hosts = compose::relocate_hosts(args.subnet, &compose::fake_hosts(&scenario.model)?);
     let arm64 = docker_is_arm64()?;
 
@@ -384,7 +387,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         repo: paths.repo.clone(),
         scenarios_root: paths.scenarios_root.clone(),
         scenario: paths.scenario_name.clone(),
-        templates: paths.templates.clone(),
+        templates: templates_folder.clone(),
         state_dir: stack.dir().to_path_buf(),
         agent_source: args.agent_source.clone(),
         images: images.clone(),
@@ -405,6 +408,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if args.collector {
         let info = StackInfo {
             collector: true,
+            templates: templates_folder,
             ..StackInfo::new(&stack, paths.scenario.clone(), args.port_base, args.subnet)
         };
         stack.write_info(&info)?;
@@ -437,6 +441,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         admin_password_file: Some(password_file.clone()),
         with_server: args.with_server,
         ca_file: ca_file.clone(),
+        templates: templates_folder,
         ..StackInfo::new(&stack, paths.scenario.clone(), args.port_base, args.subnet)
     };
     stack.write_info(&info)?;
@@ -1169,14 +1174,33 @@ mod tests {
         let scenario = tmp.path().join("scenarios/s");
         fs::create_dir_all(&scenario).unwrap();
         fs::create_dir_all(tmp.path().join("templates")).unwrap();
+        let folder = TemplatesDir::Folder(tmp.path().join("templates"));
 
-        let error = resolve_paths(&scenario, None, true)
+        let error = resolve_paths(&scenario, folder.clone(), true)
             .err()
             .unwrap()
             .to_string();
         assert!(error.contains("not a barbecue checkout"), "{error}");
-        let paths = resolve_paths(&scenario, None, false).unwrap();
+        let paths = resolve_paths(&scenario, folder, false).unwrap();
         assert_eq!(paths.scenario_name, "s");
+    }
+
+    /// The templates built into barbecue come from no checkout, so the images cannot build.
+    #[test]
+    fn embedded_templates_need_prebuilt_images() {
+        let tmp = tempfile::tempdir().unwrap();
+        let scenario = tmp.path().join("scenarios/s");
+        fs::create_dir_all(&scenario).unwrap();
+        let embedded = TemplatesDir::Embedded(tmp.path().join("cache/barbecue/templates/v"));
+
+        let error = resolve_paths(&scenario, embedded.clone(), true)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("--images"), "{error}");
+        assert!(error.contains("--templates"), "{error}");
+        let paths = resolve_paths(&scenario, embedded.clone(), false).unwrap();
+        assert_eq!(paths.templates, embedded);
     }
 
     #[test]

@@ -11,5 +11,6 @@ pub mod render_cmd;
 pub mod roundtrip;
 pub mod spec;
 pub mod stack;
+pub mod templates;
 pub mod trento;
 pub mod tui;

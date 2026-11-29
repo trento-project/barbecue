@@ -55,8 +55,9 @@ pub struct PhotofinishArgs {
     #[arg(long, hide = true)]
     pub url: Option<String>,
     /// The template library of the stack. The base model of the scenario comes from it.
-    #[arg(long, default_value = "templates")]
-    pub templates: PathBuf,
+    /// Defaults to the one that `barbecue up` recorded for the stack.
+    #[arg(long)]
+    pub templates: Option<PathBuf>,
     /// The catalog of the entries. Defaults to `photofinish.yaml` beside the scenario folder
     /// of the stack (scenarios/photofinish/photofinish.yaml).
     #[arg(long)]
@@ -129,6 +130,8 @@ pub async fn run(args: PhotofinishArgs) -> Result<()> {
     let bound = wait_bound(&args)?;
     let stack = StackDir::open(&args.project.project)?;
     let info = stack.read_info()?;
+    let templates =
+        crate::templates::of_stack(args.templates.as_deref(), info.templates.as_deref())?;
     let catalog_path = match &args.catalog {
         Some(path) => path.clone(),
         None => info
@@ -149,7 +152,7 @@ pub async fn run(args: PhotofinishArgs) -> Result<()> {
     let subnet = info.subnet.parse().context("the subnet of the stack")?;
     let base = controller::reset_model(
         &info.scenario,
-        &args.templates,
+        templates.path(),
         Some(&state.salt),
         Some(subnet),
     )
@@ -174,7 +177,7 @@ pub async fn run(args: PhotofinishArgs) -> Result<()> {
     }
     // The action and the restore go in one change. An agent stopped on purpose stays stopped.
     let live = client.state().await?.model;
-    let definition = Scenario::load(&info.scenario, &args.templates, Some(&state.salt))
+    let definition = Scenario::load(&info.scenario, templates.path(), Some(&state.salt))
         .with_context(|| format!("loading the scenario {}", info.scenario.display()))?;
     let action = definition
         .action_patches(&plan.action, &live)?

@@ -127,7 +127,7 @@ impl Stack {
         let addr = listener.local_addr().unwrap();
         let config = Config {
             scenario: scenario.clone(),
-            templates,
+            templates: templates.clone(),
             salt: None,
             listen: addr,
             long_poll: Duration::from_millis(100),
@@ -143,6 +143,7 @@ impl Stack {
         let info = StackInfo {
             controller_url: base.clone(),
             collector: true,
+            templates: Some(templates),
             ..StackInfo::new(
                 &stack,
                 scenario,
