@@ -143,6 +143,9 @@ jobs:
   images:
     name: Image ${{ matrix.repository }}
     needs: [version, cli]
+    # cli runs on tags only. A skipped cli must not skip the images of a push to main, a
+    # failed or cancelled one must stop them.
+    if: ${{ !cancelled() && needs.version.result == 'success' && (needs.cli.result == 'success' || needs.cli.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:

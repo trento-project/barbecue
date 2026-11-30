@@ -194,3 +194,26 @@ fn every_action_pin_names_its_version() {
         assert!(!comment.is_empty(), "no version comment: {line}");
     }
 }
+
+/// `cli` is skipped on a push to `main`, and GitHub skips a job whose dependency was skipped
+/// unless it has a status condition. So `images` accepts a skipped `cli`, and still refuses
+/// to publish when `cli` failed or the run was cancelled.
+#[test]
+fn the_images_still_publish_on_main_where_the_cli_is_skipped() {
+    let workflow = workflow();
+    let condition = job(&workflow, "images")["if"]
+        .as_str()
+        .expect("images has an explicit condition");
+    for part in [
+        "!cancelled()",
+        "needs.version.result == 'success'",
+        "needs.cli.result == 'success'",
+        "needs.cli.result == 'skipped'",
+    ] {
+        assert!(condition.contains(part), "{part} missing from: {condition}");
+    }
+    assert!(!condition.contains("failure"), "{condition}");
+    assert!(!condition.contains("always()"), "{condition}");
+    let cli = job(&workflow, "cli")["if"].as_str().unwrap_or_default();
+    assert!(cli.contains("release == 'true'"), "{cli}");
+}
