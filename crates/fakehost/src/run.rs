@@ -117,13 +117,7 @@ async fn main_loop() -> Result<()> {
                     // The launch settings go first, then the running state: a change that
                     // both runs a paused agent and changes its identity starts it once, with
                     // the new settings. A restart while paused starts nothing.
-                    if files.identity_generation != identity {
-                        identity = files.identity_generation;
-                        // A reset can bring other launch settings, such as another agent ID.
-                        match host_info(&ctl).await {
-                            Ok(new) => info = new,
-                            Err(e) => eprintln!("fakehost: host info: {e:#} (keeping the last launch settings)"),
-                        }
+                    if adopt_identity(files.identity_generation, &mut identity, &mut info, || host_info(&ctl)).await {
                         agent.set_launch(agent_launch(&info, &root));
                         println!("[fakehost] identity changed, restarting the agent");
                         agent.restart();
@@ -154,6 +148,38 @@ async fn next(events: &mut Option<tokio::sync::mpsc::UnboundedReceiver<()>>) -> 
             None => std::future::pending().await,
         },
         None => std::future::pending().await,
+    }
+}
+
+/// A reset can bring other launch settings, such as another agent ID. When the identity
+/// generation of the controller differs from `stored`, this fetches the host info and keeps
+/// both on success. It returns whether the agent must restart with the new launch settings.
+///
+/// The generation is stored only after the fetch works: after a failed fetch the next poll
+/// sees the difference again and retries, so the old agent ID cannot stick.
+async fn adopt_identity<F, Fut>(
+    generation: u64,
+    stored: &mut u64,
+    info: &mut HostInfo,
+    fetch: F,
+) -> bool
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<HostInfo>>,
+{
+    if generation == *stored {
+        return false;
+    }
+    match fetch().await {
+        Ok(new) => {
+            *info = new;
+            *stored = generation;
+            true
+        }
+        Err(e) => {
+            eprintln!("fakehost: host info: {e:#} (keeping the last launch settings, retrying)");
+            false
+        }
     }
 }
 
@@ -225,4 +251,40 @@ async fn agent_config(ctl: &Ctl) -> String {
         Ok(resp.text().await?)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(agent_id: &str) -> HostInfo {
+        HostInfo {
+            name: "a".into(),
+            ip: "10.0.0.1".into(),
+            machine_id: "m".into(),
+            agent_id: agent_id.into(),
+            sap_instances: Vec::new(),
+            synced_generation: None,
+            agent: Default::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_host_info_fetch_keeps_the_generation_so_the_next_poll_retries() {
+        let mut stored = 1;
+        let mut current = info("old");
+        let changed = adopt_identity(2, &mut stored, &mut current, || async {
+            Err(anyhow::anyhow!("controller down"))
+        })
+        .await;
+        assert!(!changed, "no restart without new launch settings");
+        assert_eq!(stored, 1, "the generation stays, so the next poll retries");
+        assert_eq!(current.agent_id, "old");
+
+        let changed =
+            adopt_identity(2, &mut stored, &mut current, || async { Ok(info("new")) }).await;
+        assert!(changed);
+        assert_eq!((stored, current.agent_id.as_str()), (2, "new"));
+        assert!(!adopt_identity(2, &mut stored, &mut current, || async { Ok(info("x")) }).await);
+    }
 }
