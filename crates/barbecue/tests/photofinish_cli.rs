@@ -152,10 +152,36 @@ impl Stack {
             )
         };
         stack.write_info(&info).unwrap();
-        Stack {
+        let stack = Stack {
             base,
             http: reqwest::Client::new(),
             workdir,
+        };
+        stack.sync_forever();
+        stack
+    }
+
+    /// Long-polls the files of every host, as fakehost does: `agent stop|start` wait until
+    /// the hosts applied the change.
+    fn sync_forever(&self) {
+        for host in ["a", "b", "c"] {
+            let (base, http) = (self.base.clone(), self.http.clone());
+            tokio::spawn(async move {
+                let mut after = 0u64;
+                loop {
+                    let answer = http
+                        .get(format!("{base}/v1/hosts/{host}/files?after={after}"))
+                        .bearer_auth(TOKEN)
+                        .send()
+                        .await;
+                    if let Ok(answer) = answer
+                        && let Ok(files) = answer.json::<Value>().await
+                    {
+                        after = files["generation"].as_u64().unwrap_or(after);
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            });
         }
     }
 
