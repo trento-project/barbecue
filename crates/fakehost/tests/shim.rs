@@ -6,8 +6,9 @@ mod common;
 use common::Stub;
 use std::io::Write;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 fn shim(name: &str, url: &str, args: &[&str], stdin: Option<&str>) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fakehost"));
@@ -62,19 +63,104 @@ fn shim_no_rule_exit_127() {
     );
 }
 
+/// The shim retries the connect for 5 s, as long as a controller takes to restart, and no
+/// longer: the 30 s answer wait does not apply before a connection.
 #[test]
-fn shim_controller_down() {
+fn refused_connection_still_fails_after_5s() {
     let started = Instant::now();
     let out = shim("crm_mon", "http://127.0.0.1:1", &["-X"], None);
+    let took = started.elapsed();
     assert_eq!(out.status.code(), Some(1));
     assert!(
-        started.elapsed().as_secs() < 6,
-        "took {:?}",
-        started.elapsed()
+        took >= Duration::from_millis(4500),
+        "gave up after {took:?}"
     );
+    assert!(took < Duration::from_secs(7), "took {took:?}");
     assert!(
         String::from_utf8_lossy(&out.stderr)
             .contains("barbecue: controller unreachable at http://127.0.0.1:1")
+    );
+}
+
+/// A busy controller makes a command slow, as on a real host, not failed.
+#[test]
+fn slow_answer_within_30s_succeeds() {
+    let stub = Stub::start();
+    stub.reply("crm_mon", "<crm/>\n", 0);
+    stub.inner.lock().unwrap().exec_delay = Duration::from_secs(6);
+    let started = Instant::now();
+    let out = shim("crm_mon", &stub.url, &["-X"], None);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "<crm/>\n");
+    assert!(started.elapsed() >= Duration::from_secs(6));
+}
+
+/// A shim under `root` (BARBECUE_ROOT), so its container log is `root/proc/1/fd/2`.
+fn shim_under(root: &Path, name: &str, url: &str, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_fakehost"))
+        .arg0(name)
+        .args(args)
+        .env("BARBECUE_CONTROLLER", url)
+        .env("BARBECUE_HOST", "node01")
+        .env("BARBECUE_ROOT", root)
+        .env_remove("BARBECUE_TOKEN")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+/// The agent does not log the stderr of a command. The reason goes to the stderr of PID 1,
+/// which is the log of the container.
+#[test]
+fn failure_reason_reaches_the_container_log() {
+    let root = tempfile::tempdir().unwrap();
+    let log = root.path().join("proc/1/fd/2");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(&log, "earlier line\n").unwrap();
+    let out = shim_under(root.path(), "crm_mon", "http://127.0.0.1:1", &["-X"]);
+    assert_eq!(out.status.code(), Some(1));
+
+    let text = std::fs::read_to_string(&log).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text:?}");
+    assert_eq!(lines[0], "earlier line");
+    let rest = lines[1]
+        .strip_prefix("fakehost: shim crm_mon -X failed after ")
+        .unwrap_or_else(|| panic!("{:?}", lines[1]));
+    let (seconds, reason) = rest.split_once("s: ").unwrap();
+    let seconds: f64 = seconds.parse().unwrap();
+    assert!(seconds >= 4.5, "{seconds}");
+    assert!(
+        reason.starts_with("barbecue: controller unreachable at http://127.0.0.1:1"),
+        "{reason}"
+    );
+    assert!(reason.contains("Connection refused"), "{reason}");
+}
+
+/// Without a container log (outside a container), the line goes to the shim's stderr.
+#[test]
+fn failure_reason_falls_back_to_the_shim_stderr() {
+    let root = tempfile::tempdir().unwrap();
+    let out = shim_under(
+        root.path(),
+        "crm_mon",
+        "https://controller.example",
+        &["-X"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let line = stderr
+        .lines()
+        .find(|l| l.starts_with("fakehost: shim crm_mon -X failed after "))
+        .unwrap_or_else(|| panic!("{stderr:?}"));
+    assert!(
+        line.contains("s: barbecue: https is not supported"),
+        "{line}"
     );
 }
 
@@ -270,6 +356,7 @@ fn install_shims_is_idempotent_and_keeps_real_binaries() {
     );
 }
 
+/// The shim waits 30 s for an answer, then the command fails.
 #[test]
 fn shim_controller_slow() {
     // A controller that accepts the connection and never answers.
@@ -283,13 +370,15 @@ fn shim_controller_slow() {
     });
     let started = Instant::now();
     let out = shim("crm_mon", &url, &["-X"], None);
+    let took = started.elapsed();
     assert_eq!(out.status.code(), Some(1));
+    assert!(took >= Duration::from_secs(29), "gave up after {took:?}");
+    assert!(took < Duration::from_secs(35), "took {took:?}");
     assert!(
-        started.elapsed().as_secs() < 6,
-        "took {:?}",
-        started.elapsed()
+        String::from_utf8_lossy(&out.stderr).contains("barbecue: no answer from the controller"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
-    assert!(String::from_utf8_lossy(&out.stderr).contains("barbecue: controller"));
 }
 
 #[test]

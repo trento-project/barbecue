@@ -3,16 +3,23 @@
 
 //! Shim mode: forward one command to the controller and act on the answer.
 
-use crate::ctl::Ctl;
+use crate::ctl::{self, Ctl};
 use crate::su;
 use barbecue_core::api::{ExecRequest, ExecResponse};
 use std::io::{IsTerminal, Read, Write};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// The total time one shim call may take, retries included.
-const BUDGET: Duration = Duration::from_secs(5);
+/// How long the shim retries the connect, as long as the controller takes to restart.
+const CONNECT_BUDGET: Duration = Duration::from_secs(5);
+const RETRY_PAUSE: Duration = Duration::from_millis(250);
+/// How long one request may take, from its connect to the end of the answer. A busy
+/// controller makes a command slow, as on a real host, not failed.
+const ANSWER_WAIT: Duration = Duration::from_secs(30);
 const STDIN_WAIT: Duration = Duration::from_millis(50);
+/// The stderr of PID 1 is the log of the container. The agent does not log the stderr of a
+/// command, so a failed call says why there.
+const CONTAINER_LOG: &str = "/proc/1/fd/2";
 
 enum Failure {
     Unreachable(String),
@@ -21,6 +28,7 @@ enum Failure {
 
 /// Runs the shim called `name` and returns the exit code.
 pub fn run(name: &str, args: Vec<String>) -> i32 {
+    let started = Instant::now();
     let (argv, user) = if name == "su" {
         su::unwrap(&args).map_or_else(
             || (prepend(name, &args), None),
@@ -49,8 +57,27 @@ pub fn run(name: &str, args: Vec<String>) -> i32 {
         }
         Err(Failure::Unreachable(msg) | Failure::Other(msg)) => {
             eprintln!("{msg}");
+            log_failure(&request.argv, started.elapsed(), &msg);
             1
         }
+    }
+}
+
+/// Writes one line on a failed call to the container log, or to stderr where there is none
+/// (outside a container, or without the right to open it).
+fn log_failure(argv: &[String], elapsed: Duration, reason: &str) {
+    let line = format!(
+        "fakehost: shim {} failed after {:.2}s: {}\n",
+        argv.join(" "),
+        elapsed.as_secs_f64(),
+        reason.replace('\n', " ")
+    );
+    let written = std::fs::OpenOptions::new()
+        .append(true)
+        .open(ctl::under(&ctl::root(), CONTAINER_LOG))
+        .and_then(|mut log| log.write_all(line.as_bytes()));
+    if written.is_err() {
+        let _ = std::io::stderr().write_all(line.as_bytes());
     }
 }
 
@@ -88,27 +115,45 @@ pub(crate) async fn forward(argv: Vec<String>) -> Result<ExecResponse, String> {
         .map_err(|(Failure::Unreachable(msg) | Failure::Other(msg))| msg)
 }
 
-/// One request, with connect retries, inside a single 5 s budget.
+/// One request: connect retries for 5 s, then up to 30 s for the answer.
 async fn exec(request: &ExecRequest) -> Result<ExecResponse, Failure> {
     let ctl = Ctl::from_env(Duration::from_secs(1))
         .map_err(|e| Failure::Other(format!("barbecue: {e}")))?;
-    match tokio::time::timeout(BUDGET, attempt(&ctl, request)).await {
-        Ok(result) => result,
-        Err(_) => Err(Failure::Unreachable(format!(
-            "barbecue: controller unreachable at {} (no answer within {}s)",
-            ctl.base,
-            BUDGET.as_secs()
-        ))),
-    }
+    attempt(&ctl, request).await
 }
 
 async fn attempt(ctl: &Ctl, request: &ExecRequest) -> Result<ExecResponse, Failure> {
     let url = ctl.host_url("/exec");
+    let deadline = tokio::time::Instant::now() + CONNECT_BUDGET;
     let response = loop {
-        match ctl.http.post(&url).json(request).send().await {
+        let sent = ctl
+            .http
+            .post(&url)
+            .json(request)
+            .timeout(ANSWER_WAIT)
+            .send()
+            .await;
+        match sent {
             Ok(r) => break r,
-            // The budget in `exec` ends the retries.
-            Err(e) if e.is_connect() => tokio::time::sleep(Duration::from_millis(250)).await,
+            Err(e) if e.is_connect() => {
+                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if left.is_zero() {
+                    return Err(Failure::Unreachable(format!(
+                        "barbecue: controller unreachable at {} (no connection within {}s: {:#})",
+                        ctl.base,
+                        CONNECT_BUDGET.as_secs(),
+                        anyhow::Error::new(e)
+                    )));
+                }
+                tokio::time::sleep(RETRY_PAUSE.min(left)).await;
+            }
+            Err(e) if e.is_timeout() => {
+                return Err(Failure::Other(format!(
+                    "barbecue: no answer from the controller at {} within {}s",
+                    ctl.base,
+                    ANSWER_WAIT.as_secs()
+                )));
+            }
             Err(e) => {
                 return Err(Failure::Other(format!(
                     "barbecue: controller request failed: {e}"

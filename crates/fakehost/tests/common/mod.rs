@@ -28,6 +28,8 @@ pub struct Inner {
     pub agent: AgentLaunch,
     /// How long the host info takes to answer, like a slow controller.
     pub info_delay: Duration,
+    /// How long an exec takes to answer, like a busy controller.
+    pub exec_delay: Duration,
     /// The model generation that SOAP answers name, as the controller does.
     pub soap_generation: Option<u64>,
 }
@@ -175,6 +177,8 @@ async fn exec(
     headers: HeaderMap,
     Json(req): Json<ExecRequest>,
 ) -> Json<ExecResponse> {
+    let delay = s.lock().unwrap().exec_delay;
+    tokio::time::sleep(delay).await;
     let mut g = s.lock().unwrap();
     g.auth_log.push(
         headers
