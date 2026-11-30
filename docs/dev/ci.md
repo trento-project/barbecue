@@ -6,12 +6,13 @@ SPDX-License-Identifier: GPL-3.0-or-later
 # CI
 
 Two GitHub workflows test barbecue: `rust.yml` runs the offline checks, and `e2e.yml` runs real
-agents on fake hosts against Trento. A third workflow, `docker-publish.yml`, builds the legacy
-images and checks the license headers.
+agents on fake hosts against Trento. `release.yml` publishes the command line tool and the
+images. `docker-publish.yml` builds the legacy images and checks the license headers.
 
-Both new workflows run on pull requests to `main` that touch their paths, and on demand. They
-read the repository only (`permissions: contents: read`), use no secrets, and pin every action
-by its commit SHA.
+`rust.yml` and `e2e.yml` run on pull requests to `main` that touch their paths, and on demand.
+They read the repository only (`permissions: contents: read`), use no secrets, and pin every
+action by its commit SHA. `release.yml` runs on a tag and on a push to `main`, and its jobs get
+the rights that they need and no more: see [below](#releaseyml-publish-a-release).
 
 ## `rust.yml`: format, lint, test
 
@@ -24,7 +25,8 @@ One job on `ubuntu-latest`:
 5. `cargo test --workspace --locked`
 
 It runs on changes to `crates/`, `templates/`, `scenarios/`, `specs/`, `Cargo.*`,
-`rust-toolchain.toml` and the workflow itself.
+`rust-toolchain.toml` and the workflows `rust.yml`, `release.yml` and `e2e.yml` themselves,
+because tests read the last two (`tests/release_workflow.rs`, `tests/e2e_workflow.rs`).
 
 ## `e2e.yml`: end to end
 
@@ -114,8 +116,62 @@ The workflow sets `EXIT1_FAILS: "false"` for now, because some landscapes still 
 differences. Exit code 1 is then a warning. Set it to `"true"` once every scenario lists its
 expected differences. The coverage gate does not use the policy: any exit but 0 fails it.
 
-TODO: the photofinish job of `gcp-landscape` exits 2, because two hosts send no cloud payload.
-Import phase 2c lists the expected differences in `ids.yaml`. Update this note after the merge.
+The photofinish job of `gcp-landscape` does not exit 2 any more. It did, because two hosts
+(`vmhdbdev02` and `vmnwdev03`) send no cloud payload: agent 3.2.0 sends none when the metadata
+request of Azure or GCP fails, so the round-trip waited for a payload that never came. Now
+`scenarios/photofinish/gcp-landscape/ids.yaml` lists both as expected differences with
+`absent: true`, and the round-trip neither waits for them nor reports them. The job reads that
+file from the scenario folder of the stack. The check is the code and its offline tests: the
+spec `specs/photofinish/gcp-landscape/gcp-landscape.yaml` passed live with no unmatched call
+(`docs/evidence/import-phase2c.md`). The GitHub job itself has not run on this branch.
+
+## `release.yml`: publish a release
+
+A tag `v<major>.<minor>.<patch>` publishes the command line tool and two images. A tag with a
+hyphen, such as `v0.1.0-rc.1`, is a pre-release. A push to `main` publishes the images tagged
+`main` and no release. Nothing else publishes.
+
+```text
+version ──┬──► cli (tag only) ──────────┐
+          └──► images (two, in parallel) ┴──► release (tag only)
+```
+
+| Job | What it does |
+|---|---|
+| Version | Reads the version from the ref: the tag without its `v`, or `main`. A tag that is not `v<major>.<minor>.<patch>[-<pre-release>]` fails, so the version is a valid image tag. |
+| CLI | On a tag, builds `barbecue` for `x86_64-unknown-linux-gnu` on `ubuntu-24.04` with `BARBECUE_BUILD_VERSION` and `BARBECUE_BUILD_REVISION`. Checks that `barbecue --version` prints `barbecue <version> (revision <sha>)`. Packs `barbecue-x86_64-unknown-linux-gnu.tar.gz` with the license. |
+| Image | Builds, pushes and signs one image. The two jobs run in parallel. |
+| GitHub release | After the CLI and both images are done, writes `sha256sums.txt` and runs `gh release create --verify-tag --generate-notes`, with `--prerelease` for a hyphen. |
+
+The images, for `linux/amd64`:
+
+| Image | Tag |
+|---|---|
+| `ghcr.io/trento-project/barbecue-fakehost` | `<version>-agent-3.2.0`. The tag names the agent RPM that the image holds. |
+| `ghcr.io/trento-project/barbecue-controller` | `<version>` |
+
+`<version>` is the tag without its `v`, or `main`. The images carry the OCI labels `source`,
+`revision` and `version`, and the workflow signs each digest with cosign (keyless: the OIDC
+token of the run is the identity). The names must stay as `barbecue up --images` expects them
+(`crates/barbecue/src/stack/images.rs`), and `tests/release_workflow.rs` holds the workflow to
+them, to the agent version and to the build variables.
+
+The rights are small. The workflow starts with `permissions: {}`. Only the CLI job reads the
+contents. Only the image job writes packages and asks for an OIDC token. Only the release job
+writes contents. The action `jaxxstorm/action-install-gh-release` finds the archive by its name,
+which carries the arch and the OS, so a web workflow can install a pinned release without extra
+settings.
+
+To release, push a tag after the pull request is merged:
+
+```text
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Then run `barbecue up --images ghcr.io/trento-project` with the released tool: it pulls the
+images of its own version. The workflow has not run yet, because no tag exists. The offline
+test checks its names.
 
 ## Run a suite on demand
 
