@@ -15,17 +15,24 @@
 //! with a passing heartbeat (web refuses to deregister a host whose heartbeat is recent) and
 //! a start until web lists each of them with a passing heartbeat. On a collector stack it
 //! waits for the hosts only. A timeout exits 2 and names the hosts.
+//!
+//! Why "not passing" is enough before a DELETE: web refuses a deregistration (`host_alive`)
+//! while its last heartbeat is younger than the heartbeat interval (5 s) plus
+//! `deregistration_debounce`, which is 0 in web's shipped configuration (config/config.exs:133,
+//! enrich_request_host_deregistration.ex). It marks a host critical once its last heartbeat is
+//! older than the interval plus a 1 s tolerance (lib/trento/heartbeats.ex:70-83). So a host
+//! that web shows as critical can go. A web configuration with a debounce above that 1 s
+//! tolerance breaks this.
 
 use super::exit::Refusal;
-use super::wait::seconds;
+use super::wait::{self, Deadline, seconds};
 use super::{ProjectArg, WaitArgs, print_json, progress, waited_s};
 use crate::stack::{ControllerClient, StackDir, StackInfo};
 use anyhow::Result;
 use barbecue_core::api::HostInfo;
 use barbecue_core::model::Patch;
 use clap::{Args, Subcommand};
-use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use serde_json::json;
 use std::time::{Duration, Instant};
 
 #[derive(Args, Debug)]
@@ -74,7 +81,40 @@ pub async fn run(args: AgentArgs) -> Result<()> {
         AgentCommand::Start(t) => (t, false),
     };
     let stack = StackDir::open(&targets.project.project)?;
-    let bound = targets.wait.bound()?;
+    // The bound starts with the command, and the command ends soon after it.
+    let deadline = targets.wait.bound()?.map(Deadline::after);
+    let what = if stop { "agent stop" } else { "agent start" };
+    let (names, generation, waited) = wait::within(
+        what,
+        deadline,
+        change_agents(&stack, targets, stop, deadline),
+    )
+    .await?;
+    let verb = if stop { "stopped" } else { "started" };
+    if targets.json {
+        return print_json(&json!({
+            verb: names,
+            "generation": generation,
+            "waited_s": waited_s(waited),
+        }));
+    }
+    println!(
+        "{} the agents of {}: generation {}.",
+        if stop { "Stopped" } else { "Started" },
+        names.join(", "),
+        generation
+    );
+    Ok(())
+}
+
+/// Stops or starts the agents of the targets, and waits for web until `deadline`. The names
+/// of the hosts, the generation of the change and how long the wait took.
+async fn change_agents(
+    stack: &StackDir,
+    targets: &Targets,
+    stop: bool,
+    deadline: Option<Deadline>,
+) -> Result<(Vec<String>, u64, Option<Duration>)> {
     let client = stack.controller()?;
     let hosts = client.hosts().await?;
     let names: Vec<String> = if targets.all {
@@ -132,9 +172,8 @@ pub async fn run(args: AgentArgs) -> Result<()> {
         })
         .collect();
     let state = client.patches(&patches).await?;
-    let verb = if stop { "stopped" } else { "started" };
-    let waited = match bound {
-        Some(bound) => {
+    let waited = match deadline {
+        Some(deadline) => {
             let info = stack.read_info()?;
             let change = Change {
                 hosts: &hosts,
@@ -142,7 +181,7 @@ pub async fn run(args: AgentArgs) -> Result<()> {
                 stop,
                 generation: state.generation,
             };
-            let waited = wait_for_web(&info, &client, &change, bound).await?;
+            let waited = wait_for_web(&info, &client, &change, deadline).await?;
             progress(format!(
                 "{} after {}",
                 if info.collector {
@@ -158,20 +197,7 @@ pub async fn run(args: AgentArgs) -> Result<()> {
         }
         None => None,
     };
-    if targets.json {
-        return print_json(&json!({
-            verb: names,
-            "generation": state.generation,
-            "waited_s": waited_s(waited),
-        }));
-    }
-    println!(
-        "{} the agents of {}: generation {}.",
-        if stop { "Stopped" } else { "Started" },
-        names.join(", "),
-        state.generation
-    );
-    Ok(())
+    Ok((names, state.generation, waited))
 }
 
 /// A stop or a start of the agents of `names`, as generation `generation` of the controller.
@@ -185,80 +211,37 @@ struct Change<'a> {
 
 /// Waits until the hosts of the change applied its generation, then, on a stack with a Trento
 /// server, until web lists none of them with a passing heartbeat (stop) or each of them with
-/// a passing heartbeat (start). At most `bound`. How long it waited.
+/// a passing heartbeat (start), until `deadline`. How long it waited.
 async fn wait_for_web(
     info: &StackInfo,
     client: &ControllerClient,
     change: &Change<'_>,
-    bound: Duration,
+    deadline: Deadline,
 ) -> Result<Duration> {
     let start = Instant::now();
-    let deadline = start + bound;
     let what = if change.stop {
         "agent stop"
     } else {
         "agent start"
     };
-    let late = |why: String| anyhow::anyhow!("{what}: after {}, {why}", seconds(bound));
-    loop {
-        let synced = client.hosts().await?;
-        let behind: Vec<&str> = change
-            .names
-            .iter()
-            .filter(|name| {
-                synced
-                    .iter()
-                    .find(|h| h.name == **name)
-                    .is_none_or(|h| h.synced_generation.is_none_or(|g| g < change.generation))
-            })
-            .map(String::as_str)
-            .collect();
-        if behind.is_empty() {
-            break;
-        }
-        if Instant::now() >= deadline {
-            return Err(late(format!(
-                "{} did not apply generation {} of the controller",
-                behind.join(", "),
-                change.generation
-            )));
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
+    let late = |why: String| anyhow::anyhow!("{what}: after {}, {why}", seconds(deadline.bound));
+    wait::wait_synced(client, change.names, change.generation, deadline.at, &late).await?;
     if info.collector {
         return Ok(start.elapsed());
     }
     let trento = info.trento().await?;
-    let ids: BTreeMap<&str, &str> = change
-        .hosts
-        .iter()
-        .map(|h| (h.name.as_str(), h.agent_id.as_str()))
-        .collect();
     loop {
-        let listed = trento.hosts().await?;
-        let mut wrong = Vec::new();
-        for name in change.names {
-            let id = ids.get(name.as_str()).copied().unwrap_or_default();
-            let heartbeat = listed
-                .iter()
-                .find(|h| h.get("id").and_then(Value::as_str) == Some(id))
-                .map(|h| {
-                    h.get("heartbeat")
-                        .and_then(Value::as_str)
-                        .unwrap_or("unknown")
-                });
+        let wrong: Vec<String> = wait::web_heartbeats(&trento, change.hosts, change.names)
+            .await?
+            .into_iter()
             // A host that web does not list has no passing heartbeat either.
-            if (heartbeat == Some("passing")) == change.stop {
-                wrong.push(format!(
-                    "{name} ({})",
-                    heartbeat.unwrap_or("not registered")
-                ));
-            }
-        }
+            .filter(|(_, heartbeat)| (heartbeat.as_deref() == Some("passing")) == change.stop)
+            .map(|(name, heartbeat)| wait::heartbeat_of(name, heartbeat.as_deref()))
+            .collect();
         if wrong.is_empty() {
             return Ok(start.elapsed());
         }
-        if Instant::now() >= deadline {
+        if Instant::now() >= deadline.at {
             let shows = if change.stop {
                 "web still shows these hosts with a passing heartbeat"
             } else {

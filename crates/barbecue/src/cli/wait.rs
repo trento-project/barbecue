@@ -16,9 +16,10 @@
 //! patches of a change.
 
 use crate::stack::{ControllerClient, StackInfo};
+use crate::trento::Trento;
 use anyhow::Result;
 use barbecue_core::agent;
-use barbecue_core::api::CollectedPayload;
+use barbecue_core::api::{CollectedPayload, HostInfo};
 use barbecue_core::model::Patch;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -205,6 +206,30 @@ impl Deadline {
     }
 }
 
+/// How long a command may run past the end of its bound: a request in flight then gets this
+/// long to answer. The command ends with its own message long before web's e2e tests give up
+/// on it (bound + 30 s), and before web's client gives up on a request that hangs (30 s).
+pub(crate) const GRACE: Duration = Duration::from_secs(5);
+
+/// Runs `work` until the end of the bound plus [`GRACE`]; `what` starts the message of a late
+/// end. Without a bound, to its end.
+pub(crate) async fn within<T>(
+    what: &str,
+    deadline: Option<Deadline>,
+    work: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    let Some(deadline) = deadline else {
+        return work.await;
+    };
+    match tokio::time::timeout_at((deadline.at + GRACE).into(), work).await {
+        Ok(result) => result,
+        Err(_) => anyhow::bail!(
+            "{what}: after {}, the controller or web did not answer",
+            seconds(deadline.bound)
+        ),
+    }
+}
+
 /// [`wait_for_change`] with the discovery `period` given and `what` that starts the message
 /// of a late end (photofinish names its entry).
 pub(crate) async fn wait_with(
@@ -243,25 +268,8 @@ pub(crate) async fn wait_until(
         return Ok(WaitOutcome { waited: None });
     }
     // The hosts apply the files of the action.
-    let hosts = loop {
-        let hosts = client.hosts().await?;
-        let behind: Vec<&str> = hosts
-            .iter()
-            .filter(|h| wanted.contains_key(&h.name))
-            .filter(|h| h.synced_generation.is_none_or(|g| g < generation))
-            .map(|h| h.name.as_str())
-            .collect();
-        if behind.is_empty() {
-            break hosts;
-        }
-        if Instant::now() >= deadline {
-            return Err(late(format!(
-                "{} did not apply generation {generation} of the controller",
-                behind.join(", ")
-            )));
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    };
+    let names: Vec<String> = wanted.keys().cloned().collect();
+    let hosts = wait_synced(client, &names, generation, deadline, &late).await?;
     if info.collector {
         wait_for_payloads(client, &wanted, deadline, &late).await?;
         return Ok(WaitOutcome {
@@ -274,29 +282,13 @@ pub(crate) async fn wait_until(
     let fresh = Instant::now() + window;
     tokio::time::sleep_until(fresh.min(deadline).into()).await;
     let trento = info.trento().await?;
-    let ids: BTreeMap<&str, &str> = hosts
-        .iter()
-        .map(|h| (h.name.as_str(), h.agent_id.as_str()))
-        .collect();
     loop {
-        let listed = trento.hosts().await?;
-        let mut missing = Vec::new();
-        for host in wanted.keys() {
-            let id = ids.get(host.as_str()).copied().unwrap_or_default();
-            let heartbeat = listed
-                .iter()
-                .find(|h| h.get("id").and_then(Value::as_str) == Some(id))
-                .map(|h| {
-                    h.get("heartbeat")
-                        .and_then(Value::as_str)
-                        .unwrap_or("unknown")
-                });
-            match heartbeat {
-                Some("passing") => {}
-                Some(other) => missing.push(format!("{host} ({other})")),
-                None => missing.push(format!("{host} (not registered)")),
-            }
-        }
+        let missing: Vec<String> = web_heartbeats(&trento, &hosts, &names)
+            .await?
+            .into_iter()
+            .filter(|(_, heartbeat)| heartbeat.as_deref() != Some("passing"))
+            .map(|(host, heartbeat)| heartbeat_of(host, heartbeat.as_deref()))
+            .collect();
         if missing.is_empty() && Instant::now() >= fresh {
             return Ok(WaitOutcome {
                 waited: Some(start.elapsed()),
@@ -320,6 +312,72 @@ pub(crate) async fn wait_until(
         }
         tokio::time::sleep(Duration::from_millis(1000)).await;
     }
+}
+
+/// Waits until every host of `names` that the controller lists applied `generation`, at most
+/// until `deadline`; `late` makes the error of a late end. Returns the host list of the
+/// controller at that moment.
+pub(crate) async fn wait_synced(
+    client: &ControllerClient,
+    names: &[String],
+    generation: u64,
+    deadline: Instant,
+    late: &dyn Fn(String) -> anyhow::Error,
+) -> Result<Vec<HostInfo>> {
+    loop {
+        let hosts = client.hosts().await?;
+        let behind: Vec<&str> = hosts
+            .iter()
+            .filter(|h| names.contains(&h.name))
+            .filter(|h| h.synced_generation.is_none_or(|g| g < generation))
+            .map(|h| h.name.as_str())
+            .collect();
+        if behind.is_empty() {
+            return Ok(hosts);
+        }
+        if Instant::now() >= deadline {
+            return Err(late(format!(
+                "{} did not apply generation {generation} of the controller",
+                behind.join(", ")
+            )));
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// What web lists for each host of `names`, in that order: its heartbeat (`unknown` when web
+/// gives none), or `None` when web does not list the agent ID of the host. `hosts`: the host
+/// list of the controller, for the agent IDs.
+pub(crate) async fn web_heartbeats<'n>(
+    trento: &Trento,
+    hosts: &[HostInfo],
+    names: &'n [String],
+) -> Result<Vec<(&'n str, Option<String>)>> {
+    let listed = trento.hosts().await?;
+    Ok(names
+        .iter()
+        .map(|name| {
+            let id = hosts
+                .iter()
+                .find(|h| h.name == *name)
+                .map_or("", |h| h.agent_id.as_str());
+            let heartbeat = listed
+                .iter()
+                .find(|h| h.get("id").and_then(Value::as_str) == Some(id))
+                .map(|h| {
+                    h.get("heartbeat")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown")
+                        .to_string()
+                });
+            (name.as_str(), heartbeat)
+        })
+        .collect())
+}
+
+/// `a (critical)`, `b (not registered)`: a host and the heartbeat that web shows of it.
+pub(crate) fn heartbeat_of(host: &str, heartbeat: Option<&str>) -> String {
+    format!("{host} ({})", heartbeat.unwrap_or("not registered"))
 }
 
 /// On a collector stack: waits until the controller holds a newer payload of each wanted host

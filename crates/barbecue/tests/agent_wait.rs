@@ -113,3 +113,19 @@ async fn agent_on_a_collector_stack_waits_for_the_sync() {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     assert!(took < Duration::from_secs(10), "{took:?}");
 }
+
+/// Web stops answering its host list. Its client gives up after 30 s, but `agent stop` ends
+/// at the bound plus a 5 s grace, with its own message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_web_that_does_not_answer_ends_agent_stop_soon_after_the_bound() {
+    let stack = Stack::start(true).await;
+    stack.hangs.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (output, took) = stack.barbecue(&["agent", "stop", "--wait=2s", "a"]).await;
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("after 2s") && stderr.contains("did not answer"),
+        "{stderr}"
+    );
+    assert!(took < Duration::from_secs(15), "{took:?}");
+}

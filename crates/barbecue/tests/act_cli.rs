@@ -484,3 +484,78 @@ async fn act_and_set_print_the_json_shape() {
         text(&output)
     );
 }
+
+/// Web stops answering its host list. Its client gives up after 30 s, but `act` and `set` end
+/// at the bound plus a 5 s grace, with their own message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_web_that_does_not_answer_ends_act_and_set_soon_after_the_bound() {
+    let stack = Stack::start(true).await;
+    stack.write("catalog.yaml", CATALOG);
+    stack.hangs.store(true, std::sync::atomic::Ordering::SeqCst);
+    let lines: [&[&str]; 2] = [
+        &[
+            "act",
+            "--wait=2s",
+            "--discovery-period=0s",
+            "saptune-state",
+            "--catalog",
+            "catalog.yaml",
+            "--param",
+            "host=a",
+            "--param",
+            "solution=HANA",
+        ],
+        &[
+            "set",
+            "--wait=2s",
+            "--discovery-period=0s",
+            "hosts[name=a].saptune.solution",
+            r#""S4""#,
+        ],
+    ];
+    for line in lines {
+        let (output, took) = stack.barbecue(line).await;
+        assert_eq!(output.status.code(), Some(2), "{line:?}: {}", text(&output));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("after 2s") && stderr.contains("did not answer"),
+            "{line:?}: {stderr}"
+        );
+        assert!(took < Duration::from_secs(15), "{line:?}: {took:?}");
+    }
+}
+
+/// A `--wait` value that does not parse is refused before any change.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_wait_value_is_refused() {
+    let stack = Stack::start(false).await;
+    stack.write("catalog.yaml", CATALOG);
+    let before = stack.state().await;
+    let lines: [&[&str]; 4] = [
+        &["act", "--wait=soon", "retune-a"],
+        &[
+            "act",
+            "--wait=soon",
+            "saptune-state",
+            "--catalog",
+            "catalog.yaml",
+            "--param",
+            "host=a",
+            "--param",
+            "solution=HANA",
+        ],
+        &["set", "--wait=soon", "hosts[name=a].note", "1"],
+        &["agent", "stop", "--wait=soon", "a"],
+    ];
+    for line in lines {
+        let (output, _) = stack.barbecue(line).await;
+        assert_eq!(output.status.code(), Some(1), "{line:?}: {}", text(&output));
+        assert!(
+            text(&output).contains("--wait"),
+            "{line:?}: {}",
+            text(&output)
+        );
+    }
+    let after = stack.state().await;
+    assert_eq!(after["generation"], before["generation"]);
+}

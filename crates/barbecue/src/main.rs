@@ -56,6 +56,11 @@ enum Command {
     /// `act`: 1 for a value that is not JSON or a path that the controller refuses.
     Set(cli::set::SetArgs),
     /// Put the fleet back to its scenario as it loads and wait until web shows it.
+    ///
+    /// Within one bound (default 50s), the reset removes the paused hosts from web and waits
+    /// until web lists every running host with a passing heartbeat. Without a Trento server,
+    /// it waits until the controller holds a new payload from each running host. With
+    /// `--no-wait` it reloads the model only, and web may still list paused hosts.
     Reset(cli::reset::ResetArgs),
     /// List the calls the agents made.
     Calls(cli::calls::CallsArgs),

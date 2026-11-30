@@ -22,7 +22,7 @@
 //! for: the output says how many deferred effects are pending in the whole stack.
 
 use super::exit::Refusal;
-use super::wait::{self, seconds};
+use super::wait::{self, Deadline, seconds};
 use super::{ProjectArg, WaitArgs, print_json, progress, waited_s};
 use crate::spec::model::parse_duration;
 use crate::stack::{ControllerClient, StackDir, http_status};
@@ -181,39 +181,37 @@ fn expand(stack: &StackDir, args: &ActArgs, model: &Value) -> Result<Vec<Patch>>
     Ok(staged.now)
 }
 
-/// Waits until web shows what changed from `before` to the model of `state`, at most
-/// `bound`. `what` names the change in the progress. How long it waited: `None` without a
-/// wait or without a running host to wait for.
+/// Waits until web shows what changed from `before` to the model of `state`, until
+/// `deadline`. `what` names the change in the progress and in the message of a late end. How
+/// long it waited: `None` without a wait or without a running host to wait for.
 pub(crate) async fn wait_for_web(
     stack: &StackDir,
     client: &ControllerClient,
     what: &str,
     before: &Value,
     state: &StateView,
-    bound: Option<Duration>,
+    deadline: Option<Deadline>,
     discovery_period: Option<&str>,
 ) -> Result<Option<Duration>> {
-    let Some(bound) = bound else {
+    let Some(deadline) = deadline else {
         return Ok(None);
     };
     let info = stack.read_info()?;
     let regions = wait::regions_of(&changes(before, &state.model), &state.model);
-    let waited = match discovery_period {
-        Some(text) => {
-            let period = parse_duration(text).context("--discovery-period")?;
-            wait::wait_with(
-                &info,
-                client,
-                what,
-                &regions,
-                state.generation,
-                bound,
-                period,
-            )
-            .await?
-        }
-        None => wait::wait_for_change(&info, client, &regions, state.generation, bound).await?,
+    let period = match discovery_period {
+        Some(text) => parse_duration(text).context("--discovery-period")?,
+        None => wait::entry_period(&regions),
     };
+    let waited = wait::wait_until(
+        &info,
+        client,
+        what,
+        &regions,
+        state.generation,
+        deadline,
+        period,
+    )
+    .await?;
     match waited.waited {
         Some(waited) => progress(format!("{what}: web shows it after {}", seconds(waited))),
         None => progress(format!(
@@ -286,26 +284,31 @@ fn pending_note(pending: usize) -> String {
 
 pub async fn run(args: ActArgs) -> Result<()> {
     let stack = StackDir::open(&args.project.project)?;
-    let bound = args.wait.bound()?;
+    // The bound starts with the command, and the command ends soon after it.
+    let deadline = args.wait.bound()?.map(Deadline::after);
     let client = stack.controller()?;
-    let before = client.state().await?.model;
-    let state = if args.params.is_empty() && args.catalog.is_none() {
-        refused(client.action(&args.action).await)?
-    } else {
-        let patches = expand(&stack, &args, &before)?;
-        refused(client.patches(&patches).await)?
-    };
     let what = format!("act {}", args.action);
-    let waited = wait_for_web(
-        &stack,
-        &client,
-        &what,
-        &before,
-        &state,
-        bound,
-        args.discovery_period.as_deref(),
-    )
-    .await?;
+    let work = async {
+        let before = client.state().await?.model;
+        let state = if args.params.is_empty() && args.catalog.is_none() {
+            refused(client.action(&args.action).await)?
+        } else {
+            let patches = expand(&stack, &args, &before)?;
+            refused(client.patches(&patches).await)?
+        };
+        let waited = wait_for_web(
+            &stack,
+            &client,
+            &what,
+            &before,
+            &state,
+            deadline,
+            args.discovery_period.as_deref(),
+        )
+        .await?;
+        Ok((state, waited))
+    };
+    let (state, waited) = wait::within(&what, deadline, work).await?;
     let pending = state.pending.len();
     if args.json {
         return print_json(&json!({

@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -47,7 +48,10 @@ retune-a:
 /// The hosts that the fake web lists: `(agent ID, heartbeat)`.
 pub type WebHosts = Arc<Mutex<Vec<(String, String)>>>;
 
-async fn fake_web(hosts: WebHosts) -> String {
+/// While true, the host list of the fake web does not answer.
+pub type Hangs = Arc<AtomicBool>;
+
+async fn fake_web(hosts: WebHosts, hangs: Hangs) -> String {
     let app = Router::new()
         .route(
             "/api/session",
@@ -63,14 +67,20 @@ async fn fake_web(hosts: WebHosts) -> String {
         )
         .route(
             "/api/v1/hosts",
-            get(|State(hosts): State<WebHosts>| async move {
-                let list: Vec<Value> = hosts
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .map(|(id, heartbeat)| json!({ "id": id, "heartbeat": heartbeat }))
-                    .collect();
-                Json(list)
+            get(move |State(hosts): State<WebHosts>| {
+                let hangs = hangs.clone();
+                async move {
+                    if hangs.load(Ordering::SeqCst) {
+                        tokio::time::sleep(Duration::from_secs(3600)).await;
+                    }
+                    let list: Vec<Value> = hosts
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .map(|(id, heartbeat)| json!({ "id": id, "heartbeat": heartbeat }))
+                        .collect();
+                    Json(list)
+                }
             }),
         )
         .with_state(hosts);
@@ -85,6 +95,8 @@ pub struct Stack {
     pub http: reqwest::Client,
     pub workdir: tempfile::TempDir,
     pub web: WebHosts,
+    /// Set it to make the host list of web stop answering.
+    pub hangs: Hangs,
     syncers: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -132,6 +144,7 @@ impl Stack {
         let http = reqwest::Client::new();
 
         let web: WebHosts = Arc::default();
+        let hangs: Hangs = Arc::default();
         let stack = StackDir::new(&workdir.path().join(".barbecue"), "default").unwrap();
         write_private(&stack.path(secrets::CONTROLLER_TOKEN), TOKEN.as_bytes()).unwrap();
         let password = stack.path("admin-password");
@@ -147,7 +160,7 @@ impl Stack {
         };
         let info = if server {
             StackInfo {
-                server_url: Some(fake_web(web.clone()).await),
+                server_url: Some(fake_web(web.clone(), hangs.clone()).await),
                 admin_password_file: Some(password),
                 with_server: true,
                 ..plain
@@ -164,6 +177,7 @@ impl Stack {
             http,
             workdir,
             web,
+            hangs,
             syncers: Vec::new(),
         }
     }

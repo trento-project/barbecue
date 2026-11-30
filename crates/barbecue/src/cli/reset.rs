@@ -32,7 +32,7 @@
 
 use super::exit::Refusal;
 use super::wait::{self, Deadline, seconds};
-use super::{ProjectArg, print_json, progress};
+use super::{ProjectArg, WaitArgs, print_json, progress, waited_s};
 use crate::spec::model::parse_duration;
 use crate::stack::registered;
 use crate::stack::{ControllerClient, StackDir, StackInfo, compose, http_status};
@@ -45,14 +45,6 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-/// The default bound of `--wait`: web's e2e tests give the command 30 s more.
-const DEFAULT_WAIT: &str = "50s";
-
-/// How long a step may run past the end of the bound: a request in flight then gets this long
-/// to answer. The command ends with its own message long before web's e2e tests give up on it
-/// (bound + 30 s).
-const GRACE: Duration = Duration::from_secs(5);
-
 /// How often the reset asks web whether it can remove a paused host.
 const EVERY: Duration = Duration::from_millis(500);
 
@@ -63,30 +55,16 @@ pub struct ResetArgs {
     /// The scenario of the stack, by its folder or its name. Any other scenario is refused:
     /// start another stack for it.
     pub scenario: Option<String>,
-    /// Print the result as JSON.
+    /// Print the result as JSON: `scenario`, `generation`, `removed` and `waited_s` (null
+    /// without a wait).
     #[arg(long)]
     pub json: bool,
-    /// Remove the paused hosts from web and wait until web lists every running host with a
-    /// passing heartbeat, all within this bound (default 50s). Without a Trento server, until
-    /// the controller holds a new payload from each running host.
-    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = DEFAULT_WAIT, value_name = "TIMEOUT")]
-    pub wait: Option<String>,
-    /// Do not wait: reload the model only. Web may still list paused hosts.
-    #[arg(long, conflicts_with = "wait")]
-    pub no_wait: bool,
+    #[command(flatten)]
+    pub wait: WaitArgs,
     /// Test only: the discovery period to wait for after the reset, instead of the longest
     /// discovery period of the agents (20 s).
     #[arg(long, hide = true)]
     pub discovery_period: Option<String>,
-}
-
-/// The bound of the wait: `--wait[=<timeout>]`, the default without a flag. `None`: no wait.
-fn wait_bound(args: &ResetArgs) -> Result<Option<Duration>> {
-    if args.no_wait {
-        return Ok(None);
-    }
-    let text = args.wait.as_deref().unwrap_or(DEFAULT_WAIT);
-    Ok(Some(parse_duration(text).context("--wait")?))
 }
 
 /// The folder and the name (the salt) of the stack's scenario. Refuses another scenario and a
@@ -138,23 +116,6 @@ fn scenario_of(
         )));
     }
     Ok((folder, name))
-}
-
-/// Runs `work` until the end of the bound plus [`GRACE`]. Without a bound, to its end.
-async fn within<T>(
-    deadline: Option<Deadline>,
-    work: impl std::future::Future<Output = Result<T>>,
-) -> Result<T> {
-    let Some(deadline) = deadline else {
-        return work.await;
-    };
-    match tokio::time::timeout_at((deadline.at + GRACE).into(), work).await {
-        Ok(result) => result,
-        Err(_) => anyhow::bail!(
-            "reset: after {}, the controller or web did not answer",
-            seconds(deadline.bound)
-        ),
-    }
 }
 
 /// Removes from web the hosts of `leaving` (agent ID → host name) that it lists. Each first
@@ -218,8 +179,7 @@ async fn remove_paused(
 }
 
 pub async fn run(args: ResetArgs) -> Result<()> {
-    let bound = wait_bound(&args)?;
-    let deadline = bound.map(Deadline::after);
+    let deadline = args.wait.bound()?.map(Deadline::after);
     let period = args
         .discovery_period
         .as_deref()
@@ -289,7 +249,7 @@ pub async fn run(args: ResetArgs) -> Result<()> {
         let waited = (shown.waited.is_some() || !removed.is_empty()).then(|| reset_at.elapsed());
         Ok((state, removed, waited))
     };
-    let (state, removed, waited) = within(deadline, work).await?;
+    let (state, removed, waited) = wait::within("reset", deadline, work).await?;
 
     match (deadline, waited) {
         (None, _) => progress("not waiting: web may still list paused hosts"),
@@ -305,7 +265,7 @@ pub async fn run(args: ResetArgs) -> Result<()> {
             "scenario": state.scenario,
             "generation": state.generation,
             "removed": removed,
-            "waited_s": waited.map(|w| w.as_millis() as f64 / 1000.0),
+            "waited_s": waited_s(waited),
         }));
     }
     let removed = if removed.is_empty() {

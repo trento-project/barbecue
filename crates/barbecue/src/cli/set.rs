@@ -10,6 +10,7 @@
 
 use super::act::{refused, wait_for_web};
 use super::exit::Refusal;
+use super::wait::{self, Deadline};
 use super::{ProjectArg, WaitArgs, print_json, waited_s};
 use crate::stack::StackDir;
 use anyhow::Result;
@@ -40,7 +41,8 @@ pub struct SetArgs {
 
 pub async fn run(args: SetArgs) -> Result<()> {
     let stack = StackDir::open(&args.project.project)?;
-    let bound = args.wait.bound()?;
+    // The bound starts with the command, and the command ends soon after it.
+    let deadline = args.wait.bound()?.map(Deadline::after);
     let value: Value = serde_json::from_str(&args.value).map_err(|e| {
         Refusal(format!(
             "the value {:?} is not JSON ({e}): text needs quotes, for example '\"HANA\"'",
@@ -48,23 +50,27 @@ pub async fn run(args: SetArgs) -> Result<()> {
         ))
     })?;
     let client = stack.controller()?;
-    let before = client.state().await?.model;
-    let patch = Patch::Set {
-        path: args.path.clone(),
-        value,
-    };
-    let state = refused(client.patches(&[patch]).await)?;
     let what = format!("set {}", args.path);
-    let waited = wait_for_web(
-        &stack,
-        &client,
-        &what,
-        &before,
-        &state,
-        bound,
-        args.discovery_period.as_deref(),
-    )
-    .await?;
+    let work = async {
+        let before = client.state().await?.model;
+        let patch = Patch::Set {
+            path: args.path.clone(),
+            value,
+        };
+        let state = refused(client.patches(&[patch]).await)?;
+        let waited = wait_for_web(
+            &stack,
+            &client,
+            &what,
+            &before,
+            &state,
+            deadline,
+            args.discovery_period.as_deref(),
+        )
+        .await?;
+        Ok((state, waited))
+    };
+    let (state, waited) = wait::within(&what, deadline, work).await?;
     if args.json {
         return print_json(&json!({
             "path": args.path,

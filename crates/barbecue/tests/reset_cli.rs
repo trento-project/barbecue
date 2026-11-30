@@ -816,3 +816,15 @@ async fn a_missing_stack_is_refused() {
         text(&output)
     );
 }
+
+/// A `--wait` value that does not parse is refused before any change, as in `act`, `set` and
+/// `agent`: exit 1.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_wait_value_is_refused() {
+    let stack = Stack::start().await;
+    let before = stack.state().await;
+    let (output, _) = stack.reset(&["--wait=soon"]).await;
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(text(&output).contains("--wait"), "{}", text(&output));
+    assert_eq!(stack.state().await.generation, before.generation);
+}
