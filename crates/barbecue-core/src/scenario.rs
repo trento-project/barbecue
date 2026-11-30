@@ -134,6 +134,31 @@ fn read_scenario(dir: &Path) -> Result<(String, Value, Vec<Include>)> {
     Ok((name, model, includes))
 }
 
+/// The name of the scenario in `scenario_dir` (the salt that its identities default to) and
+/// the names of its hosts, then those of the folders that it includes, from the
+/// `scenario.yaml` files alone. It reads no template and checks nothing more:
+/// [`Scenario::load`] does that.
+pub fn host_names(scenario_dir: &Path) -> Result<(String, Vec<String>)> {
+    let names = |model: &Value| -> Vec<String> {
+        model
+            .get("hosts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|h| h.get("name").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    };
+    let (name, model, includes) = read_scenario(scenario_dir)?;
+    let mut hosts = names(&model);
+    let parent = scenario_dir.parent().unwrap_or(Path::new(""));
+    for include in &includes {
+        let (_, included, _) = read_scenario(&parent.join(&include.scenario))
+            .with_context(|| format!("include {:?} of {name}", include.scenario))?;
+        hosts.extend(names(&included));
+    }
+    Ok((name, hosts))
+}
+
 /// The model of one folder as a stack holds it: baselines merged, checked, and the
 /// identities that it does not pin filled from `salt`.
 fn prepare(model: &mut Value, templates_dir: &Path, salt: &str) -> Result<()> {

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: SUSE LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The exit codes of the fleet commands (`act`, `agent`, later `reset`): 0 for success, 1 for
+//! The exit codes of the fleet commands (`act`, `agent`, `reset`): 0 for success, 1 for
 //! a refusal before any change, 2 for any other error.
 //!
 //! A command returns a [`Refusal`] (or an error that wraps one) for a request that it refused

@@ -187,6 +187,24 @@ pub async fn wait_for_change(
     wait_with(info, client, "wait", regions, generation, bound, period).await
 }
 
+/// The end of the bound of a command that waits in several steps (`reset`): each step gets
+/// what is left until `at`, and a late end names the whole `bound`.
+#[derive(Debug, Clone, Copy)]
+pub struct Deadline {
+    pub at: Instant,
+    pub bound: Duration,
+}
+
+impl Deadline {
+    /// The bound starts now.
+    pub fn after(bound: Duration) -> Deadline {
+        Deadline {
+            at: Instant::now() + bound,
+            bound,
+        }
+    }
+}
+
 /// [`wait_for_change`] with the discovery `period` given and `what` that starts the message
 /// of a late end (photofinish names its entry).
 pub(crate) async fn wait_with(
@@ -198,8 +216,25 @@ pub(crate) async fn wait_with(
     bound: Duration,
     period: Duration,
 ) -> Result<WaitOutcome> {
+    let deadline = Deadline::after(bound);
+    wait_until(info, client, what, regions, generation, deadline, period).await
+}
+
+/// [`wait_with`] until a deadline that an earlier step of the command started.
+pub(crate) async fn wait_until(
+    info: &StackInfo,
+    client: &ControllerClient,
+    what: &str,
+    regions: &[String],
+    generation: u64,
+    deadline: Deadline,
+    period: Duration,
+) -> Result<WaitOutcome> {
     let start = Instant::now();
-    let deadline = start + bound;
+    let Deadline {
+        at: deadline,
+        bound,
+    } = deadline;
     let late = |why: String| anyhow::anyhow!("{what}: after {}, {why}", seconds(bound));
     let model = client.state().await?.model;
     let wanted = wanted(regions, &model);
