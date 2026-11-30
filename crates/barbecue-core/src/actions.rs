@@ -116,48 +116,67 @@ impl ActionLibrary {
     pub fn load(templates_dir: &Path) -> Result<ActionLibrary> {
         let mut library = ActionLibrary::default();
         for file in yaml_files(&templates_dir.join("actions/library"))? {
-            let actions: BTreeMap<String, Vec<Value>> = read_yaml(&file)?.unwrap_or_default();
-            for (name, patches) in actions {
-                if let Some(first) = library.actions.get(&name) {
-                    bail!(
-                        "library action {name:?} is in both {} and {}",
-                        first.file.display(),
-                        file.display()
-                    );
-                }
-                let mut params = BTreeSet::new();
-                let mut afters = Vec::new();
-                let mut bodies = Vec::new();
-                for (i, mut patch) in patches.into_iter().enumerate() {
-                    split_after(&mut patch)
-                        .and_then(|after| {
-                            check_shape(&patch)?;
-                            params_of(&patch, &mut params)?;
-                            afters.push(after);
-                            Ok(())
-                        })
-                        .with_context(|| {
-                            format!(
-                                "library action {name:?} ({}), patch {}",
-                                file.display(),
-                                i + 1
-                            )
-                        })?;
-                    bodies.push(patch);
-                }
-                let file = file.clone();
-                library.actions.insert(
-                    name,
-                    LibraryAction {
-                        file,
-                        patches: bodies,
-                        afters,
-                        params,
-                    },
-                );
-            }
+            library = library.merged(ActionLibrary::load_file(&file)?)?;
         }
         Ok(library)
+    }
+
+    /// Reads one file in the format of `actions/library/*.yaml`, such as a catalog of the
+    /// caller. A missing file, a patch of the wrong shape and a template that does not
+    /// compile are errors.
+    pub fn load_file(file: &Path) -> Result<ActionLibrary> {
+        if !file.is_file() {
+            bail!("{} is not a file", file.display());
+        }
+        let actions: BTreeMap<String, Vec<Value>> = read_yaml(file)?.unwrap_or_default();
+        let mut library = ActionLibrary::default();
+        for (name, patches) in actions {
+            let mut params = BTreeSet::new();
+            let mut afters = Vec::new();
+            let mut bodies = Vec::new();
+            for (i, mut patch) in patches.into_iter().enumerate() {
+                split_after(&mut patch)
+                    .and_then(|after| {
+                        check_shape(&patch)?;
+                        params_of(&patch, &mut params)?;
+                        afters.push(after);
+                        Ok(())
+                    })
+                    .with_context(|| {
+                        format!(
+                            "library action {name:?} ({}), patch {}",
+                            file.display(),
+                            i + 1
+                        )
+                    })?;
+                bodies.push(patch);
+            }
+            library.actions.insert(
+                name,
+                LibraryAction {
+                    file: file.to_path_buf(),
+                    patches: bodies,
+                    afters,
+                    params,
+                },
+            );
+        }
+        Ok(library)
+    }
+
+    /// The actions of both libraries. A name in both is an error that names both files.
+    pub fn merged(mut self, other: ActionLibrary) -> Result<ActionLibrary> {
+        for (name, action) in other.actions {
+            if let Some(first) = self.actions.get(&name) {
+                bail!(
+                    "library action {name:?} is in both {} and {}",
+                    first.file.display(),
+                    action.file.display()
+                );
+            }
+            self.actions.insert(name, action);
+        }
+        Ok(self)
     }
 
     /// Checks a use: the library action exists, and `with` gives exactly its parameters.
