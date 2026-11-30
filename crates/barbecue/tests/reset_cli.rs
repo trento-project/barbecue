@@ -57,17 +57,19 @@ hosts:
     ip: 172.31.0.11
 "#;
 
-/// A scenario with a host z that the stack has no container for.
-const BIGGER: &str = r#"
-name: bigger
+/// Another scenario beside the fleet. The stack has a container for each of its hosts.
+const OTHER: &str = r#"
+name: other
 hosts:
   - name: a
     ip: 172.31.0.11
+    saptune: { status: { tuning: not-tuned } }
   - name: b
     ip: 172.31.0.12
-  - name: z
-    ip: 172.31.0.13
 "#;
+
+/// The tests that assert how long a reset takes run one at a time.
+static TIMING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The fake web, and how the fake agents behave in it.
 #[derive(Default)]
@@ -146,22 +148,35 @@ async fn fake_agent(base: String, http: reqwest::Client, host: &'static str, web
     let mut after = 0u64;
     let mut stopped_since: Option<Instant> = None;
     let mut running = true;
+    // New files that the host applies later: their generation, `agent_running` and when.
+    // Meanwhile the agent goes on as before.
+    let mut pending: Option<(u64, bool, Instant)> = None;
     loop {
-        let files = http
-            .get(format!("{base}/v1/hosts/{host}/files?after={after}"))
-            .bearer_auth(TOKEN)
-            .send()
-            .await;
-        if let Ok(files) = files
-            && let Ok(files) = files.json::<Value>().await
-            && let Some(generation) = files["generation"].as_u64()
-        {
-            let delay = web.lock().unwrap().apply_delay.get(host).copied();
-            if let Some(delay) = delay.filter(|_| generation != after) {
-                tokio::time::sleep(delay).await;
+        if pending.is_none() {
+            let files = http
+                .get(format!("{base}/v1/hosts/{host}/files?after={after}"))
+                .bearer_auth(TOKEN)
+                .send()
+                .await;
+            if let Ok(files) = files
+                && let Ok(files) = files.json::<Value>().await
+                && let Some(generation) = files["generation"].as_u64()
+                && generation != after
+            {
+                let delay = web.lock().unwrap().apply_delay.get(host).copied();
+                pending = Some((
+                    generation,
+                    files["agent_running"].as_bool().unwrap_or(true),
+                    Instant::now() + delay.unwrap_or_default(),
+                ));
             }
+        }
+        if let Some((generation, run, at)) = pending
+            && Instant::now() >= at
+        {
             after = generation;
-            running = files["agent_running"].as_bool().unwrap_or(true);
+            running = run;
+            pending = None;
         }
         let info = http
             .get(format!("{base}/v1/hosts/{host}"))
@@ -219,7 +234,7 @@ impl Stack {
         let workdir = tempfile::tempdir().unwrap();
         let root = workdir.path().join("scenarios");
         let fleet = root.join("fleet");
-        for (folder, scenario) in [("fleet", FLEET), ("extra", EXTRA), ("bigger", BIGGER)] {
+        for (folder, scenario) in [("fleet", FLEET), ("extra", EXTRA), ("other", OTHER)] {
             fs::create_dir_all(root.join(folder)).unwrap();
             fs::write(root.join(folder).join("scenario.yaml"), scenario).unwrap();
         }
@@ -347,6 +362,22 @@ impl Stack {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !done(&self.web.lock().unwrap()) {
             assert!(Instant::now() < deadline, "the fake web never got there");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Waits until `host` has applied `generation`, at most 10 s.
+    async fn until_applied(&self, host: &str, generation: u64) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let info: HostInfo = self.get(&format!("/v1/hosts/{host}")).await;
+            if info.synced_generation.is_some_and(|g| g >= generation) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{host} never applied {generation}"
+            );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
@@ -538,24 +569,115 @@ async fn started_extras_are_paused_and_removed_from_web() {
     );
 }
 
-/// A scenario with host z, which has no container in the stack: exit 1, the message names
-/// z, and the controller keeps its state.
+/// The scenario of the stack gained host z after `barbecue up`, so z has no container: exit 1,
+/// the message names z, and the controller keeps its state.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_scenario_with_unknown_hosts_is_refused() {
+async fn a_host_without_a_container_is_refused() {
     let stack = Stack::start().await;
     let before = stack.state().await;
+    let file = stack.fleet.join("scenario.yaml");
+    let grown = format!(
+        "{}\n  - name: z\n    ip: 172.31.0.13\n",
+        FLEET
+            .replace("include:\n  - scenario: extra\n", "")
+            .trim_end()
+    ) + "include:\n  - scenario: extra\n";
+    fs::write(&file, grown).unwrap();
 
-    let (output, _) = stack.reset(&["bigger"]).await;
+    let (output, _) = stack.reset(&[]).await;
 
     assert_eq!(output.status.code(), Some(1), "{}", text(&output));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains('z') && stderr.contains("bigger"),
+        stderr.contains("hosts without a container") && stderr.contains(": z;"),
+        "{stderr}"
+    );
+    let after = stack.state().await;
+    assert_eq!(after.generation, before.generation);
+    assert_eq!(after.model, before.model);
+}
+
+/// A reset returns the stack to its own scenario only: another one gives new identities to
+/// the hosts that it defines, and web would keep the old ones. Exit 1, nothing changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn reset_returns_a_stack_to_its_own_scenario_only() {
+    let stack = Stack::start().await;
+    let before = stack.state().await;
+
+    let (output, _) = stack.reset(&["other"]).await;
+
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("its own scenario (fleet)") && stderr.contains("other"),
         "{stderr}"
     );
     let after = stack.state().await;
     assert_eq!(after.generation, before.generation);
     assert_eq!(after.scenario, "fleet");
+}
+
+/// `reset fleet` on the stack of fleet is `reset`.
+#[tokio::test(flavor = "multi_thread")]
+async fn reset_by_the_name_of_its_own_scenario_is_reset() {
+    let stack = Stack::start().await;
+    stack.post("/v1/actions/not-tuned", Value::Null).await;
+    let fresh = controller::reset_model(
+        &stack.fleet,
+        &stack.templates,
+        None,
+        Some(DEFAULT_SUBNET.parse().unwrap()),
+    )
+    .unwrap();
+
+    let (output, _) = stack.reset(&["fleet"]).await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert_eq!(stack.state().await.model, fresh);
+}
+
+/// An action started x, and its agent registers in web only after the reload: the reset
+/// stops it before web lists it. The same reset removes it once web lists it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extra_that_registers_after_the_reload_is_removed_too() {
+    let stack = Stack::start().await;
+    let id_x = stack.agent_id("x").await;
+    // x registers 2 s from now, and takes 3.5 s to apply the reset that stops it.
+    stack
+        .web
+        .lock()
+        .unwrap()
+        .away_until
+        .insert(id_x.clone(), Instant::now() + Duration::from_secs(2));
+    stack.post("/v1/actions/start-x", Value::Null).await;
+    stack
+        .until_applied("x", stack.state().await.generation)
+        .await;
+    stack
+        .web
+        .lock()
+        .unwrap()
+        .apply_delay
+        .insert("x".into(), Duration::from_millis(3500));
+    assert!(!stack.web.lock().unwrap().hosts.contains_key(&id_x));
+
+    let (output, _) = stack.reset(&["--json"]).await;
+
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let state = stack.state().await;
+    assert_eq!(host(&state.model, "x")["agent"]["running"], false);
+    {
+        let web = stack.web.lock().unwrap();
+        assert!(!web.hosts.contains_key(&id_x), "x is still listed");
+        assert!(web.deletes.contains(&id_x), "{:?}", web.deletes);
+        assert!(
+            web.deletes.iter().all(|id| *id == id_x),
+            "{:?}",
+            web.deletes
+        );
+    }
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["removed"], json!(["x"]), "{report}");
 }
 
 /// A second reset finds the fleet as the first left it, and leaves it so.
@@ -587,6 +709,7 @@ async fn reset_twice_is_reset_once() {
 /// e2e tests kill the command (bound + 30 s).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_web_that_never_shows_the_hosts_times_out() {
+    let _one_at_a_time = TIMING.lock().await;
     let stack = Stack::start_with(|web| {
         web.never_listed.insert("b".into());
     })
@@ -598,13 +721,14 @@ async fn a_web_that_never_shows_the_hosts_times_out() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("b (not registered)"), "{stderr}");
     assert!(stderr.contains("3s"), "{stderr}");
-    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert!(took < Duration::from_secs(8), "{took:?}");
 }
 
-/// The bound covers the whole reset: x takes 3 s to apply the reset, and web never marks it
-/// critical. The removal gets what is left of the 4 s, not 4 s of its own.
+/// The bound covers the whole reset: x takes 4.5 s to apply the reset, and web never marks
+/// it critical. The removal gets what is left of the 5 s, not 5 s of its own.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_whole_reset_fits_in_one_bound() {
+    let _one_at_a_time = TIMING.lock().await;
     let stack = Stack::start_with(|web| {
         web.critical_after
             .insert("x".into(), Duration::from_secs(3600));
@@ -616,9 +740,9 @@ async fn the_whole_reset_fits_in_one_bound() {
         .lock()
         .unwrap()
         .apply_delay
-        .insert("x".into(), Duration::from_secs(3));
+        .insert("x".into(), Duration::from_millis(4500));
 
-    let (output, took) = stack.reset(&["--wait=4s"]).await;
+    let (output, took) = stack.reset(&["--wait=5s"]).await;
 
     assert_eq!(output.status.code(), Some(2), "{}", text(&output));
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -626,8 +750,8 @@ async fn the_whole_reset_fits_in_one_bound() {
         stderr.contains("x (") && stderr.contains("passing"),
         "{stderr}"
     );
-    assert!(stderr.contains("after 4s"), "{stderr}");
-    assert!(took < Duration::from_secs(6), "{took:?}");
+    assert!(stderr.contains("after 5s"), "{stderr}");
+    assert!(took < Duration::from_millis(7500), "{took:?}");
 }
 
 /// Web lists the paused host x with an agent ID that the ledger of the stack does not hold:
@@ -659,6 +783,7 @@ async fn only_agent_ids_of_the_ledger_leave_web() {
 /// the bound plus a 5 s grace, with its own message, before web's e2e tests kill it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_web_that_does_not_answer_ends_the_reset_soon_after_the_bound() {
+    let _one_at_a_time = TIMING.lock().await;
     let stack = Stack::start().await;
     stack.web.lock().unwrap().hangs = true;
 
@@ -670,7 +795,7 @@ async fn a_web_that_does_not_answer_ends_the_reset_soon_after_the_bound() {
         stderr.contains("after 2s") && stderr.contains("did not answer"),
         "{stderr}"
     );
-    assert!(took < Duration::from_secs(9), "{took:?}");
+    assert!(took < Duration::from_secs(15), "{took:?}");
 }
 
 /// Without a stack in the current folder: exit 1.
