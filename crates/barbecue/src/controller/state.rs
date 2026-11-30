@@ -13,7 +13,7 @@ use barbecue_core::api::{
 };
 use barbecue_core::deferred::{self, Applied, Deferred, Failure, Pending};
 use barbecue_core::identity;
-use barbecue_core::model::{Effect, MetadataRule, Patch, Scenario};
+use barbecue_core::model::{After, CommandRule, Effect, MetadataRule, Patch, Scenario};
 use barbecue_core::patch;
 use barbecue_core::render::{RenderContext, Renderer};
 use barbecue_core::rules::override_path;
@@ -21,7 +21,7 @@ use barbecue_core::surface::{Call, RenderError, World};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -179,7 +179,11 @@ struct Live {
     /// The identity generation of each host and what its agent starts with since then.
     identities: BTreeMap<String, HostIdentity>,
     settings: Option<AgentSettings>,
-    calls: CallLog,
+    /// The call log has its own lock, so an exec that changes nothing else logs its call
+    /// under the read lock of the state.
+    calls: Mutex<CallLog>,
+    /// The resets so far. An exec rendered before a reset applies nothing after it.
+    resets: u64,
     /// The last payload per host (or unknown agent ID) and discovery type.
     collected: BTreeMap<(String, String), CollectedPayload>,
     changed: watch::Sender<u64>,
@@ -206,12 +210,52 @@ struct HostIdentity {
     launch: Launch,
 }
 
+/// How long one exec waited for the lock of the state, and how long it held it.
+#[derive(Debug, Default)]
+struct ExecTiming {
+    waited: Duration,
+    held: Duration,
+}
+
+impl ExecTiming {
+    /// Adds one hold of the lock, asked for at `asked`, got at `got` and released now.
+    fn add(&mut self, asked: Instant, got: Instant) {
+        self.waited += got.saturating_duration_since(asked);
+        self.held += got.elapsed();
+    }
+}
+
+/// What the read phase of an exec found.
+#[derive(Debug)]
+enum Rendered {
+    /// The answer, with its call logged. The rest of the state stays as it is.
+    Answered(Result<ExecResponse, ApiError>),
+    /// The answer of a rule whose call changes the state: the bookkeeping takes the write
+    /// lock.
+    Bookkeeping(Box<Finish>),
+}
+
+/// The answer that the read phase rendered, and what the bookkeeping needs.
+#[derive(Debug)]
+struct Finish {
+    rule: CommandRule,
+    request: ExecRequest,
+    summary: String,
+    response: ExecResponse,
+    /// `Live::resets` when it rendered.
+    resets: u64,
+}
+
 /// How many failed deferred effects `GET /v1/state` keeps. The call log has them all, until
 /// its own capacity.
 const EFFECT_FAILURES_KEPT: usize = 50;
 
-/// The shared controller. One lock guards the live state, so the effects of one request
-/// apply as a unit before its response is built.
+/// One exec that takes longer than this, lock waits included, logs a warning.
+const SLOW_EXEC: Duration = Duration::from_secs(1);
+
+/// The shared controller. One lock guards the live state. An exec matches and renders under
+/// the read lock, so the execs of the hosts run in parallel. The effects of one request apply
+/// as a unit under the write lock before its response is returned.
 pub struct Controller {
     live: RwLock<Live>,
     changed: watch::Sender<u64>,
@@ -331,7 +375,8 @@ impl Controller {
             identity_generation: 1,
             identities: BTreeMap::new(),
             settings: None,
-            calls: CallLog::new(CALL_LOG_CAPACITY),
+            calls: Mutex::new(CallLog::new(CALL_LOG_CAPACITY)),
+            resets: 0,
             collected: BTreeMap::new(),
             changed: changed.clone(),
             pending: Pending::default(),
@@ -441,6 +486,7 @@ impl Controller {
         // The payloads show the model before the reset, some of them under old agent IDs.
         live.collected.clear();
         live.identity_generation += 1;
+        live.resets += 1;
         live.renew_identities(&before);
         live.bump();
         Ok(live.view())
@@ -521,10 +567,64 @@ impl Controller {
         }
     }
 
+    /// Answers a command. Matching and rendering take the read lock. Only the bookkeeping of
+    /// a rule that changes the state (effects, counters, a deferred effect that counts the
+    /// call) takes the write lock, see `Live::needs_bookkeeping`.
     pub async fn exec(&self, host: &str, request: ExecRequest) -> Result<ExecResponse, ApiError> {
-        let response = self.live.write().await.exec(host, request);
-        self.timers.notify_one();
-        response
+        let started = Instant::now();
+        let summary = request.argv.join(" ");
+        let mut timing = ExecTiming::default();
+        let answer = match self.render_exec(host, request, &mut timing).await {
+            Rendered::Answered(answer) => answer,
+            Rendered::Bookkeeping(finish) => self.finish_exec(host, *finish, &mut timing).await,
+        };
+        let took = started.elapsed();
+        if took > SLOW_EXEC {
+            tracing::warn!(
+                "slow exec on {host}: {summary} took {took:.2?}, waited {:.2?} for the state lock, handled in {:.2?}",
+                timing.waited,
+                timing.held
+            );
+        }
+        answer
+    }
+
+    /// The read phase of an exec.
+    async fn render_exec(
+        &self,
+        host: &str,
+        request: ExecRequest,
+        timing: &mut ExecTiming,
+    ) -> Rendered {
+        let asked = Instant::now();
+        let live = self.live.read().await;
+        let got = Instant::now();
+        let rendered = live.render_exec(host, request);
+        drop(live);
+        timing.add(asked, got);
+        rendered
+    }
+
+    /// The bookkeeping of an exec. It wakes the timer loop only when it moved the moment the
+    /// next deferred effect is due or expires.
+    async fn finish_exec(
+        &self,
+        host: &str,
+        finish: Finish,
+        timing: &mut ExecTiming,
+    ) -> Result<ExecResponse, ApiError> {
+        let asked = Instant::now();
+        let mut live = self.live.write().await;
+        let got = Instant::now();
+        let next_due = live.pending.next_due();
+        let answer = live.finish_exec(host, finish);
+        let moved = live.pending.next_due() != next_due;
+        drop(live);
+        timing.add(asked, got);
+        if moved {
+            self.timers.notify_one();
+        }
+        answer
     }
 
     pub async fn soap(
@@ -574,7 +674,9 @@ impl Controller {
     }
 
     pub async fn calls(&self, filter: &CallFilter) -> Vec<CallRecord> {
-        self.live.read().await.calls.query(filter)
+        let live = self.live.read().await;
+        let calls = live.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        calls.query(filter)
     }
 
     /// The extra addresses of a host, `network.addresses` in the model.
@@ -722,11 +824,25 @@ impl Live {
         }
     }
 
+    /// Adds a record to the call log. The read lock of the state is enough.
+    fn log_call(
+        &self,
+        host: &str,
+        kind: CallKind,
+        summary: String,
+        rule: Option<String>,
+        exit_code: Option<i32>,
+    ) {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(host, kind, summary, rule, exit_code);
+    }
+
     fn record_failure(&mut self, failure: Failure) {
         tracing::warn!("{failure}");
         let host = failure.host.clone().unwrap_or_default();
-        self.calls
-            .push(&host, CallKind::Effect, failure.to_string(), None, None);
+        self.log_call(&host, CallKind::Effect, failure.to_string(), None, None);
         if self.effect_failures.len() == EFFECT_FAILURES_KEPT {
             self.effect_failures.pop_front();
         }
@@ -885,10 +1001,17 @@ impl Live {
         })
     }
 
-    fn exec(&mut self, host: &str, request: ExecRequest) -> Result<ExecResponse, ApiError> {
-        self.host_object(host)?;
+    /// Matches and renders an exec under the read lock. A call that changes nothing else is
+    /// logged and answered here.
+    fn render_exec(&self, host: &str, request: ExecRequest) -> Rendered {
+        let log = |summary, rule, exit_code| {
+            self.log_call(host, CallKind::Exec, summary, rule, exit_code);
+        };
+        if let Err(error) = self.host_object(host) {
+            return Rendered::Answered(Err(error));
+        }
         let Some(program) = request.argv.first() else {
-            return Err(ApiError::BadRequest("argv is empty".into()));
+            return Rendered::Answered(Err(ApiError::BadRequest("argv is empty".into())));
         };
         let summary = request.argv.join(" ");
         let command = Path::new(program)
@@ -899,19 +1022,13 @@ impl Live {
 
         if let Some(stdout) = read_override(&self.scenario.dir, host, &command, &request.argv[1..])
         {
-            self.calls.push(
-                host,
-                CallKind::Exec,
-                summary,
-                Some(OVERRIDE_RULE.into()),
-                Some(0),
-            );
-            return Ok(ExecResponse {
+            log(summary, Some(OVERRIDE_RULE.into()), Some(0));
+            return Rendered::Answered(Ok(ExecResponse {
                 stdout,
                 stderr: String::new(),
                 exit_code: 0,
                 rule: Some(OVERRIDE_RULE.into()),
-            });
+            }));
         }
 
         let found = self
@@ -926,61 +1043,89 @@ impl Live {
         let rule = match found {
             Ok(rule) => rule,
             Err(error) => {
-                self.calls.push(host, CallKind::Exec, summary, None, None);
-                return Err(ApiError::from(error));
+                log(summary, None, None);
+                return Rendered::Answered(Err(ApiError::from(error)));
             }
         };
         let Some(rule) = rule else {
-            self.calls
-                .push(host, CallKind::Exec, summary.clone(), None, Some(127));
-            return Ok(ExecResponse {
+            log(summary.clone(), None, Some(127));
+            return Rendered::Answered(Ok(ExecResponse {
                 stdout: String::new(),
                 stderr: format!("barbecue: no rule for {summary}"),
                 exit_code: 127,
                 rule: None,
-            });
+            }));
         };
 
         let outcome = self
             .run_command_rule(&rule, host, &request)
             .and_then(|stdout| Ok((stdout, self.rule_exit_code(&rule, host, &request)?)));
-        match outcome {
-            Ok((stdout, exit_code)) => {
-                let call = Call::Exec {
-                    argv: &request.argv,
-                    user: request.user.as_deref(),
-                    stdin: request.stdin.as_deref(),
-                };
-                self.finish(host, &rule.id, &call, &rule.effects, &rule.counters)
-                    .inspect_err(|_| {
-                        self.calls.push(
-                            host,
-                            CallKind::Exec,
-                            summary.clone(),
-                            Some(rule.id.clone()),
-                            None,
-                        );
-                    })?;
-                self.calls.push(
-                    host,
-                    CallKind::Exec,
-                    summary,
-                    Some(rule.id.clone()),
-                    Some(exit_code),
-                );
-                Ok(ExecResponse {
-                    stdout,
-                    stderr: rule.stderr.clone().unwrap_or_default(),
-                    exit_code,
-                    rule: Some(rule.id),
-                })
-            }
+        let (stdout, exit_code) = match outcome {
+            Ok(outcome) => outcome,
             Err(error) => {
-                self.calls
-                    .push(host, CallKind::Exec, summary, Some(rule.id), None);
-                Err(error)
+                log(summary, Some(rule.id), None);
+                return Rendered::Answered(Err(error));
+            }
+        };
+        let response = ExecResponse {
+            stdout,
+            stderr: rule.stderr.clone().unwrap_or_default(),
+            exit_code,
+            rule: Some(rule.id.clone()),
+        };
+        if self.needs_bookkeeping(host, &rule) {
+            return Rendered::Bookkeeping(Box::new(Finish {
+                rule,
+                request,
+                summary,
+                response,
+                resets: self.resets,
+            }));
+        }
+        log(summary, Some(rule.id), Some(exit_code));
+        Rendered::Answered(Ok(response))
+    }
+
+    /// True when a call of `rule` on `host` changes the state: the rule has effects or
+    /// counters, or a deferred effect waits for calls of the rule on that host (what
+    /// `Pending::count_call` counts). Without that, the call leaves the state as it is: an
+    /// expiry that it would notice is the timer's work too.
+    fn needs_bookkeeping(&self, host: &str, rule: &CommandRule) -> bool {
+        if !rule.effects.is_empty() || !rule.counters.is_empty() {
+            return true;
+        }
+        !self.pending.is_empty()
+            && self.pending.view(self.now()).iter().any(|waiting| {
+                matches!(&waiting.after, After::Calls { rule: r, .. } if *r == rule.id)
+                    && waiting.host.as_deref().is_none_or(|h| h == host)
+            })
+    }
+
+    /// The bookkeeping of a rendered exec under the write lock: its effects apply on the
+    /// model of now, then its call is logged.
+    fn finish_exec(&mut self, host: &str, finish: Finish) -> Result<ExecResponse, ApiError> {
+        let Finish {
+            rule,
+            request,
+            summary,
+            response,
+            resets,
+        } = finish;
+        // After a reset the call came before it, and the reset undid what it did.
+        if resets == self.resets {
+            let call = Call::Exec {
+                argv: &request.argv,
+                user: request.user.as_deref(),
+                stdin: request.stdin.as_deref(),
+            };
+            if let Err(error) = self.finish(host, &rule.id, &call, &rule.effects, &rule.counters) {
+                self.log_call(host, CallKind::Exec, summary, Some(rule.id), None);
+                return Err(error);
             }
         }
+        let exit_code = Some(response.exit_code);
+        self.log_call(host, CallKind::Exec, summary, Some(rule.id), exit_code);
+        Ok(response)
     }
 
     fn run_command_rule(
@@ -1060,12 +1205,12 @@ impl Live {
         let rule = match found {
             Ok(rule) => rule,
             Err(error) => {
-                self.calls.push(host, CallKind::Soap, summary, None, None);
+                self.log_call(host, CallKind::Soap, summary, None, None);
                 return Err(ApiError::from(error));
             }
         };
         let Some(rule) = rule else {
-            self.calls.push(host, CallKind::Soap, summary, None, None);
+            self.log_call(host, CallKind::Soap, summary, None, None);
             return Ok(SoapOutcome::NoRule(operation));
         };
         if rule.fault.is_some() {
@@ -1076,8 +1221,7 @@ impl Live {
             let text = match fault {
                 Ok(text) => text,
                 Err(e) => {
-                    self.calls
-                        .push(host, CallKind::Soap, summary, Some(rule.id), None);
+                    self.log_call(host, CallKind::Soap, summary, Some(rule.id), None);
                     return Err(ApiError::from(e));
                 }
             };
@@ -1087,8 +1231,7 @@ impl Live {
                 request: &request,
             };
             self.finish(host, &rule.id, &call, &rule.effects, &[])?;
-            self.calls
-                .push(host, CallKind::Soap, summary, Some(rule.id), None);
+            self.log_call(host, CallKind::Soap, summary, Some(rule.id), None);
             return Ok(SoapOutcome::Fault(text));
         }
         let rendered = self
@@ -1097,8 +1240,7 @@ impl Live {
         let element = match rendered {
             Ok(element) => element,
             Err(e) => {
-                self.calls
-                    .push(host, CallKind::Soap, summary, Some(rule.id), None);
+                self.log_call(host, CallKind::Soap, summary, Some(rule.id), None);
                 return Err(ApiError::from(e));
             }
         };
@@ -1108,8 +1250,7 @@ impl Live {
             request: &request,
         };
         self.finish(host, &rule.id, &call, &rule.effects, &[])?;
-        self.calls
-            .push(host, CallKind::Soap, summary, Some(rule.id), None);
+        self.log_call(host, CallKind::Soap, summary, Some(rule.id), None);
         Ok(SoapOutcome::Response(soap::envelope(&element)))
     }
 }
@@ -1221,6 +1362,7 @@ fn read_override(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::TempDir;
 
     #[test]
     fn the_call_log_keeps_the_newest_records() {
@@ -1231,5 +1373,238 @@ mod tests {
         let all = log.query(&CallFilter::default());
         assert_eq!(all.iter().map(|r| r.seq).collect::<Vec<_>>(), [3, 4, 5]);
         assert_eq!(all[0].summary, "c2");
+    }
+
+    const SCENARIO: &str = "
+name: busy
+hosts:
+  - name: node01
+    flag: before
+";
+
+    /// `status` has no effects and no counters. `copy` copies the flag of the host, as the
+    /// model has it when the effect applies. `later` sets the flag 10 s after the call.
+    const RULES: &str = r#"
+commands:
+  - id: later
+    command: later
+    stdout: ""
+    effects:
+      - set: { path: "hosts[name=node01].flag", value: later }
+        after: { seconds: 10 }
+  - id: status
+    command: status
+    stdout: "ok\n"
+  - id: copy
+    command: copy
+    stdout: "copied\n"
+    effects:
+      - use: copy-flag
+        with: { value: "{{ host.flag }}" }
+"#;
+
+    const LIBRARY: &str = r#"
+copy-flag:
+  - set: { path: "hosts[name=node01].copied", value: "{{ params.value }}" }
+"#;
+
+    fn write(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn controller(dir: &TempDir) -> Arc<Controller> {
+        let scenario = dir.path().join("scenarios/busy");
+        let templates = dir.path().join("templates");
+        write(&scenario.join("scenario.yaml"), SCENARIO);
+        write(&templates.join("rules/test.yaml"), RULES);
+        write(&templates.join("actions/library/test.yaml"), LIBRARY);
+        let long_poll = Duration::from_secs(25);
+        Arc::new(Controller::load(&scenario, &templates, None, None, long_poll).unwrap())
+    }
+
+    fn request(argv: &[&str]) -> ExecRequest {
+        ExecRequest {
+            argv: argv.iter().map(ToString::to_string).collect(),
+            user: None,
+            stdin: None,
+        }
+    }
+
+    /// A tokio write lock waits for every read guard. An exec that answers while a read guard
+    /// is held (as by an exec of another host that renders) never asked for the write lock.
+    /// The clock is paused, so the timeout passes at once when the exec waits.
+    #[tokio::test(start_paused = true)]
+    async fn exec_of_a_rule_without_effects_does_not_wait_for_a_held_read_lock() {
+        let dir = TempDir::new().unwrap();
+        let c = controller(&dir);
+        let reader = c.live.read().await;
+        let answered = tokio::time::timeout(
+            Duration::from_secs(5),
+            c.exec("node01", request(&["status"])),
+        )
+        .await;
+        drop(reader);
+        let response = answered
+            .expect("the exec waited for the read guard")
+            .unwrap();
+        assert_eq!(response.stdout, "ok\n");
+    }
+
+    fn node01(model: &Value) -> &Value {
+        &model["hosts"][0]
+    }
+
+    /// The answer of `copy` in the read phase, before its bookkeeping.
+    async fn render_copy(c: &Controller) -> Finish {
+        match c
+            .render_exec("node01", request(&["copy"]), &mut ExecTiming::default())
+            .await
+        {
+            Rendered::Bookkeeping(finish) => *finish,
+            Rendered::Answered(answer) => panic!("copy has effects, but answered {answer:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn exec_with_effects_still_applies_them_on_the_current_model() {
+        let dir = TempDir::new().unwrap();
+        let c = controller(&dir);
+        let finish = render_copy(&c).await;
+        let patch = Patch::Set {
+            path: "hosts[name=node01].flag".into(),
+            value: Value::from("after"),
+        };
+        c.patches(&[patch]).await.unwrap();
+        let response = c
+            .finish_exec("node01", finish, &mut ExecTiming::default())
+            .await
+            .unwrap();
+        assert_eq!(response.stdout, "copied\n");
+        let model = c.state().await.model;
+        assert_eq!(node01(&model)["flag"], "after", "the patch must stay");
+        assert_eq!(
+            node01(&model)["copied"],
+            "after",
+            "the effect must see the patch"
+        );
+    }
+
+    /// The call came before the reset, so the reset undid its effects.
+    #[tokio::test]
+    async fn exec_rendered_before_a_reset_applies_no_effects_after_it() {
+        let dir = TempDir::new().unwrap();
+        let c = controller(&dir);
+        let finish = render_copy(&c).await;
+        let generation = c.reset(ResetRequest::default()).await.unwrap().generation;
+        let response = c
+            .finish_exec("node01", finish, &mut ExecTiming::default())
+            .await
+            .unwrap();
+        assert_eq!(response.stdout, "copied\n");
+        let state = c.state().await;
+        assert_eq!(node01(&state.model).get("copied"), None);
+        assert_eq!(state.generation, generation);
+        let calls = c.calls(&CallFilter::default()).await;
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].rule.as_deref(), Some("copy"));
+        assert_eq!(calls[0].exit_code, Some(0));
+    }
+
+    #[tokio::test]
+    async fn exec_does_not_wake_the_timer_loop_without_pending_changes() {
+        let dir = TempDir::new().unwrap();
+        let c = controller(&dir);
+        c.exec("node01", request(&["status"])).await.unwrap();
+        c.exec("node01", request(&["copy"])).await.unwrap();
+        // `notify_one` without a waiter stores a permit that the next `notified` takes.
+        let woken = tokio::time::timeout(Duration::ZERO, c.timers.notified()).await;
+        assert!(woken.is_err(), "the execs woke the timer loop");
+    }
+
+    /// The timer loop waits without a due time when nothing is pending. The exec that defers
+    /// an effect must wake it, or the effect never applies.
+    #[tokio::test(start_paused = true)]
+    async fn exec_that_defers_an_effect_wakes_the_waiting_timer_loop() {
+        let dir = TempDir::new().unwrap();
+        let c = controller(&dir);
+        tokio::spawn(c.clone().run_timers());
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        c.exec("node01", request(&["later"])).await.unwrap();
+        tokio::time::advance(Duration::from_secs(10)).await;
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(node01(&c.state().await.model)["flag"], "later");
+    }
+
+    /// The log lines of the tracing events, as `barbecue controller` prints them.
+    #[derive(Clone, Default)]
+    struct Logs(Arc<Mutex<Vec<u8>>>);
+
+    impl Logs {
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        }
+    }
+
+    impl std::io::Write for Logs {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
+        type Writer = Logs;
+
+        fn make_writer(&'a self) -> Logs {
+            self.clone()
+        }
+    }
+
+    /// The paused clock moves 1.5 s while a writer holds the state, so the exec waits that
+    /// long for its lock. The test runtime has one thread, so the subscriber sees the task.
+    #[tokio::test(start_paused = true)]
+    async fn slow_exec_logs_a_warning() {
+        let logs = Logs::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(logs.clone())
+            .with_ansi(false)
+            .finish();
+        let _default = tracing::subscriber::set_default(subscriber);
+        let dir = TempDir::new().unwrap();
+        let c = controller(&dir);
+        c.exec("node01", request(&["status", "--fast"]))
+            .await
+            .unwrap();
+        assert_eq!(logs.text(), "", "a quick exec logs nothing");
+
+        let writer = c.live.write().await;
+        let exec = tokio::spawn({
+            let c = c.clone();
+            async move { c.exec("node01", request(&["status", "--slow"])).await }
+        });
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_millis(1500)).await;
+        drop(writer);
+        exec.await.unwrap().unwrap();
+
+        let text = logs.text();
+        let line = text
+            .lines()
+            .find(|l| l.contains("slow exec"))
+            .unwrap_or_else(|| panic!("no warning in {text:?}"));
+        assert!(line.contains("WARN"), "{line}");
+        assert!(line.contains("node01"), "{line}");
+        assert!(line.contains("status --slow"), "{line}");
+        assert!(line.contains("waited 1.5"), "{line}");
+        assert!(line.contains("handled in "), "{line}");
     }
 }
