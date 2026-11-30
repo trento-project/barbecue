@@ -5,8 +5,12 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # Command line
 
-`barbecue` is one program with subcommands. Run it from the root of the barbecue checkout: the
-stack commands keep their state in `.barbecue/<project>/` of the current folder.
+`barbecue` is one program with subcommands. You can run it from any folder. The stack commands
+keep their state in `<project>/` of the state folder: the folder that `BARBECUE_STATE_DIR`
+names, or else `.barbecue/` of the current folder. Only `up` creates it. Another command in a
+folder without that state stops with `no stack <project> in <folder>`, and tells you to run `up`
+first or to set `BARBECUE_STATE_DIR`. Some examples below read scenario folders and specs of the
+barbecue checkout. Run those from its root.
 
 ```text
 $ barbecue --help
@@ -15,20 +19,25 @@ Fake Trento agents on fake SAP hosts
 Usage: barbecue <COMMAND>
 
 Commands:
-  controller  Run the controller: the HTTP service that owns the state of a scenario
-  render      Print what a host answers to a command, a file read or a SOAP call
-  up          Start a stack: the controller, the fake hosts and optionally a Trento Server
-  down        Stop and remove a stack
-  status      Show the hosts of a stack, as the controller and Trento see them
-  act         Apply a named action of the scenario, for example `failover`
-  calls       List the calls the agents made
-  tui         Open the terminal UI: hosts, key state, actions and the call log
-  test        Run Given/When/Then specs against the stack and a Trento Server
-  coverage    Gather the facts of every check on every host and print the coverage matrix, or merge saved reports of several landscapes
-  roundtrip   Compare the payloads the agents sent (collector mode) with a fixture folder
-  import      Turn a photofinish fixture folder into a scenario folder
-  trento      Query the Trento web API of the stack with its admin credentials
-  help        Print this message or the help of the given subcommand(s)
+  controller   Run the controller: the HTTP service that owns the state of a scenario
+  render       Print what a host answers to a command, a file read or a SOAP call
+  up           Start a stack: the controller, the fake hosts and optionally a Trento Server
+  down         Stop and remove a stack
+  status       Show the hosts of a stack, as the controller and Trento see them
+  act          Apply a named action, for example `failover`, and wait until web shows it
+  set          Set one value of the model, for example `hosts[name=node01].saptune.solution`, and wait until web shows it
+  reset        Put the fleet back to its scenario as it loads and wait until web shows it
+  calls        List the calls the agents made
+  tui          Open the terminal UI: hosts, key state, actions and the call log
+  test         Run Given/When/Then specs against the stack and a Trento Server
+  coverage     Gather the facts of every check on every host and print the coverage matrix, or merge saved reports of several landscapes
+  roundtrip    Compare the payloads the agents sent (collector mode) with a fixture folder
+  ids          Print the web IDs (hosts, clusters, databases, SAP systems) that a scenario produces
+  import       Turn a photofinish fixture folder into a scenario folder
+  photofinish  Put the stack in the state of a photofinish entry of web 3.2.0
+  agent        Stop or start the agents of fake hosts
+  trento       Query the Trento web API of the stack with its admin credentials
+  help         Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help     Print help
@@ -41,15 +50,22 @@ use most, with an example.
 ## Conventions
 
 - `--project <name>` selects the stack. The default is `default`. The environment variable
-  `BARBECUE_PROJECT` sets it too. A project keeps its state in `.barbecue/<name>/`, and its
+  `BARBECUE_PROJECT` sets it too. A project keeps its state in `<state folder>/<name>/`, and its
   compose project is `barbecue-<name>`.
+- The template library comes from `--templates`, else `BARBECUE_TEMPLATES`, else `templates/`
+  beside the `scenarios/` folder, else the copy that is built into barbecue. See
+  [The template library](#the-template-library).
 - Progress goes to stderr, and the result goes to stdout.
 - `--json` prints the result as one JSON document, for scripts and CI.
 - Errors print `Error: ...` or `barbecue: ...` and exit with a code other than 0.
+- The commands that change a running fleet (`act`, `set`, `reset`, `agent`) wait until web shows
+  the change, and share their flags and exit codes. See [The fleet commands](#the-fleet-commands).
 
 The examples on this page ran with the project `docs`, the port base 30000 and the subnet
 `172.31.13.0/24`. Most ran on a real stack. A few ran against a controller without Docker, on
-the same port, to show calls that a real agent never makes. Those examples say so.
+the same port, to show calls that a real agent never makes. Those examples say so. The examples
+of `act`, `set`, `reset`, `agent` and `photofinish` with `--no-wait` also ran against a
+controller without Docker, because no agent was there to apply a change and to end a wait.
 
 ## up
 
@@ -60,15 +76,23 @@ Server or a collector.
 |---|---|
 | `--with-server` | Also run Trento Server 3.2.0: web, wanda, PostgreSQL, RabbitMQ and the checks catalog. |
 | `--collector` | No Trento Server. The controller takes the payloads of the agents. RabbitMQ runs, because the agent needs it. |
-| `--server-url <url>` | Use an existing Trento. Needs `--admin-password-file` and the AMQP URL. See [Connect to an existing Trento](connect-to-trento.md). |
+| `--server-url <url>` | Use an existing Trento. Needs `--admin-password-file` and the AMQP URL. A host name that points at your machine (`localhost`, `127.0.0.1`, `*.localhost`) maps to the Docker host for the fake hosts. See [Connect to an existing Trento](connect-to-trento.md). |
+| `--admin-user <name>` | The Trento user that reads the API key, with `--server-url`. Default: `admin`. |
+| `--admin-password-file <file>` | A file with the password of that user. |
+| `--facts-service-url <url>` | The AMQP URL of the agents, with `--server-url`. It holds a password, so prefer `BARBECUE_FACTS_SERVICE_URL` or `--facts-service-url-file`. |
+| `--facts-service-url-file <file>` | A file with the AMQP URL. It wins over `--facts-service-url`. |
+| `--ca-file <file>` | A CA certificate (PEM) for an `https` server with a private CA. The fake hosts and barbecue trust it on top of the system CAs. |
 | `--scenario <folder>` | The scenario folder. Default: `scenarios/hana-scale-up`. |
-| `--templates <folder>` | The template library. Default: `templates/` beside `scenarios/`. Imported scenarios need `--templates templates`. |
+| `--templates <folder>` | The template library. See [The template library](#the-template-library). |
 | `--agent-source <source>` | Where the fake-host image gets the agent: `rpm` (default), `git:<ref>` or `file:<path>`. |
+| `--images <registry>` | Pull the prebuilt images from this registry, for example `ghcr.io/trento-project`, instead of building them. The stack then needs no checkout. Or set `BARBECUE_IMAGES`. |
+| `--images-tag <tag>` | The tag of the prebuilt images, for example `0.1.0` or `main`. A released barbecue defaults to its own version. Or set `BARBECUE_IMAGES_TAG`. |
 | `--port-base <n>` | Ports on 127.0.0.1: web at n, wanda at n+1, the controller at n+900. Default: 24000. |
-| `--subnet <cidr>` | The network of the stack. Each host keeps the host part of its IP. Default: `172.31.0.0/24`. |
-| `--build` | Build the images, also the ones that exist. |
+| `--subnet <cidr>` | The network of the stack. Each host keeps the host part of its IP and takes the network part of this subnet. The addresses must land in the lower half of the subnet, because Docker gives the upper half to the other services. Default: `172.31.0.0/24`. |
+| `--build` | Build the images, also the ones that exist. Not with `--images`. |
 | `--log-level <level>` | The log level of the agents. Default: `info`. |
 | `--timeout <seconds>` | The bound of each wait. Default: 900. |
+| `--json` | Print the result as one JSON document. |
 
 You must give one of `--with-server`, `--collector` or `--server-url`:
 
@@ -83,7 +107,7 @@ A collector stack prints the hosts that sent a host payload. The images existed,
 ```text
 $ barbecue up --project docs --port-base 30000 --subnet 172.31.13.0/24 --collector \
     --scenario scenarios/photofinish/sap-system-java --templates templates
-barbecue: wrote /Volumes/workspace/barbecue-wt/docs/.barbecue/docs/compose.yaml
+barbecue: wrote <checkout>/.barbecue/docs/compose.yaml
 barbecue: starting the controller and RabbitMQ
 barbecue: pushed the collector settings to the controller
 barbecue: starting the fake hosts
@@ -99,6 +123,51 @@ The output of `barbecue up --with-server` is in the [quick start](quick-start.md
 The `git` source builds the agent from a branch, tag or commit of `trento-project/agent`. Use
 it to test a fix. The `file` source copies a local binary into the image.
 
+
+### Prebuilt images
+
+A released barbecue needs no checkout. `--images <registry>` pulls two images instead of
+building them:
+
+- `<registry>/barbecue-fakehost:<tag>-agent-3.2.0`, the fake host with the agent 3.2.0.
+- `<registry>/barbecue-controller:<tag>`.
+
+The release workflow publishes both to `ghcr.io/trento-project` (see [For developers: CI](../dev/ci.md#releaseyml-publish-a-release)).
+`<tag>` is the version of the release without its `v`, for example `0.1.0`, or `main` for the
+newest build of the `main` branch. A released CLI uses its own version when you give
+`--images` alone. A local build has no version, so it needs `--images-tag`:
+
+```text
+$ barbecue up --project probe --collector --images ghcr.io/trento-project
+Error: this barbecue is a local build and has no version to pull: pass --images-tag (BARBECUE_IMAGES_TAG), for example main
+```
+
+`up` refuses `--build`, an agent source other than `rpm`, and a tag without a registry, before
+it writes any state. Check the version of a CLI with `barbecue --version`: it prints the
+version and the git revision.
+
+### The template library
+
+The templates are the shared rules, file templates, baselines and the action library. `up`
+takes them from the first of these:
+
+1. `--templates <folder>`.
+2. `BARBECUE_TEMPLATES`.
+3. `templates/` two folders above the scenario folder. For `scenarios/hana-scale-up`, that is
+   `templates/` of the checkout.
+4. The copy that is built into barbecue. It holds the `templates/` folder of the checkout that
+   built barbecue.
+
+`barbecue ids`, `render` and `import` use the same order. The other commands read the folder
+that `up` recorded for the stack. The controller image carries the same copy at `/templates`,
+and compose mounts a folder of your machine over it only when the stack has one.
+
+barbecue extracts the built-in copy once, to `<cache>/barbecue/templates/<version>-<revision>-<hash>`
+(the cache is `XDG_CACHE_HOME`, else `~/Library/Caches` on macOS, else `~/.cache`). It reuses the copy only when the copy is intact
+and nobody else can write it. If the cache is not private, or cannot be created, the run uses a
+private folder that goes away when the run ends, and prints one warning. To try changed
+templates, pass `--templates`: a build carries the templates of its checkout.
+
 ## down
 
 Stops and removes the containers of a stack.
@@ -106,6 +175,8 @@ Stops and removes the containers of a stack.
 | Flag | Meaning |
 |---|---|
 | `--volumes` | Also remove the volumes: the Trento database, the broker data and the checks. |
+| `--deregister` | First remove the fake hosts of the stack from Trento, for a stack on your own Trento. See [Connect to an existing Trento](connect-to-trento.md#remove-the-fake-hosts). |
+| `--json` | Print the result as JSON: `project`, `down`, `volumes_removed` and `deregistered`. |
 
 ```text
 $ barbecue down --project docs --volumes
@@ -158,16 +229,161 @@ node01     172.31.13.11    a4514521-1676-55fc-85d0-27aaf69c3b91  unknown      -
 node02     172.31.13.12    48551a7b-a68b-5e96-a07d-ad3ef3255351  unknown      -
 ```
 
+## The fleet commands
+
+`act`, `set`, `reset` and `agent` change a running fleet. They share these rules:
+
+- Each command waits until web shows the change, at most 50 seconds. `--wait=<timeout>` sets
+  the bound, for example `--wait=2m`. `--no-wait` returns as soon as the controller has the
+  change. A `--wait` value that does not parse is a refusal.
+- With a Trento server, the wait covers the hosts that the change touches: they apply it, and one
+  discovery period plus 2 seconds later web lists each of them with a passing heartbeat. The
+  discovery periods are 10 seconds, and 20 seconds for subscriptions and for a whole host. On a
+  collector stack, the wait ends when the controller holds a new payload of each touched host.
+  A host that is paused or stopped is not waited for.
+- The command ends soon after its bound, five seconds at most, also when web or the controller
+  stops answering.
+- `--json` prints the result, with `waited_s` (the seconds that the wait took, or `null`
+  without a wait).
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Web shows the change. |
+| 1 | The command refused before any change: an unknown action or host, a missing or unknown parameter, a catalog error, patches that do not apply, a value that is not JSON, a scenario that the stack does not serve, or no stack. |
+| 2 | An infrastructure error, or the bound ended before web showed the change. |
+
+[Web end-to-end tests on barbecue](web-e2e.md) shows these commands in use.
+
 ## act
 
-Applies a named action of the scenario:
+Applies a named action to the running stack.
+
+| Flag | Meaning |
+|---|---|
+| `<action>` | The name of the action. |
+| `--param <name>=<value>` | A parameter of the action. Repeat it for each parameter. `true` and `false` are booleans, an integer without a leading zero is a number, and anything else is text, so `instance=00` stays `"00"`. |
+| `--catalog <file or folder>` | A catalog of actions in the format of the library: a file, or a folder whose `*.yaml` files are read. |
+| `--wait[=<timeout>]`, `--no-wait`, `--json` | See [The fleet commands](#the-fleet-commands). |
+
+Without `--param` and `--catalog`, the action comes from the `actions.yaml` of the scenario:
 
 ```text
 $ barbecue act --project docs failover
 Applied failover to hana-scale-up: generation 3.
 ```
 
-An unknown action exits with code 1 and changes nothing.
+With `--param` or `--catalog`, barbecue expands the action on your machine, from the catalog
+and the library of the stack, against the live model. It sends the patches as one change: all
+apply, or none. The `actions.yaml` of the scenario is not read then. A name that the catalog and
+the library both define is refused, and so is an action with deferred patches (`after`).
+
+```text
+$ barbecue act tune-host --project docs --param host=node01 --param solution=HANA --catalog /tmp/bbq-docs/catalog
+Applied tune-host to hana-scale-up: generation 2.
+```
+
+The wait covers the immediate part of an action. A deferred effect may fire later, so the
+output counts the deferred effects that are pending in the whole stack, for example
+`; 1 deferred effect pending in the stack`. [The action format and the catalog](web-e2e.md#name-the-states-the-action-catalog)
+has more examples.
+
+An unknown action exits with code 1 and changes nothing:
+
+```text
+$ barbecue act --project docs no-such-action
+barbecue: POST /v1/actions/no-such-action: 404 Not Found: "no action named \"no-such-action\""
+```
+
+## set
+
+Sets one value of the model:
+
+```text
+barbecue set [--project <p>] [--wait[=<timeout>]] [--no-wait] [--json] <path> <value>
+```
+
+The path is a [model path](scenarios.md#address-a-value-with-a-path). The value is JSON, so text
+needs quotes. It is a literal value, not a template.
+
+```text
+$ barbecue set --project docs 'hosts[name=node01].saptune.solution' '"NETWEAVER"' --no-wait
+Set hosts[name=node01].saptune.solution in hana-scale-up: generation 5.
+```
+
+A value that is not JSON, or a path that selects nothing, exits with code 1. With `--json`, the
+result holds `path`, `generation` and `waited_s`.
+
+## reset
+
+Puts the fleet back to its scenario as it loads, and waits until web shows it.
+
+```text
+barbecue reset [--project <p>] [--wait[=<timeout>]] [--no-wait] [--json] [<scenario>]
+```
+
+`<scenario>` is optional. It may only name the scenario of the stack, by its folder or its name:
+another scenario would give its hosts new IDs, and web would keep the old ones. A reset to another
+scenario exits with code 1.
+
+```text
+$ barbecue reset --project docs --no-wait
+barbecue: not waiting: web may still list paused hosts
+Reset docs to hana-scale-up: generation 7.
+```
+
+Within one bound (50 seconds by default), the reset removes the paused hosts from web, and waits
+until web lists every running host with a passing heartbeat. It restarts only the agents whose
+agent ID or launch values change. With `--json` the result is `scenario`, `generation`, `removed`
+and `waited_s`. See [Reset the fleet](web-e2e.md#reset-the-fleet) for what a reset does.
+
+## agent
+
+Stops or starts the agents of fake hosts. A stopped agent sends no heartbeat and no discovery.
+
+```text
+barbecue agent stop  [--project <p>] [--wait[=<timeout>]] [--no-wait] [--json] <host name or agent ID>... | --all
+barbecue agent start [--project <p>] [--wait[=<timeout>]] [--no-wait] [--json] <host name or agent ID>... | --all
+```
+
+By default, `stop` waits until web lists none of the hosts with a passing heartbeat, and
+`start` waits until web lists each of them with a passing heartbeat. Without a Trento server,
+both wait for the hosts only.
+
+```text
+$ barbecue agent stop --project docs node01 --no-wait
+Stopped the agents of node01: generation 10.
+$ barbecue agent stop --project docs node09 --no-wait
+barbecue: no host or agent ID node09 in the stack (hosts: node01, node02)
+```
+
+An unknown host exits with code 1 and changes nothing. A `reset` starts every stopped agent
+again.
+
+## ids
+
+Prints the web IDs that a scenario produces: the hosts, clusters, databases and SAP systems.
+It needs no stack.
+
+| Flag | Meaning |
+|---|---|
+| `<scenario>` | The scenario folder. |
+| `--templates <folder>` | The template library, as for `up`. |
+| `--json` | Print JSON instead of YAML. |
+
+```text
+$ barbecue ids scenarios/hana-scale-up
+hosts:
+  node01: a4514521-1676-55fc-85d0-27aaf69c3b91
+  node02: 48551a7b-a68b-5e96-a07d-ad3ef3255351
+clusters:
+  hana_cluster: 17a7ffc5-758f-5e8b-a3ed-13f63b9cd15f
+databases:
+  PRD: c520b022-7d2b-5ecd-bb14-6afbec4d091c
+sap_systems: {}
+```
+
+The command exits with 1 when two definitions of one name get different IDs, and the message
+names both.
 
 ## calls
 
@@ -311,41 +527,100 @@ Turns a photofinish fixture folder into a scenario folder. It needs no stack.
 
 | Flag | Meaning |
 |---|---|
-| `<fixtures>` | The fixture folder. |
+| `<fixtures>` | The fixture folder: one `<agent_id>_<discovery_type>.json` file for each agent and type. |
 | `--out <folder>` | The scenario folder to write. |
 | `--name <name>` | The scenario name. Default: the name of the fixture folder. |
+| `--photofinish` | Import every entry of web 3.2.0: the scenarios, their named actions, the catalog of `barbecue photofinish` and the specs. `<fixtures>` is then the folder of all the fixtures, with the `photofinish.yaml` that `scripts/import_photofinish.py` writes. |
+| `--specs <folder>` | With `--photofinish`, the folder to write the specs to. |
+| `--templates <folder>` | With `--photofinish`, the template library, as for `up`. |
 
 ```text
 $ barbecue import crates/barbecue/tests/fixtures/photofinish/sap-system-java --out /tmp/t10b/import-java
 barbecue: imported crates/barbecue/tests/fixtures/photofinish/sap-system-java into /tmp/t10b/import-java
+$ ls /tmp/t10b/import-java
+actions.yaml
+ids.yaml
+scenario.yaml
+tui.yaml
 ```
+
+With `--photofinish`, the command writes every landscape, the `demo` fleet and the catalog. On a
+debug build it took 86 seconds:
+
+```text
+$ barbecue import --photofinish crates/barbecue/tests/fixtures/photofinish --out /tmp/t10b/all --specs /tmp/t10b/specs --templates templates
+barbecue: imported 12 scenarios and 112 specs from crates/barbecue/tests/fixtures/photofinish
+```
+
+See [Imported scenarios](scenarios.md#imported-scenarios) for the files.
 
 ## photofinish
 
-TODO: this command comes with import phase 2c, which is not merged yet. Run its examples after
-the merge.
-
 Puts the stack in the state of one entry of `.photofinish.toml` of web 3.2.0. It also accepts
-the command line of photofinish, so web's Cypress suite can call it.
+the command line of photofinish.
+
+| Flag | Meaning |
+|---|---|
+| `<entry>...` | The entry name, for example `sap-systems-overview-NWD-00-absent`. |
+| `--catalog <file>` | The catalog of the entries. Default: `photofinish.yaml` beside the scenario folder of the stack. |
+| `--templates <folder>` | The template library of the stack. Default: the one that `up` recorded. |
+| `--wait[=<timeout>]`, `--no-wait`, `--json` | `--wait` alone waits at most 50 seconds. The command line of photofinish (`run ...`) waits by default. |
 
 ```text
-barbecue photofinish [--project <p>] [--wait[=<timeout>]] [--json] <entry>
+barbecue photofinish [--project <p>] [--wait[=<timeout>]] [--no-wait] [--json] <entry>...
 barbecue photofinish [--project <p>] run --url <ignored> <entry> [<ignored api key>]
 ```
 
-See [Photofinish and Cypress](photofinish-and-cypress.md).
-
-## agent
-
-TODO: this command comes with import phase 2c, which is not merged yet. Run its examples after
-the merge.
-
-Stops or starts the agents of fake hosts. A stopped agent sends no heartbeat and no discovery.
+The second form is the command line of photofinish. barbecue ignores `run`, the URL and the API
+key: the fake agents send to the server of their stack.
 
 ```text
-barbecue agent stop  [--project <p>] [--json] <host name or agent ID>... | --all
-barbecue agent start [--project <p>] [--json] <host name or agent ID>... | --all
+$ barbecue photofinish --project pf host-vmhdbprd01-saptune-not-compliant --no-wait
+Applied photofinish entry host-vmhdbprd01-saptune-not-compliant to healthy-27-node-SAP-cluster: 0 values restored, action host-vmhdbprd01-saptune-not-compliant, generation 2.
 ```
+
+The command does these steps:
+
+1. It reads the catalog `scenarios/photofinish/photofinish.yaml`, beside the scenario folder of
+   the stack. For each entry, the catalog names the scenarios that can run it, its named action
+   and its regions. A region is a set of payloads, for example `<host>:<discovery type>`,
+   `<host>:*` or `cluster:<name>`.
+2. An unknown entry, an entry without an action, an entry that web cannot show and an entry that
+   the scenario of the stack cannot run are errors. The message names the reason or the scenario
+   to start. Nothing changes.
+3. A whole fleet on its own landscape resets the stack to the fixture identities. So does a stack
+   whose hosts carry other identities, for example after salted specs.
+4. Any other entry is applied on top of the stack. The regions of the entry get their base
+   values back. Every other region keeps what earlier entries set, as with photofinish.
+5. It applies the named action of the entry and starts the agents of its hosts, except the agents
+   that `barbecue agent stop` stopped on purpose.
+
+Exit code 0 means success. Exit code 1 means an error, and then nothing changed. Entries that
+barbecue refuses:
+
+```text
+$ barbecue photofinish --project pf no-such-entry --no-wait
+Error: the catalog has no photofinish entry "no-such-entry"
+```
+
+### Wait until web shows the entry
+
+Without a wait, the command returns as soon as the controller has the new model. The agents send
+at their next discovery, 7 to 12 seconds later in the live run. With `--wait`, the command waits
+until every host of the entry has written its new files and, on a stack with a server, web lists
+each host with a passing heartbeat one discovery period later. On a collector stack, the controller
+must hold a new payload of each region. Paused hosts do not count. This run came from a live
+check on a stack with a server (For developers: `docs/evidence/import-phase2c.md`):
+
+```text
+$ barbecue photofinish --project import run --url "http://localhost:25000/api/v1/collect" single-hana-single-app
+barbecue: single-hana-single-app is a whole fleet of single-hana-single-app: resetting the stack
+barbecue: web shows single-hana-single-app after 10.6s
+Applied photofinish entry single-hana-single-app to single-hana-single-app: after a reset, action single-hana-single-app, generation 4.
+```
+
+See [Web end-to-end tests on barbecue](web-e2e.md#load-a-customers-scenario-dump) for what photofinish
+is still good for.
 
 ## trento get
 
