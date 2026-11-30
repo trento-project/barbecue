@@ -139,7 +139,7 @@ version ──┬──► cli (tag only) ──────────┐
 | Job | What it does |
 |---|---|
 | Version | Reads the version from the ref: the tag without its `v`, or `main`. A tag that is not `v<major>.<minor>.<patch>[-<pre-release>]` fails, so the version is a valid image tag. |
-| CLI | On a tag, builds `barbecue` for `x86_64-unknown-linux-gnu` on `ubuntu-24.04` with `BARBECUE_BUILD_VERSION` and `BARBECUE_BUILD_REVISION`. Checks that `barbecue --version` prints `barbecue <version> (revision <sha>)`. Packs `barbecue-x86_64-unknown-linux-gnu.tar.gz` with the license. |
+| CLI | On a tag, builds `barbecue` for `x86_64-unknown-linux-gnu` on `ubuntu-24.04` with `BARBECUE_BUILD_VERSION` and `BARBECUE_BUILD_REVISION`. Checks that `barbecue --version` prints `barbecue <version> (revision <sha>)`. Packs `barbecue-x86_64-unknown-linux-gnu.tar.gz` with the license. The binary is Linux x86_64 and needs glibc 2.39 or newer, so SLES 15 and Leap 15.6 need the images or a build from source. |
 | Image | Builds, pushes and signs one image. The two jobs run in parallel. |
 | GitHub release | After the CLI and both images are done, writes `sha256sums.txt` and runs `gh release create --verify-tag --generate-notes`, with `--prerelease` for a hyphen. |
 

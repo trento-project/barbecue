@@ -40,8 +40,8 @@ Web keeps three things in its own repository. A new test state needs no barbecue
 
 Every command that changes the fleet takes `--project <name>`. Every one waits until web shows
 the change, at most 50 seconds by default. `--wait=<timeout>` changes the bound and `--no-wait`
-turns the wait off. Cypress stops `cy.exec` after 60 seconds, unless the command sets another
-timeout. A Cypress command must set a timeout above the bound.
+turns the wait off. Web runs the CLI through `cy.task('barbecue', …)` with a timeout of the
+wait plus 30 seconds. A task that calls barbecue must set a timeout above the bound.
 
 ## Start the fleet
 
@@ -139,7 +139,9 @@ Write one action for each intent, not one for each state. A `tune-host` action w
 `solution` parameter replaces a file for each solution.
 
 `--catalog` takes one file, or a folder. A folder gives every `*.yaml` file directly in it, in
-file name order. Each parameter is required, and an unknown parameter is an error.
+file name order. It does not read files in a sub-folder, it skips dotfiles, and it ignores
+`.yml` files: an action in a `hosts.yml` gives "no action named …". Each parameter is required,
+and an unknown parameter is an error.
 
 ```text
 $ barbecue act tune-host --project docs --param host=node01 --param solution=HANA --catalog /tmp/bbq-docs/catalog
@@ -156,6 +158,9 @@ How `--param` reads a value:
 
 So `instance=00` stays the text `"00"`. A name goes up to the first `=`, so `query=a=b` gives
 the text `a=b`.
+
+To keep a value that looks like a number as text, for example the instance number `10`, write
+`"{{ params.x | string }}"` in the template, with the quotes. The value then renders as `"10"`.
 
 The action runs as one patch. All its changes apply, or none applies. barbecue expands the
 action on your machine, against the live model, and sends the patches to the controller.
@@ -225,6 +230,10 @@ What a reset does:
   the reset waits for that and then deregisters the host.
 - It waits until web lists every running host with a passing heartbeat. A host that a test
   removed from web comes back at the next discovery of its agent, and the reset waits for it.
+
+The wait of `reset`, `act` and `agent --wait` covers the heartbeat of the agents and one
+discovery period that web acknowledges. It does not prove that web finished projecting SAP
+systems, databases or clusters. A test that needs those checks them in the UI or the API.
 
 All of this happens within one bound: `--wait=<timeout>`, 50 seconds by default. `--no-wait`
 only reloads the model, and web may still list paused hosts. With `--json`, the result is

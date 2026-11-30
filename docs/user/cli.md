@@ -134,8 +134,12 @@ building them:
 
 The release workflow publishes both to `ghcr.io/trento-project` (see [For developers: CI](../dev/ci.md#releaseyml-publish-a-release)).
 `<tag>` is the version of the release without its `v`, for example `0.1.0`, or `main` for the
-newest build of the `main` branch. A released CLI uses its own version when you give
-`--images` alone. A local build has no version, so it needs `--images-tag`:
+newest build of the `main` branch. The release assets hold the CLI as a Linux x86_64 binary
+(`barbecue-x86_64-unknown-linux-gnu.tar.gz`). It needs glibc 2.39 or newer. SLES 15 and
+openSUSE Leap 15.6 are older: use the container images there, or build the CLI from source.
+
+A released CLI uses its own version when you give `--images` alone. A local build has no
+version, so it needs `--images-tag`:
 
 ```text
 $ barbecue up --project probe --collector --images ghcr.io/trento-project
@@ -240,6 +244,9 @@ node02     172.31.13.12    48551a7b-a68b-5e96-a07d-ad3ef3255351  unknown      -
   discovery period plus 2 seconds later web lists each of them with a passing heartbeat. The
   discovery periods are 10 seconds, and 20 seconds for subscriptions and for a whole host. On a
   collector stack, the wait ends when the controller holds a new payload of each touched host.
+- The wait covers the heartbeat of the agents and one discovery period that web acknowledges.
+  It does not prove that web finished projecting SAP systems, databases or clusters. A test
+  that needs those checks them in the UI or the API.
   A host that is paused or stopped is not waited for.
 - The command ends soon after its bound, five seconds at most, also when web or the controller
   stops answering.
@@ -261,8 +268,8 @@ Applies a named action to the running stack.
 | Flag | Meaning |
 |---|---|
 | `<action>` | The name of the action. |
-| `--param <name>=<value>` | A parameter of the action. Repeat it for each parameter. `true` and `false` are booleans, an integer without a leading zero is a number, and anything else is text, so `instance=00` stays `"00"`. |
-| `--catalog <file or folder>` | A catalog of actions in the format of the library: a file, or a folder whose `*.yaml` files are read. |
+| `--param <name>=<value>` | A parameter of the action. Repeat it for each parameter. `true` and `false` are booleans, an integer without a leading zero is a number, and anything else is text, so `instance=00` stays `"00"`. To keep a value like `10` text, write `"{{ params.x | string }}"` in the template. |
+| `--catalog <file or folder>` | A catalog of actions in the format of the library: a file, or a folder whose `*.yaml` files are read. A folder reads only the `*.yaml` files directly in it. It skips dotfiles and ignores `.yml` files, so an action in `hosts.yml` gives "no action named …". |
 | `--wait[=<timeout>]`, `--no-wait`, `--json` | See [The fleet commands](#the-fleet-commands). |
 
 Without `--param` and `--catalog`, the action comes from the `actions.yaml` of the scenario:
@@ -595,7 +602,8 @@ The command does these steps:
 5. It applies the named action of the entry and starts the agents of its hosts, except the agents
    that `barbecue agent stop` stopped on purpose.
 
-Exit code 0 means success. Exit code 1 means an error, and then nothing changed. Entries that
+Exit code 0 means success. Exit code 1 means an error. Nothing changed, except after a `--wait` timeout: the change was
+applied, and web did not show it in time. Entries that
 barbecue refuses:
 
 ```text
