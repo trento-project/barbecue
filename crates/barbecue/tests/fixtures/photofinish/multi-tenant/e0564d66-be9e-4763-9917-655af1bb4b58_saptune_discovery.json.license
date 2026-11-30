@@ -1,0 +1,5 @@
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Copied unchanged from trento-project/web 3.2.0,
+test/fixtures/scenarios/multi-tenant/e0564d66-be9e-4763-9917-655af1bb4b58_saptune_discovery.json

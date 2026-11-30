@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import`. Import again rather than edit it by hand.
+#
+# The identities of scenario gcp-landscape. The scenario pins every value that agent 3.2.0 hashes
+# into an ID, so these IDs are constants of the scenario: barbecue up, barbecue photofinish
+# and collector specs keep them. A spec on a Trento server gets identities from its salt
+# instead, unless it says `identities: fixed`. Its setup then deregisters in web the hosts of
+# earlier identities with the same names, once their heartbeat failed: web finds the
+# database of an application instance by address and tenant and takes one match.
+#
+# - replace: each web-visible ID of the photofinish fixtures, and the ID that web shows for
+#   the fake hosts. A web e2e test written against photofinish moves to barbecue with this
+#   search and replace. Host IDs are equal and not listed: the fake agents force them.
+# - hosts, clusters, databases, sap_systems: each ID as the payload carries it (fixture_id,
+#   id) and as web stores it (fixture_web_id, web_id). A cluster or database payload Id is
+#   the MD5 of the authkey or the landscape id, which hold the fixture Id, so the fake one
+#   is the MD5 of the fixture Id. Web keys a SAP system by its tenant below its database.
+# - expected: the payload differences of the base folder that the round-trip expects.
+#   `absent: true` is a payload that agent 3.2.0 never sends. entries.<entry>: the same for
+#   the files of one photofinish entry. A listed difference passes, an unlisted one fails.
+#   The rules of crates/barbecue/src/roundtrip/ignore.yaml apply as well: agent_version,
+#   timestamps and the addresses of the stack.
+
+scenario: gcp-landscape
+replace:
+  5284f376-c1f4-5178-8966-d490df3dab4f: cde3b9cb-7921-5bbf-87f3-f3df6a139328
+  67b247e4-ab5b-5094-993a-a4fd70d0e8d1: 89c97509-84b9-5aeb-b635-b8ce2f2129d1
+  7965f822-0254-5858-abca-f6e8b4c27714: 8fe0cefc-80f7-56ab-b31e-a89dae704797
+  f534a4ad-cef7-5234-b196-e67082ffb50c: d7c720ba-4b56-534f-9f91-182c4fa6d588
+hosts:
+- name: vmnwdev02
+  id: 1b4c7585-66d6-47a5-bb6b-f7965f4885e4
+- name: vmnwdev01
+  id: 653fa371-b322-4029-bfa0-a82b81c08c34
+- name: vmhdbdev01
+  id: 73d438ee-03bf-453d-a863-8767ef2840b5
+- name: vmnwdev04
+  id: a1af7f7b-03bd-47ad-be1c-7995991e8c55
+- name: vmhdbdev02
+  id: f7012ac4-6f6b-45e6-b6c1-e154d43d0e42
+- name: vmnwdev03
+  id: f7b89bd5-45bc-4372-bec5-dd41eb1cc217
+clusters:
+- name: netweaver_cluster
+  fixture_id: 057f083c3be591f4398eed816d4c8cd7
+  id: 5d6095351304bb13222661ba5cbc86c2
+  fixture_web_id: 5284f376-c1f4-5178-8966-d490df3dab4f
+  web_id: cde3b9cb-7921-5bbf-87f3-f3df6a139328
+- name: hana_cluster_1
+  fixture_id: 04b8f8c21f9fd8991224478e8c4362f8
+  id: f2f62e16cd0f9806bb7f61c284d2906d
+  fixture_web_id: 7965f822-0254-5858-abca-f6e8b4c27714
+  web_id: 8fe0cefc-80f7-56ab-b31e-a89dae704797
+databases:
+- sid: HDD
+  fixture_id: fd44c254ccb14331e54015c720c7a1f2
+  id: cb5cf8a8c50cd594bc74bd6712ac57db
+  fixture_web_id: f534a4ad-cef7-5234-b196-e67082ffb50c
+  web_id: d7c720ba-4b56-534f-9f91-182c4fa6d588
+sap_systems:
+- sid: NWD
+  fixture_id: a1e80e3e152a903662f7882fb3f8a851
+  id: 8f2f7f79a583b77dc46dcfa59c890ea3
+  tenant: HDD
+  database: HDD
+  fixture_web_id: 67b247e4-ab5b-5094-993a-a4fd70d0e8d1
+  web_id: 89c97509-84b9-5aeb-b635-b8ce2f2129d1
+expected:
+- host: vmhdbdev02
+  discovery_type: cloud_discovery
+  absent: true
+  reason: agent 3.2.0 sends no cloud payload at all when the metadata request of azure or gcp fails (metadata.go NewCloudInstance), so null metadata cannot come back
+- host: vmnwdev03
+  discovery_type: cloud_discovery
+  absent: true
+  reason: agent 3.2.0 sends no cloud payload at all when the metadata request of azure or gcp fails (metadata.go NewCloudInstance), so null metadata cannot come back

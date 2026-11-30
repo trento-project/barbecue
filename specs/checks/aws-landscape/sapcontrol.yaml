@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Flip of the sapcontrol gatherer (agent v3.2.0 gatherers/sapcontrol.go calls HACheckConfig on
+# each instance). Check A8196A wants SAPControl-HA-SUCCESS in every item. The ascs-ers
+# baseline answers success for the ASCS and the ERS instance. The patch sets the first item
+# of vmnwdev01 to SAPControl-HA-ERROR, and the check turns critical.
+# The imported aws-landscape: the ASCS/ERS cluster netweaver_cluster (SID NWD, ENSA1,
+# resource-managed file systems) on vmnwdev01 (ASCS00) and vmnwdev02 (ERS10), with the
+# aws and ascs-ers baselines that the loader detects. Run on a stack of that landscape:
+#   barbecue up --with-server --scenario scenarios/photofinish/aws-landscape --templates templates
+#   barbecue test specs/checks/aws-landscape
+# The patch changes the gathered value, and the next execution reads it. Check IDs are
+# quoted: YAML reads some as numbers.
+name: Checks flip sapcontrol
+scenario: aws-landscape
+given:
+  - hosts_registered: { count: 6, heartbeat: passing }
+  - cluster: { name: netweaver_cluster, type: ascs_ers, provider: aws, within: 120s }
+  - select_checks: { cluster: netweaver_cluster, checks: ["A8196A"] }
+  - start_checks: { cluster: netweaver_cluster }
+  - check_result: { cluster: netweaver_cluster, check: "A8196A", result: passing, within: 120s }
+when:
+  - patch:
+      - set: { path: "hosts[name=vmnwdev01].sap.ha_check_config[0].state", value: SAPControl-HA-ERROR }
+  - start_checks: { cluster: netweaver_cluster }
+then:
+  - check_result: { cluster: netweaver_cluster, check: "A8196A", result: critical, within: 120s }
+  - no_unmatched_calls: true

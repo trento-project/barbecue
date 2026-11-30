@@ -1,0 +1,10 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{% set hana = host.sap.hana %}
+SAPSYSTEMNAME = {{ hana.sid }}
+SAPSYSTEM = {{ hana.instance }}
+INSTANCE_NAME = HDB{{ hana.instance }}
+SAPLOCALHOST = {{ host.name }}
+DIR_INSTANCE = /usr/sap/{{ hana.sid }}/HDB{{ hana.instance }}

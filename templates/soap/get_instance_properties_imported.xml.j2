@@ -1,0 +1,26 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{#- `GetInstanceProperties` of an imported instance: `properties` of the instance whose folder
+   name ends with the socket number. A field that the fixture lacks (omitempty in agent
+   v3.2.0 sapcontrolapi/webservice.go) has no element. -#}
+{% set ns = namespace(found=none) %}
+{% for s in host.sap.systems %}{% for i in s.instances if i.name[-2:] == extra.instance %}{% set ns.found = i %}{% endfor %}{% endfor %}
+<GetInstancePropertiesResponse xmlns="urn:SAPControl">
+  <properties>
+{% for item in ns.found.properties %}
+    <item>
+{% if item.property is defined and item.property is not none %}
+      <property>{{ item.property }}</property>
+{% endif %}
+{% if item.propertytype is defined and item.propertytype is not none %}
+      <propertytype>{{ item.propertytype }}</propertytype>
+{% endif %}
+{% if item.value is defined and item.value is not none %}
+      <value>{{ item.value }}</value>
+{% endif %}
+    </item>
+{% endfor %}
+  </properties>
+</GetInstancePropertiesResponse>

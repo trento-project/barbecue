@@ -1,0 +1,67 @@
+<GetProcessListResponse xmlns="urn:SAPControl">
+  <process>
+    <item>
+      <name>hdbdaemon</name>
+      <description>HDB Daemon</description>
+      <dispstatus>SAPControl-GREEN</dispstatus>
+      <textstatus>Running</textstatus>
+      <starttime>2026 11 26 08:42:57</starttime>
+      <elapsedtime>24:30:39</elapsedtime>
+      <pid>16386</pid>
+    </item>
+    <item>
+      <name>hdbcompileserver</name>
+      <description>HDB Compileserver</description>
+      <dispstatus>SAPControl-GREEN</dispstatus>
+      <textstatus>Running</textstatus>
+      <starttime>2026 11 26 08:43:04</starttime>
+      <elapsedtime>24:30:32</elapsedtime>
+      <pid>16579</pid>
+    </item>
+    <item>
+      <name>hdbindexserver</name>
+      <description>HDB Indexserver-PRD</description>
+      <dispstatus>SAPControl-GREEN</dispstatus>
+      <textstatus>Running</textstatus>
+      <starttime>2026 11 26 08:43:06</starttime>
+      <elapsedtime>24:30:30</elapsedtime>
+      <pid>16619</pid>
+    </item>
+    <item>
+      <name>hdbnameserver</name>
+      <description>HDB Nameserver</description>
+      <dispstatus>SAPControl-GREEN</dispstatus>
+      <textstatus>Running</textstatus>
+      <starttime>2026 11 26 08:42:58</starttime>
+      <elapsedtime>24:30:38</elapsedtime>
+      <pid>16402</pid>
+    </item>
+    <item>
+      <name>hdbpreprocessor</name>
+      <description>HDB Preprocessor</description>
+      <dispstatus>SAPControl-GREEN</dispstatus>
+      <textstatus>Running</textstatus>
+      <starttime>2026 11 26 08:43:04</starttime>
+      <elapsedtime>24:30:32</elapsedtime>
+      <pid>16581</pid>
+    </item>
+    <item>
+      <name>hdbwebdispatcher</name>
+      <description>HDB Web Dispatcher</description>
+      <dispstatus>SAPControl-GREEN</dispstatus>
+      <textstatus>Running</textstatus>
+      <starttime>2026 11 26 08:43:33</starttime>
+      <elapsedtime>24:30:03</elapsedtime>
+      <pid>16977</pid>
+    </item>
+    <item>
+      <name>hdbxsengine</name>
+      <description>HDB XSEngine-PRD</description>
+      <dispstatus>SAPControl-GREEN</dispstatus>
+      <textstatus>Running</textstatus>
+      <starttime>2026 11 26 08:43:06</starttime>
+      <elapsedtime>24:30:30</elapsedtime>
+      <pid>16621</pid>
+    </item>
+  </process>
+</GetProcessListResponse>

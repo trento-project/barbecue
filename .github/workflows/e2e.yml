@@ -1,0 +1,447 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: End to end
+
+# Real trento-agent binaries on fake hosts, on the amd64 runners of GitHub: no emulation.
+# Everything comes from public registries. The images stay on the runner: the `images` job
+# hands them to the other jobs as an artifact, and nothing is pushed anywhere.
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "crates/**"
+      - "templates/**"
+      - "scenarios/**"
+      - "specs/**"
+      - "images/**"
+      - "Cargo.*"
+      - "rust-toolchain.toml"
+      - "scripts/ci_matrix.sh"
+      - "scripts/ci_assert_native.sh"
+      - "scripts/ci_exit_policy.sh"
+      - ".github/workflows/e2e.yml"
+  workflow_dispatch:
+    inputs:
+      suites:
+        description: "Suites to run, separated by commas: specs, photofinish, coverage"
+        required: false
+        default: "specs,photofinish,coverage"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  # The compose project of every job. Each job has its own runner, so one name is enough.
+  # `barbecue up` names the images after it: barbecue/fakehost:rpm-3.2.0-ci and
+  # barbecue/controller:local-ci.
+  PROJECT: ci
+  CHECKS_IMAGE: registry.suse.com/trento/trento-checks:1.4.0
+  # Exit 1 of `barbecue roundtrip` (differences) and `barbecue coverage` (checks without a
+  # clean host) fails the job when this is "true". It is "false" for now: the landscapes
+  # have known differences (docs/evidence/import-phase2b.md) and the whole catalog is not
+  # clean. Set it to "true" once the scenarios list their expected differences. Any other
+  # exit code fails the job in both cases.
+  EXIT1_FAILS: "false"
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      suites: ${{ steps.suites.outputs.suites }}
+      specs: ${{ steps.lists.outputs.specs }}
+      photofinish: ${{ steps.lists.outputs.photofinish }}
+      coverage: ${{ steps.lists.outputs.coverage }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Pick the suites
+        id: suites
+        env:
+          INPUT_SUITES: ${{ inputs.suites }}
+        run: |
+          # A pull request runs every suite. A manual run takes the input.
+          suites="${INPUT_SUITES:-specs,photofinish,coverage}"
+          suites="${suites// /}"
+          case "$suites" in
+            '' | *[!a-z,]*)
+              echo "::error::the input suites must be lowercase names separated by commas"
+              exit 1
+              ;;
+          esac
+          echo "suites=,${suites}," >> "$GITHUB_OUTPUT"
+
+      - name: List the spec folders and landscapes
+        id: lists
+        run: |
+          # Plain assignments, so a failing script fails the step.
+          specs=$(scripts/ci_matrix.sh specs)
+          photofinish=$(scripts/ci_matrix.sh photofinish)
+          coverage=$(scripts/ci_matrix.sh coverage)
+          {
+            echo "specs=$specs"
+            echo "photofinish=$photofinish"
+            echo "coverage=$coverage"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  images:
+    name: Images and CLI
+    needs: plan
+    # Skip the build when a manual run selects none of the suites.
+    if: >-
+      contains(needs.plan.outputs.suites, ',specs,') ||
+      contains(needs.plan.outputs.suites, ',photofinish,') ||
+      contains(needs.plan.outputs.suites, ',coverage,')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Cache the cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-${{ runner.os }}-
+
+      - name: Cache the release target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: cargo-target-release-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            cargo-target-release-${{ runner.os }}-
+
+      - name: Build the barbecue CLI
+        run: cargo build --release --locked -p barbecue
+
+      # The same build arguments that `barbecue up --build` gives compose for a project
+      # other than `default` (stack/compose.rs). The agent RPM comes from OBS.
+      - name: Build the fakehost image
+        run: |
+          docker build --platform linux/amd64 \
+            -f images/fakehost/Dockerfile \
+            --build-arg "CARGO_TARGET_CACHE=barbecue-target-amd64-${PROJECT}" \
+            --build-arg AGENT_SOURCE=rpm \
+            --build-arg AGENT_VERSION=3.2.0 \
+            -t "barbecue/fakehost:rpm-3.2.0-${PROJECT}" .
+
+      - name: Build the controller image
+        run: |
+          docker build --platform linux/amd64 \
+            -f images/controller/Dockerfile \
+            --build-arg "CARGO_TARGET_CACHE=barbecue-target-amd64-${PROJECT}" \
+            -t "barbecue/controller:local-${PROJECT}" .
+
+      # The runs below mount templates/ over /templates, so they never read the copy in the
+      # image, which a stack with prebuilt images and no template folder uses.
+      - name: Check the templates in the controller image
+        run: |
+          docker run --rm --user nobody --entrypoint cat \
+            "barbecue/controller:local-${PROJECT}" /templates/baselines/hana-scale-up.yaml > /dev/null
+
+      - name: Save the images and the CLI
+        run: |
+          mkdir -p handoff
+          docker save "barbecue/fakehost:rpm-3.2.0-${PROJECT}" "barbecue/controller:local-${PROJECT}" \
+            | gzip > handoff/images.tar.gz
+          cp target/release/barbecue handoff/barbecue
+          ls -lh handoff
+          df -h .
+          docker system df
+
+      - name: Upload the images and the CLI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: handoff
+          path: handoff
+          retention-days: 1
+          compression-level: 0
+
+  specs:
+    name: Specs ${{ matrix.group.name }}
+    needs: [plan, images]
+    if: contains(needs.plan.outputs.suites, ',specs,') && needs.plan.outputs.specs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # A stack has the hosts of one scenario, so each scenario that specs name gets its own
+    # job and stack, with only the spec files of that scenario.
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.specs) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the images and the CLI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: handoff
+          path: handoff
+
+      - name: Load the images
+        run: |
+          docker load -i handoff/images.tar.gz
+          chmod +x handoff/barbecue
+          echo "$PWD/handoff" >> "$GITHUB_PATH"
+
+      - name: Start the stack with Trento Server 3.2.0
+        env:
+          SCENARIO: ${{ matrix.group.scenario }}
+        run: |
+          barbecue up --project "$PROJECT" --with-server \
+            --scenario "$SCENARIO" --templates templates
+
+      - name: Check that the stack runs natively
+        run: scripts/ci_assert_native.sh "$PROJECT"
+
+      - name: Run the specs
+        env:
+          SPEC_FILES: ${{ matrix.group.files }}
+        run: |
+          mkdir -p reports
+          # shellcheck disable=SC2086
+          barbecue test --project "$PROJECT" $SPEC_FILES --junit reports/specs.xml
+
+      - name: Save the controller call log
+        if: failure()
+        run: |
+          mkdir -p reports
+          barbecue calls --project "$PROJECT" --json > reports/calls.json || true
+          barbecue calls --project "$PROJECT" --unmatched > reports/unmatched.txt || true
+
+      # The web and wanda logs tell why wanda stored no execution (for example
+      # no_checks_selected). The run is over here, and the stack still runs.
+      - name: Save the web and wanda logs
+        if: always()
+        run: |
+          mkdir -p reports
+          docker compose --project-name "barbecue-$PROJECT" logs --no-color --timestamps web \
+            > reports/web.log 2>&1 || true
+          docker compose --project-name "barbecue-$PROJECT" logs --no-color --timestamps wanda \
+            > reports/wanda.log 2>&1 || true
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: specs-${{ matrix.group.name }}
+          path: reports
+          if-no-files-found: ignore
+
+      - name: Stop the stack
+        if: always()
+        run: barbecue down --project "$PROJECT" --volumes || true
+
+  photofinish:
+    name: Photofinish ${{ matrix.landscape.name }}
+    needs: [plan, images]
+    if: contains(needs.plan.outputs.suites, ',photofinish,') && needs.plan.outputs.photofinish != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        landscape: ${{ fromJSON(needs.plan.outputs.photofinish) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the images and the CLI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: handoff
+          path: handoff
+
+      - name: Load the images
+        run: |
+          docker load -i handoff/images.tar.gz
+          chmod +x handoff/barbecue
+          echo "$PWD/handoff" >> "$GITHUB_PATH"
+
+      - name: Start the landscape in collector mode
+        env:
+          SCENARIO: ${{ matrix.landscape.scenario }}
+        run: |
+          barbecue up --project "$PROJECT" --collector \
+            --scenario "$SCENARIO" --templates templates
+
+      - name: Check that the stack runs natively
+        run: scripts/ci_assert_native.sh "$PROJECT"
+
+      # Exit 1 means differences. See EXIT1_FAILS at the top of this file.
+      - name: Round-trip the payloads against the fixture
+        env:
+          NAME: ${{ matrix.landscape.name }}
+        run: |
+          mkdir -p reports
+          code=0
+          barbecue roundtrip --project "$PROJECT" \
+            --fixture "crates/barbecue/tests/fixtures/photofinish/$NAME" \
+            --wait 180s --json > "reports/roundtrip-$NAME.json" || code=$?
+          scripts/ci_exit_policy.sh "roundtrip $NAME" "$code"
+
+      - name: Save the controller call log
+        if: failure()
+        run: |
+          mkdir -p reports
+          barbecue calls --project "$PROJECT" --json > reports/calls.json || true
+          barbecue calls --project "$PROJECT" --unmatched > reports/unmatched.txt || true
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: photofinish-${{ matrix.landscape.name }}
+          path: reports
+          if-no-files-found: ignore
+
+      - name: Stop the stack
+        if: always()
+        run: barbecue down --project "$PROJECT" --volumes || true
+
+  coverage:
+    name: Coverage ${{ matrix.landscape.name }}
+    needs: [plan, images]
+    if: contains(needs.plan.outputs.suites, ',coverage,') && needs.plan.outputs.coverage != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        landscape: ${{ fromJSON(needs.plan.outputs.coverage) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the images and the CLI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: handoff
+          path: handoff
+
+      - name: Load the images
+        run: |
+          docker load -i handoff/images.tar.gz
+          chmod +x handoff/barbecue
+          echo "$PWD/handoff" >> "$GITHUB_PATH"
+
+      # Coverage runs the agent's own fact gathering inside the host containers. It reads
+      # from the Trento server where each check applies (the env web gives wanda), which the
+      # coverage-gate job needs.
+      - name: Start the landscape with Trento Server 3.2.0
+        env:
+          SCENARIO: ${{ matrix.landscape.scenario }}
+        run: |
+          barbecue up --project "$PROJECT" --with-server \
+            --scenario "$SCENARIO" --templates templates
+
+      - name: Check that the stack runs natively
+        run: scripts/ci_assert_native.sh "$PROJECT"
+
+      # Exit 1 means checks without a clean host. See EXIT1_FAILS at the top of this file.
+      - name: Gather the facts of the catalog
+        env:
+          NAME: ${{ matrix.landscape.name }}
+        run: |
+          mkdir -p reports
+          code=0
+          barbecue coverage --project "$PROJECT" --checks-image "$CHECKS_IMAGE" --json \
+            > "reports/coverage-$NAME.json" || code=$?
+          scripts/ci_exit_policy.sh "coverage $NAME" "$code"
+
+      - name: Save the controller call log
+        if: failure()
+        run: |
+          mkdir -p reports
+          barbecue calls --project "$PROJECT" --json > reports/calls.json || true
+          barbecue calls --project "$PROJECT" --unmatched > reports/unmatched.txt || true
+
+      # The web and wanda logs tell why wanda stored no execution (for example
+      # no_checks_selected). The run is over here, and the stack still runs.
+      - name: Save the web and wanda logs
+        if: always()
+        run: |
+          mkdir -p reports
+          docker compose --project-name "barbecue-$PROJECT" logs --no-color --timestamps web \
+            > reports/web.log 2>&1 || true
+          docker compose --project-name "barbecue-$PROJECT" logs --no-color --timestamps wanda \
+            > reports/wanda.log 2>&1 || true
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.landscape.name }}
+          path: reports
+          if-no-files-found: ignore
+
+      - name: Stop the stack
+        if: always()
+        run: barbecue down --project "$PROJECT" --volumes || true
+
+  # The gate over every landscape: a check of the catalog is covered when one landscape has a
+  # clean host where it applies. A check that applies to no landscape fails the gate unless
+  # scenarios/coverage-not-applicable.yaml names it with its reason. Any exit but 0 fails.
+  coverage-gate:
+    name: Coverage gate
+    needs: [plan, images, coverage]
+    if: ${{ !cancelled() && contains(needs.plan.outputs.suites, ',coverage,') && needs.plan.outputs.coverage != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the images and the CLI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: handoff
+          path: handoff
+
+      - name: Download the coverage reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+          path: reports
+
+      - name: Merge the coverage of every landscape
+        run: |
+          chmod +x handoff/barbecue
+          mkdir -p gate
+          # The table and the summary for people first, then the JSON run decides.
+          handoff/barbecue coverage --checks-image "$CHECKS_IMAGE" \
+            --merge reports/coverage-*.json > gate/coverage.txt || true
+          tail -n 1 gate/coverage.txt
+          handoff/barbecue coverage --checks-image "$CHECKS_IMAGE" \
+            --merge reports/coverage-*.json --json > gate/coverage.json
+
+      - name: Upload the union
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-gate
+          path: gate
+          if-no-files-found: ignore

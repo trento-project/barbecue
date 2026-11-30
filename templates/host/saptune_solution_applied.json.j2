@@ -1,0 +1,19 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{# `saptune --format json solution applied`, as in the agent fixtures
+   test/fixtures/saptune/applied_hana_solution.json and applied_no_solution.json. #}
+{% set solution = host.saptune.solution %}
+{{ {
+  "$schema": "file:///usr/share/saptune/schemas/1.0/saptune_solution_applied.schema.json",
+  "publish time": "2026-11-27 09:12:41.000",
+  "argv": (["saptune"] + args) | join(" "),
+  "pid": 6594,
+  "command": "solution applied",
+  "exit code": 0,
+  "result": {
+    "Solution applied": [{"Solution ID": solution, "applied partially": false}] if solution else []
+  },
+  "messages": []
+} | tojson(true) }}

@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Operations phase 1: reboot node02 through web (hostreboot@v1). Web reboots a cluster node
+# only when its instances are stopped, its cluster stack is offline and pacemaker.service is
+# not enabled (web 3.2.0 Trento.Operations.HostPolicy), so `given` sets all three in the model
+# and waits until web shows them. `shutdown -r +1` writes /run/systemd/shutdown/scheduled,
+# which the operator's verification finds. 10 s later the host goes down: fakehost stops the
+# agent, and web marks the heartbeat critical. 30 s after that the agent runs again.
+name: Operations host reboot
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  # The baseline after the reset. The last run left all three changed.
+  - host: { name: node02, cluster_host_status: online, within: 120s }
+  - database:
+      sid: PRD
+      database_instances: { contains: { instance_hostname: node02, status: green } }
+      within: 120s
+  - host:
+      name: node02
+      systemd_units: { contains: { name: pacemaker.service, unit_file_state: enabled } }
+      within: 120s
+  - act: hana-stop-node02
+  - act: cluster-stop-node02
+  - patch:
+      - set: { path: 'hosts[name=node02].units["pacemaker.service"].unit_file_state', value: disabled }
+  - database:
+      sid: PRD
+      database_instances: { contains: { instance_hostname: node02, status: gray } }
+      within: 60s
+  - host: { name: node02, cluster_host_status: offline, within: 60s }
+  - host:
+      name: node02
+      systemd_units: { contains: { name: pacemaker.service, unit_file_state: disabled } }
+      within: 60s
+when:
+  - request_operation:
+      operation: reboot
+      target: { host: node02 }
+then:
+  - operation: { target: { host: node02 }, result: updated, within: 120s }
+  - agent_called: { host: node02, command: shutdown, args_contain: ["-r +1"] }
+  - host: { name: node02, heartbeat: critical, within: 60s }
+  - host: { name: node02, heartbeat: passing, within: 90s }
+  - host: { name: node01, heartbeat: passing }
+  - no_unmatched_calls: true

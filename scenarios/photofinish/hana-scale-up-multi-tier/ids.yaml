@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import`. Import again rather than edit it by hand.
+#
+# The identities of scenario hana-scale-up-multi-tier. The scenario pins every value that agent 3.2.0 hashes
+# into an ID, so these IDs are constants of the scenario: barbecue up, barbecue photofinish
+# and collector specs keep them. A spec on a Trento server gets identities from its salt
+# instead, unless it says `identities: fixed`. Its setup then deregisters in web the hosts of
+# earlier identities with the same names, once their heartbeat failed: web finds the
+# database of an application instance by address and tenant and takes one match.
+#
+# - replace: each web-visible ID of the photofinish fixtures, and the ID that web shows for
+#   the fake hosts. A web e2e test written against photofinish moves to barbecue with this
+#   search and replace. Host IDs are equal and not listed: the fake agents force them.
+# - hosts, clusters, databases, sap_systems: each ID as the payload carries it (fixture_id,
+#   id) and as web stores it (fixture_web_id, web_id). A cluster or database payload Id is
+#   the MD5 of the authkey or the landscape id, which hold the fixture Id, so the fake one
+#   is the MD5 of the fixture Id. Web keys a SAP system by its tenant below its database.
+# - expected: the payload differences of the base folder that the round-trip expects.
+#   `absent: true` is a payload that agent 3.2.0 never sends. entries.<entry>: the same for
+#   the files of one photofinish entry. A listed difference passes, an unlisted one fails.
+#   The rules of crates/barbecue/src/roundtrip/ignore.yaml apply as well: agent_version,
+#   timestamps and the addresses of the stack.
+
+scenario: hana-scale-up-multi-tier
+replace:
+  1c397de8-3b5e-5412-8a47-7ee86bee98dd: 52b52427-b1e3-5256-a7e7-4f43747f3624
+  d5f1b4c1-3ae6-5ce3-8295-57a1d8e92407: e827482c-6f37-53c5-a015-f812b35997fc
+hosts:
+- name: hana2
+  id: 219bf05b-c6a7-4de3-bcf8-852b42fc6a4f
+- name: hana1
+  id: 2b64f956-a49c-4652-ae03-3c24b570eb17
+- name: hana3
+  id: 42f15836-de3e-4bda-936f-1af85f683c08
+clusters:
+- name: hacluster
+  fixture_id: d6646b5b8ca71cdcf996699edbf5e070
+  id: 1b94417b9d9f60d8afd881bef2427e77
+  fixture_web_id: 1c397de8-3b5e-5412-8a47-7ee86bee98dd
+  web_id: 52b52427-b1e3-5256-a7e7-4f43747f3624
+databases:
+- sid: TG5
+  fixture_id: 4a83c55d23de12aef4ba55c77ba61b64
+  id: 88fbefdd86a1e8bff4c994ac6f82c87c
+  fixture_web_id: d5f1b4c1-3ae6-5ce3-8295-57a1d8e92407
+  web_id: e827482c-6f37-53c5-a015-f812b35997fc

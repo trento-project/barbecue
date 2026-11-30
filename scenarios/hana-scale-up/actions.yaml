@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The secondary takes over: the roles swap and the DC moves with the new primary.
+failover:
+  use: hana-failover
+  with: { cluster: hana_cluster, sid: PRD, instance: "00", from: node01, to: node02 }
+
+# System replication stops working. The cluster shows it as SFAIL.
+sr-broken:
+  use: hana-sr-status
+  with: { cluster: hana_cluster, sid: PRD, instance: "00", primary: node01, secondary: node02, status: SFAIL }
+
+# Someone copies the corosync token of an Azure or AWS cluster to this kvm cluster. Check 156F64
+# expects 5000 on kvm, so it turns critical. No other check of docs/checks-coverage.md reads it.
+corosync-token-drift:
+  - set: { path: "clusters[name=hana_cluster].corosync.token", value: 30000 }
+
+# The HANA instance of node01 stops, as web requires before a saptune operation on node01.
+hana-stop-node01:
+  use: hana-instance-stop
+  with: { cluster: hana_cluster, host: node01, sid: PRD, instance: "00" }
+
+# The cluster stack of node02 is stopped, as web requires before a cluster start of node02 or
+# a reboot of node02. node01 stays the DC.
+cluster-stop-node02:
+  use: cluster-host-stop
+  with: { cluster: hana_cluster, host: node02, dc: node01 }
+
+# The HANA instance of node02 stops, as web requires before a reboot of node02.
+hana-stop-node02:
+  use: hana-instance-stop
+  with: { cluster: hana_cluster, host: node02, sid: PRD, instance: "00" }

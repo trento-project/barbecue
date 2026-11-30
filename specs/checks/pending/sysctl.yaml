@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Pending: no check of the catalog 1.4.0 uses this gatherer, so no check result
+# can flip. The rules answer from the model of hana-scale-up, and
+# crates/barbecue-core/tests/gatherers.rs shows that a patch changes the gathered value.
+# `barbecue test specs/checks` does not read this folder. The spec stays pending until a
+# check uses the gatherer.
+name: Checks flip sysctl (pending)
+scenario: hana-scale-up

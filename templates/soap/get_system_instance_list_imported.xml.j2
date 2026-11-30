@@ -1,0 +1,41 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{#- `GetSystemInstanceList` of an imported instance: `system_instances` of the instance whose folder
+   name ends with the socket number. A field that the fixture lacks (omitempty in agent
+   v3.2.0 sapcontrolapi/webservice.go) has no element. Each dispstatus follows the start and
+   stop operations on that item (lib/sapcontrol.j2), so every host that lists an instance
+   shows the same state. -#}
+{% import "lib/sapcontrol.j2" as sc %}
+{% set ns = namespace(found=none, sid="") %}
+{% for s in host.sap.systems %}{% for i in s.instances if i.name[-2:] == extra.instance %}{% set ns.found = i %}{% set ns.sid = s.sid %}{% endfor %}{% endfor %}
+<GetSystemInstanceListResponse xmlns="urn:SAPControl">
+  <instance>
+{% for item in ns.found.system_instances %}
+    <item>
+{% if item.hostname is defined and item.hostname is not none %}
+      <hostname>{{ item.hostname }}</hostname>
+{% endif %}
+{% if item.instanceNr is defined and item.instanceNr is not none %}
+      <instanceNr>{{ item.instanceNr }}</instanceNr>
+{% endif %}
+{% if item.httpPort is defined and item.httpPort is not none %}
+      <httpPort>{{ item.httpPort }}</httpPort>
+{% endif %}
+{% if item.httpsPort is defined and item.httpsPort is not none %}
+      <httpsPort>{{ item.httpsPort }}</httpsPort>
+{% endif %}
+{% if item.startPriority is defined and item.startPriority is not none %}
+      <startPriority>{{ item.startPriority }}</startPriority>
+{% endif %}
+{% if item.features is defined and item.features is not none %}
+      <features>{{ item.features }}</features>
+{% endif %}
+{% if item.dispstatus is defined and item.dispstatus is not none %}
+      <dispstatus>{{ (sc.status(model, ns.sid, item) | trim | split(" ") | list)[0] }}</dispstatus>
+{% endif %}
+    </item>
+{% endfor %}
+  </instance>
+</GetSystemInstanceListResponse>

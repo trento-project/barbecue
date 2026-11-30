@@ -1,0 +1,15 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{% set i = host.sap.instances | selectattr("number", "equalto", extra.instance) | first %}
+{% set k = i.kernel %}
+<GetVersionInfoResponse xmlns="urn:SAPControl">
+  <version>
+    <item>
+      <Filename>{{ k.filename | default("/usr/sap/" ~ i.sid ~ "/SYS/exe/run/sapstartsrv") }}</Filename>
+      <VersionInfo>{{ k.release }}, patch {{ k.patch }}, changelist {{ k.changelist }}, RKS compatibility level {{ k.rks_level | default(0) }}, {{ k.build | e }}, {{ k.architecture | default("linuxx86_64") }}</VersionInfo>
+      <Time>{{ k.time }}</Time>
+    </item>
+  </version>
+</GetVersionInfoResponse>

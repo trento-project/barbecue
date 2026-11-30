@@ -1,0 +1,1147 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. Import again rather than edit it by hand.
+#
+# Every entry of .photofinish.toml of web 3.2.0. `barbecue photofinish <entry>` reads it.
+# - bases: the scenarios (under scenarios/photofinish/) whose stack runs the entry. The first
+#   is its own landscape. demo holds the hosts of eight landscapes, so the entries of those
+#   folders run on it too.
+# - action: the named action of the entry in each base, revert: the one that undoes it.
+# - regions: the payloads that the entry sets (<host>:<discovery type>, <host>:* for all the
+#   payloads of a host, cluster:<name>). Like a photofinish file, an entry replaces what the
+#   applied entries set in its regions: barbecue photofinish gives the regions their base
+#   values first, then applies the action. Other regions keep what earlier entries set.
+# - files, directories: what photofinish loads, relative to
+#   crates/barbecue/tests/fixtures/photofinish/.
+# - notes: what the fake hosts do besides the payloads of the entry.
+# - not_reproducible: why the entry has no action.
+# - not_visible: why web shows no change although the entry has an action. barbecue
+#   photofinish refuses such an entry, and one without action, with the reason.
+
+entries:
+  aws-landscape:
+    bases:
+    - aws-landscape
+    action: aws-landscape
+    regions:
+    - vmhdbdev02:*
+    - vmhdbdev01:*
+    - vmnwdev04:*
+    - vmnwdev01:*
+    - vmnwdev03:*
+    - vmnwdev02:*
+    - cluster:hana_cluster_1
+    - cluster:netweaver_cluster
+    directories:
+    - aws-landscape
+  cluster-1-SFAIL:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-1-SFAIL
+    revert: revert-cluster-1-SFAIL
+    regions:
+    - cluster:hana_cluster_1
+    files:
+    - clusters-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery_1_SFAIL.json
+  cluster-1-SOK:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-1-SOK
+    revert: revert-cluster-1-SOK
+    regions:
+    - cluster:hana_cluster_1
+    files:
+    - clusters-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery_1_SOK.json
+  cluster-4-SFAIL:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-4-SFAIL
+    revert: revert-cluster-4-SFAIL
+    regions:
+    - cluster:hana_cluster_1
+    files:
+    - clusters-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery_4_SFAIL.json
+  cluster-4-SOK:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-4-SOK
+    revert: revert-cluster-4-SOK
+    regions:
+    - cluster:hana_cluster_1
+    files:
+    - clusters-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery_4_SOK.json
+  cluster-hana-scale-up-angi-failover:
+    bases:
+    - hana-scale-up-angi
+    - demo
+    action: cluster-hana-scale-up-angi-failover
+    revert: revert-cluster-hana-scale-up-angi-failover
+    regions:
+    - cluster:hana_angi
+    files:
+    - hana-cluster-details/4b67842f-ccf7-46a4-a344-9e918648b117_ha_cluster_discovery_angi_failover.json
+  cluster-hana_cluster_1-restore:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-hana_cluster_1-restore
+    revert: revert-cluster-hana_cluster_1-restore
+    regions:
+    - cluster:hana_cluster_1
+    - vmhdbdev01:cloud_discovery
+    - vmhdbdev01:host_discovery
+    - vmhdbdev01:sap_system_discovery
+    - vmhdbdev01:subscription_discovery
+    - vmhdbdev02:cloud_discovery
+    - vmhdbdev02:host_discovery
+    - vmhdbdev02:sap_system_discovery
+    - vmhdbdev02:subscription_discovery
+    files:
+    - healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_cloud_discovery.json
+    - healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery.json
+    - healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_host_discovery.json
+    - healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery.json
+    - healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_subscription_discovery.json
+    - healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_cloud_discovery.json
+    - healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_ha_cluster_discovery.json
+    - healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_host_discovery.json
+    - healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery.json
+    - healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_subscription_discovery.json
+  cluster-kvm-provider:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-kvm-provider
+    revert: revert-cluster-kvm-provider
+    regions:
+    - cluster:hana_cluster_3
+    - vmhdbprd02:cloud_discovery
+    files:
+    - hana-cluster-details/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery_kvm_provider.json
+    notes:
+    - 'vmhdbprd02 becomes the DC of its cluster, as the file says: the other nodes send DC false'
+    - 'vmhdbprd02 turns kvm: the agent finds the cluster provider with the cloud probes of the host, so its cloud payload says kvm too'
+  cluster-nutanix-provider:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-nutanix-provider
+    revert: revert-cluster-nutanix-provider
+    regions:
+    - cluster:hana_cluster_3
+    - vmhdbprd02:cloud_discovery
+    files:
+    - hana-cluster-details/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery_nutanix_provider.json
+    notes:
+    - 'vmhdbprd02 becomes the DC of its cluster, as the file says: the other nodes send DC false'
+    - 'vmhdbprd02 turns nutanix: the agent finds the cluster provider with the cloud probes of the host, so its cloud payload says nutanix too'
+  cluster-sbd-healthy:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-sbd-healthy
+    revert: revert-cluster-sbd-healthy
+    regions:
+    - cluster:hana_cluster_3
+    files:
+    - healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_ha_cluster_discovery.json
+  cluster-sbd-unhealthy:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-sbd-unhealthy
+    revert: revert-cluster-sbd-unhealthy
+    regions:
+    - cluster:hana_cluster_3
+    files:
+    - hana-cluster-details/9cd46919-5f19-59aa-993e-cf3736c71053_ha_cluster_discovery_sbd_unhealthy.json
+    notes:
+    - 'agent 3.2.0 does not report the change: the unhealthy device /dev/disk/by-id/scsi-SLIO-ORG_IBLOCK_8d286026-c3a6-4404-90ac-f2549b912345 is a device that the fixtures add by hand, it is not in SBD_DEVICE, and the agent asks sbd only for the devices of SBD_DEVICE (internal/core/cluster/sbd.go). Web keeps the SBD of the cluster healthy, so cluster-sbd-unhealthy to cluster-sbd-healthy is no transition here'
+    not_visible: 'agent 3.2.0 does not report the change: the unhealthy device /dev/disk/by-id/scsi-SLIO-ORG_IBLOCK_8d286026-c3a6-4404-90ac-f2549b912345 is a device that the fixtures add by hand, it is not in SBD_DEVICE, and the agent asks sbd only for the devices of SBD_DEVICE (internal/core/cluster/sbd.go). Web keeps the SBD of the cluster healthy, so cluster-sbd-unhealthy to cluster-sbd-healthy is no transition here'
+  cluster-state-idle:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-state-idle
+    revert: revert-cluster-state-idle
+    regions:
+    - cluster:hana_cluster_3
+    files:
+    - healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery.json
+    - healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_ha_cluster_discovery.json
+  cluster-state-policy-engine:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-state-policy-engine
+    revert: revert-cluster-state-policy-engine
+    regions:
+    - cluster:hana_cluster_3
+    files:
+    - hana-cluster-details/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery_policy_engine.json
+    notes:
+    - 'vmhdbprd02 becomes the DC of its cluster, as the file says: the other nodes send DC false'
+  cluster-state-stopped:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-state-stopped
+    revert: revert-cluster-state-stopped
+    regions:
+    - cluster:hana_cluster_3
+    - vmhdbprd01:host_discovery
+    - vmhdbprd01:sap_system_discovery
+    - vmhdbprd01:saptune_discovery
+    - vmhdbprd02:host_discovery
+    - vmhdbprd02:sap_system_discovery
+    - vmhdbprd02:saptune_discovery
+    files:
+    - hana-cluster-details/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery_offline.json
+    - hana-cluster-details/9cd46919-5f19-59aa-993e-cf3736c71053_ha_cluster_discovery_offline.json
+  cluster-state-transition-engine:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-state-transition-engine
+    revert: revert-cluster-state-transition-engine
+    regions:
+    - cluster:hana_cluster_3
+    files:
+    - hana-cluster-details/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery_transition_engine.json
+    notes:
+    - 'vmhdbprd02 becomes the DC of its cluster, as the file says: the other nodes send DC false'
+  cluster-unknown-provider:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-unknown-provider
+    revert: revert-cluster-unknown-provider
+    regions:
+    - cluster:hana_cluster_3
+    files:
+    - hana-cluster-details/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery_unknown_provider.json
+    notes:
+    - 'vmhdbprd02 becomes the DC of its cluster, as the file says: the other nodes send DC false'
+  cluster-unnamed:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-unnamed
+    revert: revert-cluster-unnamed
+    regions:
+    - cluster:hana_cluster_1
+    files:
+    - clusters-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery_unnamed.json
+  cluster-vmware-provider:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: cluster-vmware-provider
+    revert: revert-cluster-vmware-provider
+    regions:
+    - cluster:hana_cluster_3
+    - vmhdbprd02:cloud_discovery
+    files:
+    - hana-cluster-details/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery_vmware_provider.json
+    notes:
+    - 'vmhdbprd02 becomes the DC of its cluster, as the file says: the other nodes send DC false'
+    - 'vmhdbprd02 turns vmware: the agent finds the cluster provider with the cloud probes of the host, so its cloud payload says vmware too'
+  demo:
+    bases:
+    - demo
+    action: demo
+    regions:
+    - vmnwqas03:*
+    - vmhdbdev02:*
+    - vmnwprd04:*
+    - vmnwprd01:*
+    - vmhdbdev01:*
+    - vmnwdev04:*
+    - vmdrbddev02:*
+    - vmdrbddev01:*
+    - vmnwqas01:*
+    - vmnwqas02:*
+    - vmdrbdqas02:*
+    - vmnwprd02:*
+    - vmiscsi01:*
+    - vmnwdev01:*
+    - vmnwqas04:*
+    - vmdrbdprd02:*
+    - vmhdbqas01:*
+    - vmiscsi01-2:*
+    - vmnwdev03:*
+    - vmhdbprd01:*
+    - vmdrbdprd01:*
+    - vmnwprd03:*
+    - vmhdbprd02:*
+    - vmdrbdqas01:*
+    - vmhdbqas02:*
+    - vmiscsi01-3:*
+    - vmnwdev02:*
+    - vms4prdiscsi:*
+    - vms4prdhdb04:*
+    - vms4prdhdb03:*
+    - vms4prdmm:*
+    - vms4prdhdb02:*
+    - vms4prdhdb01:*
+    - vmh3shdb01:*
+    - vmh3shdb03:*
+    - vmh3shdb02:*
+    - hanadb3:*
+    - vmnwhso01:*
+    - hanadb2:*
+    - vmnwhso02:*
+    - hanadb1:*
+    - vmangi02:*
+    - vmangi01:*
+    - vmnwjava01:*
+    - vmhdbcost02:*
+    - vmhdbcost01:*
+    - hana2:*
+    - hana1:*
+    - hana3:*
+    - cluster:hana_cluster_1
+    - cluster:netweaver_cluster
+    - cluster:drbd_cluster
+    - cluster:netweaver_cluster_2
+    - cluster:drbd_cluster_2
+    - cluster:netweaver_cluster_3
+    - cluster:drbd_cluster_3
+    - cluster:hana_cluster_2
+    - cluster:hana_cluster_3
+    - cluster:hana_scale_out_cluster
+    - cluster:hana_diskless_sbd
+    - cluster:hana_angi
+    - cluster:hana_cost_opt
+    - cluster:hacluster
+    directories:
+    - healthy-27-node-SAP-cluster
+    - hana-scale-out
+    - hana-diskless-sbd
+    - multi-tenant
+    - hana-scale-up-angi
+    - sap-system-java
+    - hana-scale-up-cost-opt
+    - hana-scale-up-multi-tier
+  gcp-landscape:
+    bases:
+    - gcp-landscape
+    action: gcp-landscape
+    regions:
+    - vmnwdev02:*
+    - vmnwdev01:*
+    - vmhdbdev01:*
+    - vmnwdev04:*
+    - vmhdbdev02:*
+    - vmnwdev03:*
+    - cluster:netweaver_cluster
+    - cluster:hana_cluster_1
+    directories:
+    - gcp-landscape
+  hana-database-detail-GRAY:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: hana-database-detail-GRAY
+    revert: revert-hana-database-detail-GRAY
+    regions:
+    - vmhdbdev02:sap_system_discovery
+    files:
+    - hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_GRAY.json
+  hana-database-detail-GREEN:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: hana-database-detail-GREEN
+    revert: revert-hana-database-detail-GREEN
+    regions:
+    - vmhdbdev01:sap_system_discovery
+    - vmhdbdev02:sap_system_discovery
+    files:
+    - healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery.json
+    - hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_GREEN.json
+  hana-database-detail-NEW:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: hana-database-detail-NEW
+    revert: revert-hana-database-detail-NEW
+    regions:
+    - vmhdbdev02:sap_system_discovery
+    files:
+    - hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_new.json
+  hana-database-detail-RED:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: hana-database-detail-RED
+    revert: revert-hana-database-detail-RED
+    regions:
+    - vmhdbdev02:sap_system_discovery
+    files:
+    - hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_RED.json
+  hana-database-detail-YELLOW:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: hana-database-detail-YELLOW
+    revert: revert-hana-database-detail-YELLOW
+    regions:
+    - vmhdbdev02:sap_system_discovery
+    files:
+    - hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_YELLOW.json
+  hana-database-detail-all-stopped:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: hana-database-detail-all-stopped
+    revert: revert-hana-database-detail-all-stopped
+    regions:
+    - vmhdbdev01:sap_system_discovery
+    - vmhdbdev02:sap_system_discovery
+    files:
+    - hana-database-details/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery_primary_stopped.json
+    - hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_secondary_stopped.json
+  hana-database-detail-secondary-stopped:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: hana-database-detail-secondary-stopped
+    revert: revert-hana-database-detail-secondary-stopped
+    regions:
+    - vmhdbdev01:sap_system_discovery
+    - vmhdbdev02:sap_system_discovery
+    files:
+    - hana-database-details/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery_secondary_stopped.json
+    - hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_secondary_stopped.json
+  hana-diskless-sbd:
+    bases:
+    - hana-diskless-sbd
+    - demo
+    action: hana-diskless-sbd
+    regions:
+    - vmh3shdb01:*
+    - vmh3shdb03:*
+    - vmh3shdb02:*
+    - cluster:hana_diskless_sbd
+    directories:
+    - hana-diskless-sbd
+  hana-scale-out:
+    bases:
+    - hana-scale-out
+    - demo
+    action: hana-scale-out
+    regions:
+    - vms4prdiscsi:*
+    - vms4prdhdb04:*
+    - vms4prdhdb03:*
+    - vms4prdmm:*
+    - vms4prdhdb02:*
+    - vms4prdhdb01:*
+    - cluster:hana_scale_out_cluster
+    directories:
+    - hana-scale-out
+  hana-scale-up-angi:
+    bases:
+    - hana-scale-up-angi
+    - demo
+    action: hana-scale-up-angi
+    regions:
+    - vmangi02:*
+    - vmangi01:*
+    - cluster:hana_angi
+    directories:
+    - hana-scale-up-angi
+  hana-scale-up-cost-opt:
+    bases:
+    - hana-scale-up-cost-opt
+    - demo
+    action: hana-scale-up-cost-opt
+    regions:
+    - vmhdbcost02:*
+    - vmhdbcost01:*
+    - cluster:hana_cost_opt
+    directories:
+    - hana-scale-up-cost-opt
+  hana-scale-up-multi-tier:
+    bases:
+    - hana-scale-up-multi-tier
+    - demo
+    action: hana-scale-up-multi-tier
+    regions:
+    - hana2:*
+    - hana1:*
+    - hana3:*
+    - cluster:hacluster
+    directories:
+    - hana-scale-up-multi-tier
+  healthy-27-node-SAP-cluster:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: healthy-27-node-SAP-cluster
+    regions:
+    - vmnwqas03:*
+    - vmhdbdev02:*
+    - vmnwprd04:*
+    - vmnwprd01:*
+    - vmhdbdev01:*
+    - vmnwdev04:*
+    - vmdrbddev02:*
+    - vmdrbddev01:*
+    - vmnwqas01:*
+    - vmnwqas02:*
+    - vmdrbdqas02:*
+    - vmnwprd02:*
+    - vmiscsi01:*
+    - vmnwdev01:*
+    - vmnwqas04:*
+    - vmdrbdprd02:*
+    - vmhdbqas01:*
+    - vmiscsi01-2:*
+    - vmnwdev03:*
+    - vmhdbprd01:*
+    - vmdrbdprd01:*
+    - vmnwprd03:*
+    - vmhdbprd02:*
+    - vmdrbdqas01:*
+    - vmhdbqas02:*
+    - vmiscsi01-3:*
+    - vmnwdev02:*
+    - cluster:hana_cluster_1
+    - cluster:netweaver_cluster
+    - cluster:drbd_cluster
+    - cluster:netweaver_cluster_2
+    - cluster:drbd_cluster_2
+    - cluster:netweaver_cluster_3
+    - cluster:drbd_cluster_3
+    - cluster:hana_cluster_2
+    - cluster:hana_cluster_3
+    directories:
+    - healthy-27-node-SAP-cluster
+  host-details-aws:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-details-aws
+    revert: revert-host-details-aws
+    regions:
+    - cluster:hana_cluster_3
+    - vmhdbprd01:cloud_discovery
+    - vmhdbprd01:host_discovery
+    - vmhdbprd01:saptune_discovery
+    - vmhdbprd02:host_discovery
+    - vmhdbprd02:saptune_discovery
+    files:
+    - host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_aws.json
+  host-details-aws-no-metadata:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-details-aws-no-metadata
+    revert: revert-host-details-aws-no-metadata
+    regions:
+    - cluster:hana_cluster_3
+    - vmhdbprd01:cloud_discovery
+    - vmhdbprd01:host_discovery
+    - vmhdbprd01:saptune_discovery
+    - vmhdbprd02:host_discovery
+    - vmhdbprd02:saptune_discovery
+    files:
+    - host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_aws_no_metadata.json
+  host-details-azure:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-details-azure
+    revert: revert-host-details-azure
+    regions:
+    - vmhdbprd01:cloud_discovery
+    files:
+    - healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery.json
+  host-details-gcp:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-details-gcp
+    revert: revert-host-details-gcp
+    regions:
+    - cluster:hana_cluster_3
+    - vmhdbprd01:cloud_discovery
+    - vmhdbprd01:host_discovery
+    - vmhdbprd01:saptune_discovery
+    - vmhdbprd02:host_discovery
+    - vmhdbprd02:saptune_discovery
+    files:
+    - host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_gcp.json
+  host-details-kvm:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-details-kvm
+    revert: revert-host-details-kvm
+    regions:
+    - cluster:hana_cluster_3
+    - vmhdbprd01:cloud_discovery
+    files:
+    - host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_kvm.json
+  host-details-nutanix:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-details-nutanix
+    revert: revert-host-details-nutanix
+    regions:
+    - cluster:hana_cluster_3
+    - vmhdbprd01:cloud_discovery
+    files:
+    - host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_nutanix.json
+  host-details-unknown:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-details-unknown
+    revert: revert-host-details-unknown
+    regions:
+    - cluster:hana_cluster_3
+    - vmhdbprd01:cloud_discovery
+    - vmhdbprd01:host_discovery
+    - vmhdbprd01:saptune_discovery
+    - vmhdbprd02:host_discovery
+    - vmhdbprd02:saptune_discovery
+    files:
+    - host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_unknown.json
+  host-details-vmhdbprd01:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-details-vmhdbprd01
+    revert: revert-host-details-vmhdbprd01
+    regions:
+    - vmhdbprd01:host_discovery
+    files:
+    - healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_host_discovery.json
+  host-details-vmware:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-details-vmware
+    revert: revert-host-details-vmware
+    regions:
+    - cluster:hana_cluster_3
+    - vmhdbprd01:cloud_discovery
+    files:
+    - host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_vmware.json
+  host-vmdrbddev01-saptune-not-tuned:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-vmdrbddev01-saptune-not-tuned
+    revert: revert-host-vmdrbddev01-saptune-not-tuned
+    regions:
+    - vmdrbddev01:saptune_discovery
+    files:
+    - hosts-overview/240f96b1-8d26-53b7-9e99-ffb0f2e735bf_saptune_discovery_not_tuned.json
+  host-vmdrbddev01-saptune-uninstalled:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-vmdrbddev01-saptune-uninstalled
+    revert: revert-host-vmdrbddev01-saptune-uninstalled
+    regions:
+    - vmdrbddev01:saptune_discovery
+    files:
+    - hosts-overview/240f96b1-8d26-53b7-9e99-ffb0f2e735bf_saptune_discovery_uninstalled.json
+  host-vmhdbdev01-restore:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-vmhdbdev01-restore
+    revert: revert-host-vmhdbdev01-restore
+    regions:
+    - cluster:hana_cluster_1
+    - vmhdbdev01:cloud_discovery
+    - vmhdbdev01:host_discovery
+    - vmhdbdev01:sap_system_discovery
+    - vmhdbdev01:subscription_discovery
+    files:
+    - healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_host_discovery.json
+    - healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_subscription_discovery.json
+    - healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_cloud_discovery.json
+    - healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery.json
+    - healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery.json
+  host-vmhdbdev02-restore:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-vmhdbdev02-restore
+    revert: revert-host-vmhdbdev02-restore
+    regions:
+    - cluster:hana_cluster_1
+    - vmhdbdev02:cloud_discovery
+    - vmhdbdev02:host_discovery
+    - vmhdbdev02:sap_system_discovery
+    - vmhdbdev02:subscription_discovery
+    files:
+    - healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_host_discovery.json
+    - healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_subscription_discovery.json
+    - healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_cloud_discovery.json
+    - healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_ha_cluster_discovery.json
+    - healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery.json
+  host-vmhdbprd01-saptune-compliant:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-vmhdbprd01-saptune-compliant
+    revert: revert-host-vmhdbprd01-saptune-compliant
+    regions:
+    - vmhdbprd01:saptune_discovery
+    files:
+    - hosts-overview/9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_compliant.json
+  host-vmhdbprd01-saptune-not-compliant:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-vmhdbprd01-saptune-not-compliant
+    revert: revert-host-vmhdbprd01-saptune-not-compliant
+    regions:
+    - vmhdbprd01:saptune_discovery
+    files:
+    - hosts-overview/9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_not_compliant.json
+  host-vmhdbprd01-saptune-not-tuned:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-vmhdbprd01-saptune-not-tuned
+    revert: revert-host-vmhdbprd01-saptune-not-tuned
+    regions:
+    - vmhdbprd01:saptune_discovery
+    files:
+    - hosts-overview/9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_not_tuned.json
+  host-vmhdbprd01-saptune-service-status-passing:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-vmhdbprd01-saptune-service-status-passing
+    revert: revert-host-vmhdbprd01-saptune-service-status-passing
+    regions:
+    - vmhdbprd01:saptune_discovery
+    files:
+    - hosts-overview/9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_saptune_service_status_passing.json
+  host-vmhdbprd01-saptune-uninstalled:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-vmhdbprd01-saptune-uninstalled
+    revert: revert-host-vmhdbprd01-saptune-uninstalled
+    regions:
+    - vmhdbprd01:saptune_discovery
+    files:
+    - hosts-overview/9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_uninstalled.json
+  host-vmhdbprd01-saptune-unsupported:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-vmhdbprd01-saptune-unsupported
+    revert: revert-host-vmhdbprd01-saptune-unsupported
+    regions:
+    - vmhdbprd01:saptune_discovery
+    files:
+    - hosts-overview/9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_unsupported.json
+  host-vmhdbprd02-restore:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-vmhdbprd02-restore
+    revert: revert-host-vmhdbprd02-restore
+    regions:
+    - cluster:hana_cluster_3
+    - vmhdbprd02:cloud_discovery
+    - vmhdbprd02:host_discovery
+    - vmhdbprd02:sap_system_discovery
+    - vmhdbprd02:subscription_discovery
+    files:
+    - healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_host_discovery.json
+    - healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_subscription_discovery.json
+    - healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_cloud_discovery.json
+    - healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery.json
+    - healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_sap_system_discovery.json
+  host-vmhdbqas01-restore:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-vmhdbqas01-restore
+    revert: revert-host-vmhdbqas01-restore
+    regions:
+    - cluster:hana_cluster_2
+    - vmhdbqas01:cloud_discovery
+    - vmhdbqas01:host_discovery
+    - vmhdbqas01:sap_system_discovery
+    - vmhdbqas01:subscription_discovery
+    files:
+    - healthy-27-node-SAP-cluster/99cf8a3a-48d6-57a4-b302-6e4482227ab6_host_discovery.json
+    - healthy-27-node-SAP-cluster/99cf8a3a-48d6-57a4-b302-6e4482227ab6_subscription_discovery.json
+    - healthy-27-node-SAP-cluster/99cf8a3a-48d6-57a4-b302-6e4482227ab6_cloud_discovery.json
+    - healthy-27-node-SAP-cluster/99cf8a3a-48d6-57a4-b302-6e4482227ab6_ha_cluster_discovery.json
+    - healthy-27-node-SAP-cluster/99cf8a3a-48d6-57a4-b302-6e4482227ab6_sap_system_discovery.json
+  host-vmnwdev02-restore:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: host-vmnwdev02-restore
+    revert: revert-host-vmnwdev02-restore
+    regions:
+    - cluster:netweaver_cluster_3
+    - vmnwdev02:cloud_discovery
+    - vmnwdev02:host_discovery
+    - vmnwdev02:sap_system_discovery
+    - vmnwdev02:subscription_discovery
+    files:
+    - healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_host_discovery.json
+    - healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_subscription_discovery.json
+    - healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_cloud_discovery.json
+    - healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_ha_cluster_discovery.json
+    - healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_sap_system_discovery.json
+  java-system:
+    bases:
+    - sap-system-java
+    - demo
+    action: java-system
+    regions:
+    - vmnwjava01:*
+    directories:
+    - sap-system-java
+  multi-tenant:
+    bases:
+    - multi-tenant
+    - demo
+    action: multi-tenant
+    regions:
+    - hanadb3:*
+    - vmnwhso01:*
+    - hanadb2:*
+    - vmnwhso02:*
+    - hanadb1:*
+    directories:
+    - multi-tenant
+  sap-system-detail-GRAY:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-system-detail-GRAY
+    revert: revert-sap-system-detail-GRAY
+    regions:
+    - vmnwdev04:sap_system_discovery
+    files:
+    - sap-system-details/1b0e9297-97dd-55d6-9874-8efde4d84c90_sap_system_discovery_GRAY.json
+  sap-system-detail-GREEN:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-system-detail-GREEN
+    revert: revert-sap-system-detail-GREEN
+    regions:
+    - vmnwdev04:sap_system_discovery
+    files:
+    - sap-system-details/1b0e9297-97dd-55d6-9874-8efde4d84c90_sap_system_discovery_GREEN.json
+  sap-system-detail-NEW:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-system-detail-NEW
+    revert: revert-sap-system-detail-NEW
+    regions:
+    - vmnwdev04:sap_system_discovery
+    files:
+    - sap-system-details/1b0e9297-97dd-55d6-9874-8efde4d84c90_sap_system_discovery_new.json
+  sap-system-detail-RED:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-system-detail-RED
+    revert: revert-sap-system-detail-RED
+    regions:
+    - vmnwdev04:sap_system_discovery
+    files:
+    - sap-system-details/1b0e9297-97dd-55d6-9874-8efde4d84c90_sap_system_discovery_RED.json
+  sap-system-detail-YELLOW:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-system-detail-YELLOW
+    revert: revert-sap-system-detail-YELLOW
+    regions:
+    - vmnwdev04:sap_system_discovery
+    files:
+    - sap-system-details/1b0e9297-97dd-55d6-9874-8efde4d84c90_sap_system_discovery_YELLOW.json
+  sap-systems-overview-DAA:
+    files:
+    - sap-systems-overview/2ace860d-38e9-55f4-b051-faf4336e71d6_sap_system_discovery_DAA.json
+    not_reproducible: 'no landscape holds a host of agent 2ace860d-38e9-55f4-b051-faf4336e71d6: a fake host needs the host payload of its agent, and the real agent would send it, so web would show a host that photofinish never registers'
+  sap-systems-overview-GRAY:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-GRAY
+    revert: revert-sap-systems-overview-GRAY
+    regions:
+    - vmnwdev02:sap_system_discovery
+    files:
+    - sap-systems-overview/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_sap_system_discovery_GRAY.json
+  sap-systems-overview-GREEN:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-GREEN
+    revert: revert-sap-systems-overview-GREEN
+    regions:
+    - vmnwdev01:sap_system_discovery
+    files:
+    - healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_sap_system_discovery.json
+  sap-systems-overview-HDD-10-absent:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-HDD-10-absent
+    revert: revert-sap-systems-overview-HDD-10-absent
+    regions:
+    - vmhdbdev01:host_discovery
+    - vmhdbdev01:sap_system_discovery
+    files:
+    - sap-systems-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery_absent.json
+  sap-systems-overview-HDD-10-present:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-HDD-10-present
+    revert: revert-sap-systems-overview-HDD-10-present
+    regions:
+    - vmhdbdev01:sap_system_discovery
+    files:
+    - healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery.json
+  sap-systems-overview-HDP-10-present:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-HDP-10-present
+    revert: revert-sap-systems-overview-HDP-10-present
+    regions:
+    - vmhdbprd01:sap_system_discovery
+    files:
+    - healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_sap_system_discovery.json
+  sap-systems-overview-NWD-00-absent:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-NWD-00-absent
+    revert: revert-sap-systems-overview-NWD-00-absent
+    regions:
+    - vmnwdev01:host_discovery
+    - vmnwdev01:sap_system_discovery
+    files:
+    - sap-systems-overview/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_sap_system_discovery_absent.json
+  sap-systems-overview-NWD-00-present:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-NWD-00-present
+    revert: revert-sap-systems-overview-NWD-00-present
+    regions:
+    - vmnwdev01:sap_system_discovery
+    files:
+    - healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_sap_system_discovery.json
+  sap-systems-overview-NWD-01-absent:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-NWD-01-absent
+    revert: revert-sap-systems-overview-NWD-01-absent
+    regions:
+    - vmnwdev03:sap_system_discovery
+    files:
+    - sap-systems-overview/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_sap_system_discovery_absent.json
+  sap-systems-overview-NWD-01-present:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-NWD-01-present
+    revert: revert-sap-systems-overview-NWD-01-present
+    regions:
+    - vmnwdev03:sap_system_discovery
+    files:
+    - healthy-27-node-SAP-cluster/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_sap_system_discovery.json
+  sap-systems-overview-RED:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-RED
+    revert: revert-sap-systems-overview-RED
+    regions:
+    - vmnwdev04:sap_system_discovery
+    files:
+    - sap-systems-overview/1b0e9297-97dd-55d6-9874-8efde4d84c90_sap_system_discovery_RED.json
+  sap-systems-overview-YELLOW:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-YELLOW
+    revert: revert-sap-systems-overview-YELLOW
+    regions:
+    - vmnwdev03:sap_system_discovery
+    files:
+    - sap-systems-overview/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_sap_system_discovery_YELLOW.json
+  sap-systems-overview-hana-RED:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-hana-RED
+    revert: revert-sap-systems-overview-hana-RED
+    regions:
+    - vmhdbdev01:sap_system_discovery
+    files:
+    - sap-systems-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery_RED.json
+  sap-systems-overview-moved:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-moved
+    revert: revert-sap-systems-overview-moved
+    regions:
+    - vmnwdev02:sap_system_discovery
+    files:
+    - sap-systems-overview/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_sap_system_discovery_MOVED.json
+  sap-systems-overview-not-moved:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-not-moved
+    revert: revert-sap-systems-overview-not-moved
+    regions:
+    - vmnwdev03:sap_system_discovery
+    files:
+    - sap-systems-overview/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_sap_system_discovery_NOT_MOVED.json
+  sap-systems-overview-revert-moved:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-revert-moved
+    revert: revert-sap-systems-overview-revert-moved
+    regions:
+    - vmnwdev01:sap_system_discovery
+    - vmnwdev02:sap_system_discovery
+    files:
+    - healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_sap_system_discovery.json
+    checks:
+    - healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_sap_system_discovery.json
+    notes:
+    - 'it reverts sap-systems-overview-moved, as its name says, so it replaces sap-systems-overview-moved where it applies: the agents send again every 10 s, and the payloads of sap-systems-overview-moved would stay'
+  sap-systems-overview-revert-not-moved:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sap-systems-overview-revert-not-moved
+    revert: revert-sap-systems-overview-revert-not-moved
+    regions:
+    - vmnwdev03:sap_system_discovery
+    files:
+    - healthy-27-node-SAP-cluster/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_sap_system_discovery.json
+    notes:
+    - 'it reverts sap-systems-overview-not-moved, as its name says, so it replaces sap-systems-overview-not-moved where it applies: the agents send again every 10 s, and the payloads of sap-systems-overview-not-moved would stay'
+  sapsystem-NWD-restore:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sapsystem-NWD-restore
+    revert: revert-sapsystem-NWD-restore
+    regions:
+    - cluster:netweaver_cluster_3
+    - vmnwdev01:cloud_discovery
+    - vmnwdev01:host_discovery
+    - vmnwdev01:sap_system_discovery
+    - vmnwdev01:subscription_discovery
+    - vmnwdev02:cloud_discovery
+    - vmnwdev02:host_discovery
+    - vmnwdev02:sap_system_discovery
+    - vmnwdev02:subscription_discovery
+    - vmnwdev03:cloud_discovery
+    - vmnwdev03:host_discovery
+    - vmnwdev03:sap_system_discovery
+    - vmnwdev03:subscription_discovery
+    - vmnwdev04:cloud_discovery
+    - vmnwdev04:host_discovery
+    - vmnwdev04:sap_system_discovery
+    - vmnwdev04:subscription_discovery
+    files:
+    - healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_cloud_discovery.json
+    - healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_ha_cluster_discovery.json
+    - healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_host_discovery.json
+    - healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_sap_system_discovery.json
+    - healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_subscription_discovery.json
+    - healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_cloud_discovery.json
+    - healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_ha_cluster_discovery.json
+    - healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_host_discovery.json
+    - healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_sap_system_discovery.json
+    - healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_subscription_discovery.json
+    - healthy-27-node-SAP-cluster/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_cloud_discovery.json
+    - healthy-27-node-SAP-cluster/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_host_discovery.json
+    - healthy-27-node-SAP-cluster/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_sap_system_discovery.json
+    - healthy-27-node-SAP-cluster/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_subscription_discovery.json
+    - healthy-27-node-SAP-cluster/1b0e9297-97dd-55d6-9874-8efde4d84c90_cloud_discovery.json
+    - healthy-27-node-SAP-cluster/1b0e9297-97dd-55d6-9874-8efde4d84c90_host_discovery.json
+    - healthy-27-node-SAP-cluster/1b0e9297-97dd-55d6-9874-8efde4d84c90_sap_system_discovery.json
+    - healthy-27-node-SAP-cluster/1b0e9297-97dd-55d6-9874-8efde4d84c90_subscription_discovery.json
+    notes:
+    - web 3.2.0 does not hold healthy-27-node-SAP-cluster/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_ha_cluster_discovery.json, which .photofinish.toml names, so the entry leaves it out
+    - web 3.2.0 does not hold healthy-27-node-SAP-cluster/1b0e9297-97dd-55d6-9874-8efde4d84c90_ha_cluster_discovery.json, which .photofinish.toml names, so the entry leaves it out
+  sapsystem-NWP-restore:
+    bases:
+    - healthy-27-node-SAP-cluster
+    - demo
+    action: sapsystem-NWP-restore
+    revert: revert-sapsystem-NWP-restore
+    regions:
+    - cluster:hana_cluster_3
+    - cluster:netweaver_cluster
+    - vmhdbprd01:host_discovery
+    - vmhdbprd01:sap_system_discovery
+    - vmhdbprd02:host_discovery
+    - vmhdbprd02:sap_system_discovery
+    - vmnwprd01:host_discovery
+    - vmnwprd01:sap_system_discovery
+    - vmnwprd02:host_discovery
+    - vmnwprd02:sap_system_discovery
+    - vmnwprd03:host_discovery
+    - vmnwprd03:sap_system_discovery
+    - vmnwprd04:host_discovery
+    - vmnwprd04:sap_system_discovery
+    files:
+    - healthy-27-node-SAP-cluster/116d49bd-85e1-5e59-b820-83f66db8800c_host_discovery.json
+    - healthy-27-node-SAP-cluster/116d49bd-85e1-5e59-b820-83f66db8800c_ha_cluster_discovery.json
+    - healthy-27-node-SAP-cluster/116d49bd-85e1-5e59-b820-83f66db8800c_sap_system_discovery.json
+    - healthy-27-node-SAP-cluster/4b30a6af-4b52-5bda-bccb-f2248a12c992_host_discovery.json
+    - healthy-27-node-SAP-cluster/4b30a6af-4b52-5bda-bccb-f2248a12c992_ha_cluster_discovery.json
+    - healthy-27-node-SAP-cluster/4b30a6af-4b52-5bda-bccb-f2248a12c992_sap_system_discovery.json
+    - healthy-27-node-SAP-cluster/a3297d85-5e8b-5ac5-b8a3-55eebc2b8d12_host_discovery.json
+    - healthy-27-node-SAP-cluster/a3297d85-5e8b-5ac5-b8a3-55eebc2b8d12_sap_system_discovery.json
+    - healthy-27-node-SAP-cluster/0fc07435-7ee2-54ca-b0de-fb27ffdc5deb_host_discovery.json
+    - healthy-27-node-SAP-cluster/0fc07435-7ee2-54ca-b0de-fb27ffdc5deb_sap_system_discovery.json
+    - healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_host_discovery.json
+    - healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_ha_cluster_discovery.json
+    - healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_sap_system_discovery.json
+    - healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_host_discovery.json
+    - healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery.json
+    - healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_sap_system_discovery.json
+  single-hana-single-app:
+    bases:
+    - single-hana-single-app
+    action: single-hana-single-app
+    regions:
+    - trento-hana01:*
+    - trento-vmnetweaver01:*
+    directories:
+    - single-hana-single-app

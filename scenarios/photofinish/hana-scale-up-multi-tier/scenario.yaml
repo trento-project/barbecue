@@ -1,0 +1,2487 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Imported by `barbecue import` from the photofinish fixture folder hana-scale-up-multi-tier.
+# Import it again rather than edit it by hand.
+#
+# Each host keeps the agent ID of its fixture (agent.force_id) and holds the inputs that agent
+# 3.2.0 reads. `barbecue roundtrip --fixture <folder>` compares the payloads of the real agent
+# with the fixtures.
+#
+# The identities are pinned: the scenario holds every value that the agent hashes into an ID
+# (agent.force_id and machine_id of each host, authkey_hex of each cluster, the landscape_id and
+# the profile of each SAP system). barbecue up, barbecue photofinish and collector specs keep
+# them, and ids.yaml maps each fixture ID to the ID that the fake hosts send and web shows, and
+# lists the differences that the round-trip expects. A spec on a Trento server gets identities
+# from its salt instead, unless it says identities: fixed.
+#
+# Not invertible, so ids.yaml maps them and the round-trip compares them through it:
+# - ha_cluster_discovery $.Id: the MD5 of /etc/corosync/authkey
+#  (internal/core/cluster/cluster.go). The nodes of one fixture cluster share one model cluster
+#  and one authkey, which holds the fixture Id as text (authkey_hex), so the fake cluster sends
+#  the MD5 of the fixture Id.
+# - sap_system_discovery $[*].Id of a database: the MD5 of the landscape id in nameserver.ini
+#  (internal/core/sapsystem/sapsystem.go getUniqueIDHana). The import writes the fixture Id as
+#  the landscape id, so the hosts of one database share one Id.
+# - sap_system_discovery $[*].Id of an application: the MD5 of the sappfpar output. sappfpar
+#  prints the eight profile values of DEFAULT.PFL; the Ids that it does not give are listed
+#  below.
+
+name: hana-scale-up-multi-tier
+hosts:
+- name: hana2
+  ip: 172.31.0.11
+  machine_id: 219bf05bc6a74de3bcf8852b42fc6a4f
+  sap_instances:
+  - '30'
+  agent:
+    force_id: 219bf05b-c6a7-4de3-bcf8-852b42fc6a4f
+    prometheus:
+      exporter_name: node_exporter
+      target: trento.home.com:9100
+  hardware:
+    cpus: 4
+    memory_mb: 15341
+    sockets: 2
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp6
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP6
+      VERSION: 15-SP6
+      VERSION_ID: '15.6'
+  network:
+    addresses:
+    - 192.168.244.128/24
+    - 192.168.244.130/24
+    hosts:
+    - ip: 192.168.244.128
+      names:
+      - hana2.home.com
+      - hana2
+  units:
+    pacemaker.service:
+      unit_file_state: disabled
+  cloud:
+    provider: vmware
+  subscription:
+    products:
+    - arch: x86_64
+      expires_at: 2026-07-30 07:00:16 UTC
+      identifier: SLES_SAP
+      starts_at: 2017-11-26 15:15:17 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.6'
+    - arch: x86_64
+      expires_at: 2026-07-30 07:00:16 UTC
+      identifier: sle-ha
+      starts_at: 2017-11-26 15:15:17 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-systems-management
+      status: Registered
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-python3
+      status: Registered
+      version: '15.6'
+  packages:
+    saptune:
+      version: 3.2.1
+  saptune:
+    status:
+      $schema: file:///usr/share/saptune/schemas/1.1/saptune_status.schema.json
+      argv: saptune --format json status
+      command: status
+      exit code: 4
+      messages:
+      - message: |
+          sysctl.go:85: Parameter 'fs.aio-max-nr' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(18446744073709551615).
+        priority: WARNING
+      - message: |
+          sysctl.go:85: Parameter 'vm.max_map_count' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(2147483647).
+        priority: WARNING
+      - message: |
+          ini.go:310: block device related section settings detected: Traversing all block devices can take a considerable amount of time.
+        priority: NOTICE
+      - message: |
+          sysctl.go:85: Parameter 'net.ipv4.tcp_max_syn_backlog' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(8192).
+        priority: WARNING
+      - message: |
+          sysctl.go:85: Parameter 'net.ipv4.tcp_slow_start_after_idle' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(0).
+        priority: WARNING
+      - message: |
+          sysctl.go:85: Parameter 'net.ipv4.tcp_window_scaling' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(1).
+        priority: WARNING
+      - message: |
+          sysctl.go:85: Parameter 'net.core.somaxconn' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(4096).
+        priority: WARNING
+      - message: |
+          sysctl.go:85: Parameter 'kernel.shmmni' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(32768).
+        priority: WARNING
+      pid: 489499
+      publish time: 2026-01-16 17:59:36.330
+      result:
+        Notes applied:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes applied by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Notes enabled:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes enabled additionally: []
+        Notes enabled by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Solution applied:
+        - Solution ID: HANA
+          applied partially: false
+        Solution enabled:
+        - HANA
+        configured version: '3'
+        orphaned Overrides: []
+        package version: 3.2.1
+        remember message: |2+
+
+          Regarding the tuning state of the system please use 'saptune note verify' for detailed information.
+          The systemd system state is NOT ok.
+          Please call 'saptune check' to get guidance to resolve the issues!
+
+        services:
+          sapconf: []
+          saptune:
+          - enabled
+          - active
+          tuned: []
+        staging:
+          Notes staged: []
+          Solutions staged: []
+          staging enabled: false
+        systemd system state: degraded
+        tuning state: not compliant
+        virtualization: vmware
+  sap:
+    systems:
+    - sid: TG5
+      profile:
+        HDB_LINKED_BINARIES: yes
+        HDB_SHARED_BINARIES: yes
+        SAPGLOBALHOST: hana2
+        SAPSYSTEMNAME: TG5
+        hdbConfigType: DEFAULT
+        ssl/ciphersuites: 545:PFS:HIGH::EC_X25519:EC_P256:EC_HIGH
+        ssl/client_ciphersuites: 150:PFS:HIGH::EC_X25519:EC_P256:EC_HIGH
+      landscape_id: 4a83c55d23de12aef4ba55c77ba61b64
+      databases:
+      - Active: yes
+        Container: ''
+        Database: TG5
+        Group: ''
+        GroupId: ''
+        Host: hana2
+        SqlPort: '33015'
+        User: ''
+        UserId: ''
+      instances:
+      - name: HDB30
+        properties:
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://hana2:53013/sapparamEN.html
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,ABAPSetServerInactive,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: DBServices
+          propertytype: Attribute
+          value: YES
+        - property: HANA Roles
+          propertytype: Attribute
+          value: worker
+        - property: StartPriority
+          propertytype: Attribute
+          value: '0.3'
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '30'
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: TG5
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: hana2
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: HDB30
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,ABAPSetServerInactive,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        processes:
+        - name: hdbdaemon
+          description: HDB Daemon
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:08:04
+          pid: 31474
+          starttime: 2026 01 27 17:09:41
+          textstatus: Running
+        - name: hdbcompileserver
+          description: HDB Compileserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:07:54
+          pid: 31875
+          starttime: 2026 01 27 17:09:51
+          textstatus: Running
+        - name: hdbindexserver
+          description: HDB Indexserver-TG5
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:07:54
+          pid: 31917
+          starttime: 2026 01 27 17:09:51
+          textstatus: Running
+        - name: hdbnameserver
+          description: HDB Nameserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:08:03
+          pid: 31499
+          starttime: 2026 01 27 17:09:42
+          textstatus: Running
+        - name: hdbpreprocessor
+          description: HDB Preprocessor
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:07:54
+          pid: 31878
+          starttime: 2026 01 27 17:09:51
+          textstatus: Running
+        - name: hdbwebdispatcher
+          description: HDB Web Dispatcher
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:07:42
+          pid: 32347
+          starttime: 2026 01 27 17:10:03
+          textstatus: Running
+        - name: hdbxsengine
+          description: HDB XSEngine-TG5
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:07:54
+          pid: 31920
+          starttime: 2026 01 27 17:09:51
+          textstatus: Running
+        system_instances:
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: HDB|HDB_WORKER
+          hostname: hana2
+          httpPort: 53013
+          httpsPort: 53014
+          instanceNr: 30
+          startPriority: '0.3'
+        system_replication:
+          local_site_id: '2'
+          overall_in_sync_status: SYSTEM_IN_SYNC
+          overall_replication_status: ACTIVE
+          service/hana2/33001/CREATION_TIME:
+          - 2026-01-27 17:09:51.064787
+          - 2026-01-27 17:09:51.065436
+          service/hana2/33001/DATABASE:
+          - SYSTEMDB
+          - SYSTEMDB
+          service/hana2/33001/FULL_SYNC:
+          - DISABLED
+          - DISABLED
+          service/hana2/33001/HOST:
+          - hana2
+          - hana2
+          service/hana2/33001/LAST_LOG_POSITION:
+          - '68150592'
+          - '68150592'
+          service/hana2/33001/LAST_LOG_POSITION_TIME:
+          - 2026-01-27 17:17:27.109302
+          - 2026-01-27 17:17:27.109302
+          service/hana2/33001/LAST_RESET_TIME:
+          - 2026-01-27 17:09:51.064787
+          - 2026-01-27 17:09:51.065436
+          service/hana2/33001/LAST_SAVEPOINT_LOG_POSITION:
+          - '68150466'
+          - '68150466'
+          service/hana2/33001/LAST_SAVEPOINT_START_TIME:
+          - 2026-01-27 17:17:14.513107
+          - 2026-01-27 17:17:14.513107
+          service/hana2/33001/LAST_SAVEPOINT_VERSION:
+          - '1133'
+          - '1133'
+          service/hana2/33001/OPERATION_MODE:
+          - logreplay
+          - logreplay
+          service/hana2/33001/PORT:
+          - '33001'
+          - '33001'
+          service/hana2/33001/REPLAYED_LOG_POSITION:
+          - '68150592'
+          - '68150592'
+          service/hana2/33001/REPLAYED_LOG_POSITION_TIME:
+          - 2026-01-27 17:17:27.109302
+          - 2026-01-27 17:17:27.109302
+          service/hana2/33001/REPLICATION_MODE:
+          - ASYNC
+          - SYNC
+          service/hana2/33001/REPLICATION_STATUS:
+          - ACTIVE
+          - ACTIVE
+          service/hana2/33001/REPLICATION_STATUS_DETAILS:
+          - ''
+          - ''
+          service/hana2/33001/RESET_COUNT:
+          - '0'
+          - '0'
+          service/hana2/33001/SECONDARY_ACTIVE_STATUS:
+          - YES
+          - YES
+          service/hana2/33001/SECONDARY_CONNECT_TIME:
+          - 2026-01-27 17:12:09.271065
+          - 2026-01-27 17:10:37.382406
+          service/hana2/33001/SECONDARY_FAILOVER_COUNT:
+          - '0'
+          - '0'
+          service/hana2/33001/SECONDARY_FULLY_SYNCED:
+          - 'True'
+          - 'True'
+          service/hana2/33001/SECONDARY_HOST:
+          - hana3
+          - hana1
+          service/hana2/33001/SECONDARY_PORT:
+          - '33001'
+          - '33001'
+          service/hana2/33001/SECONDARY_RECONNECT_COUNT:
+          - '0'
+          - '0'
+          service/hana2/33001/SECONDARY_SITE_ID:
+          - '3'
+          - '1'
+          service/hana2/33001/SECONDARY_SITE_NAME:
+          - SITEC
+          - SITEA
+          service/hana2/33001/SERVICE_NAME:
+          - nameserver
+          - nameserver
+          service/hana2/33001/SHIPPED_DELTA_REPLICA_COUNT:
+          - '0'
+          - '0'
+          service/hana2/33001/SHIPPED_DELTA_REPLICA_DURATION:
+          - '0'
+          - '0'
+          service/hana2/33001/SHIPPED_DELTA_REPLICA_SIZE:
+          - '0'
+          - '0'
+          service/hana2/33001/SHIPPED_FULL_REPLICA_COUNT:
+          - '0'
+          - '0'
+          service/hana2/33001/SHIPPED_FULL_REPLICA_DURATION:
+          - '0'
+          - '0'
+          service/hana2/33001/SHIPPED_FULL_REPLICA_SIZE:
+          - '0'
+          - '0'
+          service/hana2/33001/SHIPPED_LAST_DELTA_REPLICA_END_TIME:
+          - '-'
+          - '-'
+          service/hana2/33001/SHIPPED_LAST_DELTA_REPLICA_SIZE:
+          - '0'
+          - '0'
+          service/hana2/33001/SHIPPED_LAST_DELTA_REPLICA_START_TIME:
+          - '-'
+          - '-'
+          service/hana2/33001/SHIPPED_LAST_FULL_REPLICA_END_TIME:
+          - '-'
+          - '-'
+          service/hana2/33001/SHIPPED_LAST_FULL_REPLICA_SIZE:
+          - '0'
+          - '0'
+          service/hana2/33001/SHIPPED_LAST_FULL_REPLICA_START_TIME:
+          - '-'
+          - '-'
+          service/hana2/33001/SHIPPED_LOG_BUFFERS_COUNT:
+          - '150'
+          - '162'
+          service/hana2/33001/SHIPPED_LOG_BUFFERS_DURATION:
+          - '28312'
+          - '282694'
+          service/hana2/33001/SHIPPED_LOG_BUFFERS_SIZE:
+          - '471040'
+          - '724992'
+          service/hana2/33001/SHIPPED_LOG_POSITION:
+          - '68150592'
+          - '68150592'
+          service/hana2/33001/SHIPPED_LOG_POSITION_TIME:
+          - 2026-01-27 17:17:27.109302
+          - 2026-01-27 17:17:27.109302
+          service/hana2/33001/SHIPPED_SAVEPOINT_LOG_POSITION:
+          - '0'
+          - '0'
+          service/hana2/33001/SHIPPED_SAVEPOINT_START_TIME:
+          - '-'
+          - '-'
+          service/hana2/33001/SHIPPED_SAVEPOINT_VERSION:
+          - '0'
+          - '0'
+          service/hana2/33001/SITE_ID:
+          - '2'
+          - '2'
+          service/hana2/33001/SITE_NAME:
+          - SITEB
+          - SITEB
+          service/hana2/33001/VOLUME_ID:
+          - '1'
+          - '1'
+          service/hana2/33003/CREATION_TIME:
+          - 2026-01-27 17:09:59.749423
+          - 2026-01-27 17:09:59.749795
+          service/hana2/33003/DATABASE:
+          - TG5
+          - TG5
+          service/hana2/33003/FULL_SYNC:
+          - DISABLED
+          - DISABLED
+          service/hana2/33003/HOST:
+          - hana2
+          - hana2
+          service/hana2/33003/LAST_LOG_POSITION:
+          - '30888128'
+          - '30888128'
+          service/hana2/33003/LAST_LOG_POSITION_TIME:
+          - 2026-01-27 17:17:38.743779
+          - 2026-01-27 17:17:38.743779
+          service/hana2/33003/LAST_RESET_TIME:
+          - 2026-01-27 17:09:59.749423
+          - 2026-01-27 17:09:59.749795
+          service/hana2/33003/LAST_SAVEPOINT_LOG_POSITION:
+          - '30864898'
+          - '30864898'
+          service/hana2/33003/LAST_SAVEPOINT_START_TIME:
+          - 2026-01-27 17:12:48.550187
+          - 2026-01-27 17:12:48.550187
+          service/hana2/33003/LAST_SAVEPOINT_VERSION:
+          - '1124'
+          - '1124'
+          service/hana2/33003/OPERATION_MODE:
+          - logreplay
+          - logreplay
+          service/hana2/33003/PORT:
+          - '33003'
+          - '33003'
+          service/hana2/33003/REPLAYED_LOG_POSITION:
+          - '30888128'
+          - '30888128'
+          service/hana2/33003/REPLAYED_LOG_POSITION_TIME:
+          - 2026-01-27 17:17:38.743779
+          - 2026-01-27 17:17:38.743779
+          service/hana2/33003/REPLICATION_MODE:
+          - ASYNC
+          - SYNC
+          service/hana2/33003/REPLICATION_STATUS:
+          - ACTIVE
+          - ACTIVE
+          service/hana2/33003/REPLICATION_STATUS_DETAILS:
+          - ''
+          - ''
+          service/hana2/33003/RESET_COUNT:
+          - '0'
+          - '0'
+          service/hana2/33003/SECONDARY_ACTIVE_STATUS:
+          - YES
+          - YES
+          service/hana2/33003/SECONDARY_CONNECT_TIME:
+          - 2026-01-27 17:12:33.962586
+          - 2026-01-27 17:11:00.633850
+          service/hana2/33003/SECONDARY_FAILOVER_COUNT:
+          - '0'
+          - '0'
+          service/hana2/33003/SECONDARY_FULLY_SYNCED:
+          - 'True'
+          - 'True'
+          service/hana2/33003/SECONDARY_HOST:
+          - hana3
+          - hana1
+          service/hana2/33003/SECONDARY_PORT:
+          - '33003'
+          - '33003'
+          service/hana2/33003/SECONDARY_RECONNECT_COUNT:
+          - '0'
+          - '0'
+          service/hana2/33003/SECONDARY_SITE_ID:
+          - '3'
+          - '1'
+          service/hana2/33003/SECONDARY_SITE_NAME:
+          - SITEC
+          - SITEA
+          service/hana2/33003/SERVICE_NAME:
+          - indexserver
+          - indexserver
+          service/hana2/33003/SHIPPED_DELTA_REPLICA_COUNT:
+          - '0'
+          - '0'
+          service/hana2/33003/SHIPPED_DELTA_REPLICA_DURATION:
+          - '0'
+          - '0'
+          service/hana2/33003/SHIPPED_DELTA_REPLICA_SIZE:
+          - '0'
+          - '0'
+          service/hana2/33003/SHIPPED_FULL_REPLICA_COUNT:
+          - '0'
+          - '0'
+          service/hana2/33003/SHIPPED_FULL_REPLICA_DURATION:
+          - '0'
+          - '0'
+          service/hana2/33003/SHIPPED_FULL_REPLICA_SIZE:
+          - '0'
+          - '0'
+          service/hana2/33003/SHIPPED_LAST_DELTA_REPLICA_END_TIME:
+          - '-'
+          - '-'
+          service/hana2/33003/SHIPPED_LAST_DELTA_REPLICA_SIZE:
+          - '0'
+          - '0'
+          service/hana2/33003/SHIPPED_LAST_DELTA_REPLICA_START_TIME:
+          - '-'
+          - '-'
+          service/hana2/33003/SHIPPED_LAST_FULL_REPLICA_END_TIME:
+          - '-'
+          - '-'
+          service/hana2/33003/SHIPPED_LAST_FULL_REPLICA_SIZE:
+          - '0'
+          - '0'
+          service/hana2/33003/SHIPPED_LAST_FULL_REPLICA_START_TIME:
+          - '-'
+          - '-'
+          service/hana2/33003/SHIPPED_LOG_BUFFERS_COUNT:
+          - '439'
+          - '456'
+          service/hana2/33003/SHIPPED_LOG_BUFFERS_DURATION:
+          - '95422'
+          - '822066'
+          service/hana2/33003/SHIPPED_LOG_BUFFERS_SIZE:
+          - '1511424'
+          - '2002944'
+          service/hana2/33003/SHIPPED_LOG_POSITION:
+          - '30888128'
+          - '30888128'
+          service/hana2/33003/SHIPPED_LOG_POSITION_TIME:
+          - 2026-01-27 17:17:38.743779
+          - 2026-01-27 17:17:38.743779
+          service/hana2/33003/SHIPPED_SAVEPOINT_LOG_POSITION:
+          - '0'
+          - '0'
+          service/hana2/33003/SHIPPED_SAVEPOINT_START_TIME:
+          - '-'
+          - '-'
+          service/hana2/33003/SHIPPED_SAVEPOINT_VERSION:
+          - '0'
+          - '0'
+          service/hana2/33003/SITE_ID:
+          - '2'
+          - '2'
+          service/hana2/33003/SITE_NAME:
+          - SITEB
+          - SITEB
+          service/hana2/33003/VOLUME_ID:
+          - '3'
+          - '3'
+          service/hana2/33007/CREATION_TIME:
+          - 2026-01-27 17:10:03.053547
+          - 2026-01-27 17:10:03.055341
+          service/hana2/33007/DATABASE:
+          - TG5
+          - TG5
+          service/hana2/33007/FULL_SYNC:
+          - DISABLED
+          - DISABLED
+          service/hana2/33007/HOST:
+          - hana2
+          - hana2
+          service/hana2/33007/LAST_LOG_POSITION:
+          - '3692416'
+          - '3692416'
+          service/hana2/33007/LAST_LOG_POSITION_TIME:
+          - 2026-01-27 17:17:28.738535
+          - 2026-01-27 17:17:28.738535
+          service/hana2/33007/LAST_RESET_TIME:
+          - 2026-01-27 17:10:03.053547
+          - 2026-01-27 17:10:03.055341
+          service/hana2/33007/LAST_SAVEPOINT_LOG_POSITION:
+          - '3688643'
+          - '3688643'
+          service/hana2/33007/LAST_SAVEPOINT_START_TIME:
+          - 2026-01-27 17:12:48.549410
+          - 2026-01-27 17:12:48.549410
+          service/hana2/33007/LAST_SAVEPOINT_VERSION:
+          - '1077'
+          - '1077'
+          service/hana2/33007/OPERATION_MODE:
+          - logreplay
+          - logreplay
+          service/hana2/33007/PORT:
+          - '33007'
+          - '33007'
+          service/hana2/33007/REPLAYED_LOG_POSITION:
+          - '3692357'
+          - '3692357'
+          service/hana2/33007/REPLAYED_LOG_POSITION_TIME:
+          - 2026-01-27 17:17:28.738535
+          - 2026-01-27 17:17:28.738535
+          service/hana2/33007/REPLICATION_MODE:
+          - ASYNC
+          - SYNC
+          service/hana2/33007/REPLICATION_STATUS:
+          - ACTIVE
+          - ACTIVE
+          service/hana2/33007/REPLICATION_STATUS_DETAILS:
+          - ''
+          - ''
+          service/hana2/33007/RESET_COUNT:
+          - '0'
+          - '0'
+          service/hana2/33007/SECONDARY_ACTIVE_STATUS:
+          - YES
+          - YES
+          service/hana2/33007/SECONDARY_CONNECT_TIME:
+          - 2026-01-27 17:12:33.902281
+          - 2026-01-27 17:11:00.972418
+          service/hana2/33007/SECONDARY_FAILOVER_COUNT:
+          - '0'
+          - '0'
+          service/hana2/33007/SECONDARY_FULLY_SYNCED:
+          - 'True'
+          - 'True'
+          service/hana2/33007/SECONDARY_HOST:
+          - hana3
+          - hana1
+          service/hana2/33007/SECONDARY_PORT:
+          - '33007'
+          - '33007'
+          service/hana2/33007/SECONDARY_RECONNECT_COUNT:
+          - '0'
+          - '0'
+          service/hana2/33007/SECONDARY_SITE_ID:
+          - '3'
+          - '1'
+          service/hana2/33007/SECONDARY_SITE_NAME:
+          - SITEC
+          - SITEA
+          service/hana2/33007/SERVICE_NAME:
+          - xsengine
+          - xsengine
+          service/hana2/33007/SHIPPED_DELTA_REPLICA_COUNT:
+          - '0'
+          - '0'
+          service/hana2/33007/SHIPPED_DELTA_REPLICA_DURATION:
+          - '0'
+          - '0'
+          service/hana2/33007/SHIPPED_DELTA_REPLICA_SIZE:
+          - '0'
+          - '0'
+          service/hana2/33007/SHIPPED_FULL_REPLICA_COUNT:
+          - '0'
+          - '0'
+          service/hana2/33007/SHIPPED_FULL_REPLICA_DURATION:
+          - '0'
+          - '0'
+          service/hana2/33007/SHIPPED_FULL_REPLICA_SIZE:
+          - '0'
+          - '0'
+          service/hana2/33007/SHIPPED_LAST_DELTA_REPLICA_END_TIME:
+          - '-'
+          - '-'
+          service/hana2/33007/SHIPPED_LAST_DELTA_REPLICA_SIZE:
+          - '0'
+          - '0'
+          service/hana2/33007/SHIPPED_LAST_DELTA_REPLICA_START_TIME:
+          - '-'
+          - '-'
+          service/hana2/33007/SHIPPED_LAST_FULL_REPLICA_END_TIME:
+          - '-'
+          - '-'
+          service/hana2/33007/SHIPPED_LAST_FULL_REPLICA_SIZE:
+          - '0'
+          - '0'
+          service/hana2/33007/SHIPPED_LAST_FULL_REPLICA_START_TIME:
+          - '-'
+          - '-'
+          service/hana2/33007/SHIPPED_LOG_BUFFERS_COUNT:
+          - '114'
+          - '86'
+          service/hana2/33007/SHIPPED_LOG_BUFFERS_DURATION:
+          - '14845'
+          - '174791'
+          service/hana2/33007/SHIPPED_LOG_BUFFERS_SIZE:
+          - '262144'
+          - '352256'
+          service/hana2/33007/SHIPPED_LOG_POSITION:
+          - '3692416'
+          - '3692416'
+          service/hana2/33007/SHIPPED_LOG_POSITION_TIME:
+          - 2026-01-27 17:17:28.738535
+          - 2026-01-27 17:17:28.738535
+          service/hana2/33007/SHIPPED_SAVEPOINT_LOG_POSITION:
+          - '0'
+          - '0'
+          service/hana2/33007/SHIPPED_SAVEPOINT_START_TIME:
+          - '-'
+          - '-'
+          service/hana2/33007/SHIPPED_SAVEPOINT_VERSION:
+          - '0'
+          - '0'
+          service/hana2/33007/SITE_ID:
+          - '2'
+          - '2'
+          service/hana2/33007/SITE_NAME:
+          - SITEB
+          - SITEB
+          service/hana2/33007/VOLUME_ID:
+          - '2'
+          - '2'
+          site/1/REPLICATION_MODE: SYNC
+          site/1/REPLICATION_STATUS: ACTIVE
+          site/1/SECONDARY_FULLY_SYNCED: 'True'
+          site/1/SITE_NAME: SITEA
+          site/1/SOURCE_SITE_ID: '2'
+          site/2/REPLICATION_MODE: PRIMARY
+          site/2/SITE_NAME: SITEB
+          site/3/REPLICATION_MODE: ASYNC
+          site/3/REPLICATION_STATUS: ACTIVE
+          site/3/SECONDARY_FULLY_SYNCED: 'True'
+          site/3/SITE_NAME: SITEC
+          site/3/SOURCE_SITE_ID: '2'
+        host_configuration:
+          failoverActualGroup: default
+          failoverConfigGroup: default
+          failoverStatus: ''
+          host: hana2
+          hostActive: yes
+          hostActualRoles: worker
+          hostConfigRoles: worker
+          hostStatus: ok
+          indexServerActualRole: master
+          indexServerConfigRole: worker
+          nameServerActualRole: master
+          nameServerConfigRole: master 1
+          removeStatus: ''
+          storageActualPartition: '1'
+          storageConfigPartition: '1'
+          storagePartition: '1'
+          workerActualGroups: default
+          workerConfigGroups: default
+        sr_state:
+          hasConsumers: 'true'
+          hintBasedRoutingSite: ''
+          isConsumer: 'false'
+          isPrimarySuspended: 'false'
+          isSource: 'true'
+          isTakeoverActive: 'false'
+          mapping/hana2:
+          - SITEC/hana3
+          - SITEB/hana2
+          - SITEA/hana1
+          mode: primary
+          online: 'true'
+          operation_mode: primary
+          siteMapping/SITEB:
+          - SITEC
+          - SITEA
+          siteOperationMode/SITEA: logreplay
+          siteOperationMode/SITEB: primary
+          siteOperationMode/SITEC: logreplay
+          siteReplicationMode/SITEA: sync
+          siteReplicationMode/SITEB: primary
+          siteReplicationMode/SITEC: async
+          siteTier/SITEA: '2'
+          siteTier/SITEB: '1'
+          siteTier/SITEC: '2'
+          site_id: '2'
+          site_name: SITEB
+    sapservices:
+    - LD_LIBRARY_PATH=/usr/sap/TG5/HDB30/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/TG5/HDB30/exe/sapstartsrv pf=/usr/sap/TG5/SYS/profile/TG5_HDB30_hana2 -D -u tg5adm
+- name: hana1
+  ip: 172.31.0.12
+  machine_id: 2b64f956a49c4652ae033c24b570eb17
+  sap_instances:
+  - '30'
+  agent:
+    force_id: 2b64f956-a49c-4652-ae03-3c24b570eb17
+    prometheus:
+      exporter_name: node_exporter
+      target: trento.home.com:9100
+  hardware:
+    cpus: 4
+    memory_mb: 15341
+    sockets: 2
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp6
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP6
+      VERSION: 15-SP6
+      VERSION_ID: '15.6'
+  network:
+    addresses:
+    - 192.168.244.129/24
+    hosts:
+    - ip: 192.168.244.129
+      names:
+      - hana1.home.com
+      - hana1
+  units:
+    pacemaker.service:
+      unit_file_state: disabled
+  cloud:
+    provider: vmware
+  subscription:
+    products:
+    - arch: x86_64
+      expires_at: 2026-07-30 07:00:16 UTC
+      identifier: SLES_SAP
+      starts_at: 2017-11-26 15:15:17 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.6'
+    - arch: x86_64
+      expires_at: 2026-07-30 07:00:16 UTC
+      identifier: sle-ha
+      starts_at: 2017-11-26 15:15:17 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-systems-management
+      status: Registered
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-python3
+      status: Registered
+      version: '15.6'
+  packages:
+    saptune:
+      version: 3.2.1
+  saptune:
+    status:
+      $schema: file:///usr/share/saptune/schemas/1.1/saptune_status.schema.json
+      argv: saptune --format json status
+      command: status
+      exit code: 4
+      messages:
+      - message: |
+          sysctl.go:85: Parameter 'fs.aio-max-nr' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(18446744073709551615).
+        priority: WARNING
+      - message: |
+          sysctl.go:85: Parameter 'vm.max_map_count' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(2147483647).
+        priority: WARNING
+      - message: |
+          ini.go:310: block device related section settings detected: Traversing all block devices can take a considerable amount of time.
+        priority: NOTICE
+      - message: |
+          sysctl.go:85: Parameter 'net.ipv4.tcp_max_syn_backlog' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(8192).
+        priority: WARNING
+      - message: |
+          sysctl.go:85: Parameter 'net.ipv4.tcp_slow_start_after_idle' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(0).
+        priority: WARNING
+      - message: |
+          sysctl.go:85: Parameter 'net.ipv4.tcp_window_scaling' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(1).
+        priority: WARNING
+      - message: |
+          sysctl.go:85: Parameter 'net.core.somaxconn' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(4096).
+        priority: WARNING
+      - message: |
+          sysctl.go:85: Parameter 'kernel.shmmni' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(32768).
+        priority: WARNING
+      pid: 443073
+      publish time: 2026-01-16 17:59:33.166
+      result:
+        Notes applied:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes applied by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Notes enabled:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes enabled additionally: []
+        Notes enabled by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Solution applied:
+        - Solution ID: HANA
+          applied partially: false
+        Solution enabled:
+        - HANA
+        configured version: '3'
+        orphaned Overrides: []
+        package version: 3.2.1
+        remember message: |2+
+
+          Regarding the tuning state of the system please use 'saptune note verify' for detailed information.
+          The systemd system state is NOT ok.
+          Please call 'saptune check' to get guidance to resolve the issues!
+
+        services:
+          sapconf: []
+          saptune:
+          - enabled
+          - active
+          tuned: []
+        staging:
+          Notes staged: []
+          Solutions staged: []
+          staging enabled: false
+        systemd system state: degraded
+        tuning state: not compliant
+        virtualization: vmware
+  sap:
+    systems:
+    - sid: TG5
+      profile:
+        HDB_LINKED_BINARIES: yes
+        HDB_SHARED_BINARIES: yes
+        SAPGLOBALHOST: hana1
+        SAPSYSTEMNAME: TG5
+        hdbConfigType: DEFAULT
+        ssl/ciphersuites: 545:PFS:HIGH::EC_X25519:EC_P256:EC_HIGH
+        ssl/client_ciphersuites: 150:PFS:HIGH::EC_X25519:EC_P256:EC_HIGH
+      landscape_id: 4a83c55d23de12aef4ba55c77ba61b64
+      databases:
+      - Active: yes
+        Container: ''
+        Database: TG5
+        Group: ''
+        GroupId: ''
+        Host: hana1
+        SqlPort: '33015'
+        User: ''
+        UserId: ''
+      instances:
+      - name: HDB30
+        properties:
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://hana1:53013/sapparamEN.html
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,ABAPSetServerInactive,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: DBServices
+          propertytype: Attribute
+          value: YES
+        - property: HANA Roles
+          propertytype: Attribute
+          value: worker
+        - property: StartPriority
+          propertytype: Attribute
+          value: '0.3'
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '30'
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: TG5
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: hana1
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: HDB30
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,ABAPSetServerInactive,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        processes:
+        - name: hdbdaemon
+          description: HDB Daemon
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:07:20
+          pid: 11082
+          starttime: 2026 01 27 17:10:21
+          textstatus: Running
+        - name: hdbcompileserver
+          description: HDB Compileserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:07:04
+          pid: 11174
+          starttime: 2026 01 27 17:10:37
+          textstatus: Running
+        - name: hdbindexserver
+          description: HDB Indexserver-TG5
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:07:03
+          pid: 11258
+          starttime: 2026 01 27 17:10:38
+          textstatus: Running
+        - name: hdbnameserver
+          description: HDB Nameserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:07:19
+          pid: 11107
+          starttime: 2026 01 27 17:10:22
+          textstatus: Running
+        - name: hdbpreprocessor
+          description: HDB Preprocessor
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:07:04
+          pid: 11177
+          starttime: 2026 01 27 17:10:37
+          textstatus: Running
+        - name: hdbwebdispatcher
+          description: HDB Web Dispatcher
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:06:33
+          pid: 12137
+          starttime: 2026 01 27 17:11:08
+          textstatus: Running
+        - name: hdbxsengine
+          description: HDB XSEngine-TG5
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:07:03
+          pid: 11261
+          starttime: 2026 01 27 17:10:38
+          textstatus: Running
+        system_instances:
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: HDB|HDB_WORKER
+          hostname: hana1
+          httpPort: 53013
+          httpsPort: 53014
+          instanceNr: 30
+          startPriority: '0.3'
+        system_replication:
+          local_site_id: '1'
+          site/1/PRIMARY_MASTERS: hana2
+          site/1/REPLICATION_MODE: SYNC
+          site/1/SITE_NAME: SITEA
+          site/1/SOURCE_SITE_ID: '2'
+        host_configuration:
+          failoverActualGroup: default
+          failoverConfigGroup: default
+          failoverStatus: ''
+          host: hana1
+          hostActive: yes
+          hostActualRoles: worker
+          hostConfigRoles: worker
+          hostStatus: ok
+          indexServerActualRole: master
+          indexServerConfigRole: worker
+          nameServerActualRole: master
+          nameServerConfigRole: master 1
+          removeStatus: ''
+          storageActualPartition: '1'
+          storageConfigPartition: '1'
+          storagePartition: '1'
+          workerActualGroups: default
+          workerConfigGroups: default
+        sr_state:
+          active_primary_site: '2'
+          hasConsumers: 'false'
+          hintBasedRoutingSite: ''
+          isConsumer: 'true'
+          isPrimarySuspended: 'false'
+          isSource: 'false'
+          isTakeoverActive: 'false'
+          isTimetravelEnabled: 'false'
+          mapping/hana1:
+          - SITEC/hana3
+          - SITEB/hana2
+          - SITEA/hana1
+          mode: sync
+          online: 'true'
+          operation_mode: logreplay
+          primary_masters: hana2
+          replayMode: auto
+          siteMapping/SITEB:
+          - SITEC
+          - SITEA
+          siteOperationMode/SITEA: logreplay
+          siteOperationMode/SITEB: primary
+          siteOperationMode/SITEC: logreplay
+          siteReplicationMode/SITEA: sync
+          siteReplicationMode/SITEB: primary
+          siteReplicationMode/SITEC: async
+          siteTier/SITEA: '2'
+          siteTier/SITEB: '1'
+          siteTier/SITEC: '2'
+          site_id: '1'
+          site_name: SITEA
+    sapservices:
+    - LD_LIBRARY_PATH=/usr/sap/TG5/HDB30/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/TG5/HDB30/exe/sapstartsrv pf=/usr/sap/TG5/SYS/profile/TG5_HDB30_hana1 -D -u tg5adm
+- name: hana3
+  ip: 172.31.0.13
+  machine_id: 42f15836de3e4bda936f1af85f683c08
+  sap_instances:
+  - '30'
+  agent:
+    force_id: 42f15836-de3e-4bda-936f-1af85f683c08
+    prometheus:
+      exporter_name: node_exporter
+      target: trento.home.com:9100
+  hardware:
+    cpus: 4
+    memory_mb: 15341
+    sockets: 2
+  os:
+    release:
+      CPE_NAME: cpe:/o:suse:sles:15:sp6
+      ID: sles
+      ID_LIKE: suse
+      NAME: SLES
+      PRETTY_NAME: SUSE Linux Enterprise Server 15 SP6
+      VERSION: 15-SP6
+      VERSION_ID: '15.6'
+  network:
+    addresses:
+    - 192.168.244.135/24
+    hosts:
+    - ip: 192.168.244.135
+      names:
+      - hana3.home.com
+      - hana3
+  units: {}
+  cloud:
+    provider: vmware
+  subscription:
+    products:
+    - arch: x86_64
+      expires_at: 2026-07-30 07:00:16 UTC
+      identifier: SLES_SAP
+      starts_at: 2017-11-26 15:15:17 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-basesystem
+      status: Registered
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-server-applications
+      status: Registered
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-desktop-applications
+      status: Registered
+      version: '15.6'
+    - arch: x86_64
+      expires_at: 2026-07-30 07:00:16 UTC
+      identifier: sle-ha
+      starts_at: 2017-11-26 15:15:17 UTC
+      status: Registered
+      subscription_status: ACTIVE
+      type: internal
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-sap-applications
+      status: Registered
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-python3
+      status: Registered
+      version: '15.6'
+    - arch: x86_64
+      identifier: sle-module-systems-management
+      status: Registered
+      version: '15.6'
+  packages:
+    saptune:
+      version: 3.2.1
+  saptune:
+    status:
+      $schema: file:///usr/share/saptune/schemas/1.1/saptune_status.schema.json
+      argv: saptune --format json status
+      command: status
+      exit code: 0
+      messages:
+      - message: |
+          sysctl.go:85: Parameter 'fs.aio-max-nr' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(18446744073709551615).
+        priority: WARNING
+      - message: |
+          sysctl.go:85: Parameter 'vm.max_map_count' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(2147483647).
+        priority: WARNING
+      - message: |
+          ini.go:310: block device related section settings detected: Traversing all block devices can take a considerable amount of time.
+        priority: NOTICE
+      - message: |
+          sysctl.go:85: Parameter 'net.ipv4.tcp_max_syn_backlog' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(8192).
+        priority: WARNING
+      - message: |
+          sysctl.go:85: Parameter 'net.ipv4.tcp_slow_start_after_idle' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(0).
+        priority: WARNING
+      - message: |
+          sysctl.go:85: Parameter 'net.ipv4.tcp_window_scaling' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(1).
+        priority: WARNING
+      - message: |
+          sysctl.go:85: Parameter 'net.core.somaxconn' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(4096).
+        priority: WARNING
+      - message: |
+          sysctl.go:85: Parameter 'kernel.shmmni' additional defined in the following sysctl config file /usr/lib/sysctl.d/99-sysctl.conf(32768).
+        priority: WARNING
+      pid: 214212
+      publish time: 2026-01-16 17:59:37.681
+      result:
+        Notes applied:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes applied by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Notes enabled:
+        - '941735'
+        - '1771258'
+        - '1868829'
+        - '1980196'
+        - '2578899'
+        - '2684254'
+        - '2382421'
+        - '2534844'
+        - '2993054'
+        - '1656250'
+        Notes enabled additionally: []
+        Notes enabled by Solution:
+        - Note list:
+          - '941735'
+          - '1771258'
+          - '1868829'
+          - '1980196'
+          - '2578899'
+          - '2684254'
+          - '2382421'
+          - '2534844'
+          - '2993054'
+          - '1656250'
+          Solution ID: HANA
+        Solution applied:
+        - Solution ID: HANA
+          applied partially: false
+        Solution enabled:
+        - HANA
+        configured version: '3'
+        orphaned Overrides: []
+        package version: 3.2.1
+        remember message: |2+
+
+          The systemd system state is NOT ok.
+          Please call 'saptune check' to get guidance to resolve the issues!
+
+        services:
+          sapconf: []
+          saptune:
+          - enabled
+          - active
+          tuned: []
+        staging:
+          Notes staged: []
+          Solutions staged: []
+          staging enabled: false
+        systemd system state: degraded
+        tuning state: compliant
+        virtualization: vmware
+  sap:
+    systems:
+    - sid: TG5
+      profile:
+        HDB_LINKED_BINARIES: yes
+        HDB_SHARED_BINARIES: yes
+        SAPGLOBALHOST: hana3
+        SAPSYSTEMNAME: TG5
+        hdbConfigType: DEFAULT
+        ssl/ciphersuites: 545:PFS:HIGH::EC_X25519:EC_P256:EC_HIGH
+        ssl/client_ciphersuites: 150:PFS:HIGH::EC_X25519:EC_P256:EC_HIGH
+      landscape_id: 4a83c55d23de12aef4ba55c77ba61b64
+      databases:
+      - Active: yes
+        Container: ''
+        Database: TG5
+        Group: ''
+        GroupId: ''
+        Host: hana3
+        SqlPort: '33015'
+        User: ''
+        UserId: ''
+      instances:
+      - name: HDB30
+        properties:
+        - property: Process List
+          propertytype: NodeWebmethod
+          value: GetProcessList
+        - property: Access Points
+          propertytype: NodeWebmethod
+          value: GetAccessPointList
+        - property: Parameter Documentation
+          propertytype: NodeURL
+          value: http://hana3:53013/sapparamEN.html
+        - property: Protected Webmethods
+          propertytype: Attribute
+          value: ABAPAcknowledgeAlerts,ABAPCheckRFCDestinations,ABAPGetComponentList,ABAPGetSystemWPTable,ABAPGetWPTable,ABAPReadRawSyslog,ABAPReadSyslog,ABAPSetServerInactive,AnalyseLogFiles,Bootstrap,CheckParameter,CheckPSE,CheckUpdateSystem,ConfigureLogFileList,CreatePSECredential,CreateSnapshot,DeletePSE,DeleteSnapshots,EnqGetLockTable,EnqGetStatistic,EnqRemoveLocks,EnqRemoveUserLocks,GetAccessPointList,GetAlerts,GetAlertTree,GetCallstack,GetEnvironment,GetLogFileList,GetProcessParameter,GetQueueStatistic,GetStartProfile,GetSystemUpdateList,GetTraceFile,GetVersionInfo,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,HACheckConfig,HACheckFailoverConfig,HACheckMaintenanceMode,HAFailoverToNode,HAGetFailoverConfig,HASetMaintenanceMode,ICMGetCacheEntries,ICMGetConnectionList,ICMGetProxyConnectionList,ICMGetThreadList,InstanceStart,InstanceStop,J2EEControlCluster,J2EEControlComponents,J2EEControlProcess,J2EEDisableDbgSession,J2EEEnableDbgSession,J2EEGetApplicationAliasList,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetClusterMsgList,J2EEGetComponentList,J2EEGetEJBSessionList,J2EEGetProcessList,J2EEGetProcessList2,J2EEGetRemoteObjectList,J2EEGetSessionList,J2EEGetSharedTableInfo,J2EEGetThreadCallStack,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadTaskStack,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetWebSessionList,J2EEGetWebSessionList2,ListConfigFiles,ListDeveloperTraces,ListLogFiles,ListSnapshots,OSExecute,ParameterValue,ReadConfigFile,ReadDeveloperTrace,ReadLogFile,ReadSnapshot,RestartInstance,RestartService,RestartSystem,SendSignal,SetProcessParameter,SetProcessParameter2,ShmDetach,Shutdown,Start,StartBypassHA,StartSystem,Stop,StopBypassHA,StopService,StopSystem,StorePSE,UpdateInstancePSE,UpdateSCSInstance,UpdateSystem,UpdateSystemPKI,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,GetAgentConfig,GetListOfMaByCusGrp,GetMcInLocalMs,GetMtesByRequestTable,GetMtListByMtclass,InfoGetTree,MscCustomizeWrite,MscDeleteLines,MscReadCache,MsGetLocalMsInfo,MsGetMteclsInLocalMs,MtChangeStatus,MtCustomizeWrite,MtDbsetToWpsetByTid,MtDestroyMarkNTry,MteGetByToolRunstatus,MtGetAllToCust,MtGetAllToolsToSet,MtGetMteinfo,MtGetTidByName,MtRead,MtReset,PerfCustomizeWrite,PerfRead,PerfReadSmoothData,ReadDirectory,ReadFile,ReadProfileParameters,ReferenceRead,Register,RequestLogonFile,SnglmgsCustomizeWrite,SystemObjectSetValue,TextAttrRead,ToolGetEffective,ToolSet,ToolSetRuntimeStatus,TriggerDataCollection,Unregister,UtilAlChangeStatus,UtilMtGetAidByTid,UtilMtGetTreeLocal,UtilMtReadAll,UtilReadRawalertByAid,UtilSnglmsgReadRawdata
+        - property: DBServices
+          propertytype: Attribute
+          value: YES
+        - property: HANA Roles
+          propertytype: Attribute
+          value: worker
+        - property: StartPriority
+          propertytype: Attribute
+          value: '0.3'
+        - property: SAPSYSTEM
+          propertytype: Attribute
+          value: '30'
+        - property: SAPSYSTEMNAME
+          propertytype: Attribute
+          value: TG5
+        - property: SAPLOCALHOST
+          propertytype: Attribute
+          value: hana3
+        - property: INSTANCE_NAME
+          propertytype: Attribute
+          value: HDB30
+        - property: Webmethods
+          propertytype: Attribute
+          value: Start,InstanceStart,StartBypassHA,Bootstrap,Stop,InstanceStop,StopBypassHA,Shutdown,ParameterValue,GetProcessList,GetStartProfile,GetTraceFile,GetAlertTree,GetAlerts,RestartService,StopService,GetEnvironment,ListDeveloperTraces,ReadDeveloperTrace,RestartInstance,SendSignal,GetVersionInfo,GetQueueStatistic,GetInstanceProperties,OSExecute,ReadLogFile,AnalyseLogFiles,ListLogFiles,GetAccessPointList,GetSystemInstanceList,GetSystemUpdateList,StartSystem,StopSystem,RestartSystem,UpdateSystem,UpdateSCSInstance,CheckUpdateSystem,AccessCheck,GetProcessParameter,SetProcessParameter,SetProcessParameter2,CheckParameter,ShmDetach,GetNetworkId,GetSecNetworkId,RequestLogonFile,CreateSnapshot,ReadSnapshot,ListSnapshots,DeleteSnapshots,GetCallstack,ABAPReadSyslog,ABAPReadRawSyslog,ABAPGetWPTable,ABAPAcknowledgeAlerts,ABAPGetComponentList,ABAPCheckRFCDestinations,ABAPGetSystemWPTable,ABAPSetServerInactive,J2EEGetProcessList,J2EEGetProcessList2,J2EEControlProcess,J2EEGetThreadList,J2EEGetThreadList2,J2EEGetThreadCallStack,J2EEGetThreadTaskStack,J2EEGetSessionList,J2EEGetWebSessionList,J2EEGetWebSessionList2,J2EEGetCacheStatistic,J2EEGetCacheStatistic2,J2EEGetApplicationAliasList,J2EEGetVMGCHistory,J2EEGetVMGCHistory2,J2EEGetVMHeapInfo,J2EEGetEJBSessionList,J2EEGetRemoteObjectList,J2EEGetClusterMsgList,J2EEGetSharedTableInfo,J2EEGetComponentList,J2EEControlComponents,ICMGetThreadList,ICMGetConnectionList,ICMGetCacheEntries,ICMGetProxyConnectionList,WebDispGetServerList,WebDispGetGroupList,WebDispGetVirtHostList,WebDispGetUrlPrefixList,EnqGetLockTable,EnqRemoveLocks,EnqRemoveUserLocks,EnqGetStatistic,GWCancelConnections,GWDeleteClients,GWDeleteConnections,GWGetConnectionList,GWGetClientList,UpdateSystemPKI,UpdateInstancePSE,StorePSE,DeletePSE,CheckPSE,HACheckConfig,HACheckFailoverConfig,HAGetFailoverConfig,HAFailoverToNode,HASetMaintenanceMode,HACheckMaintenanceMode,ListConfigFiles,ReadConfigFile
+        processes:
+        - name: hdbdaemon
+          description: HDB Daemon
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:05:47
+          pid: 31101
+          starttime: 2026 01 27 17:11:53
+          textstatus: Running
+        - name: hdbcompileserver
+          description: HDB Compileserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:05:30
+          pid: 31418
+          starttime: 2026 01 27 17:12:10
+          textstatus: Running
+        - name: hdbindexserver
+          description: HDB Indexserver-TG5
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:05:30
+          pid: 31460
+          starttime: 2026 01 27 17:12:10
+          textstatus: Running
+        - name: hdbnameserver
+          description: HDB Nameserver
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:05:46
+          pid: 31126
+          starttime: 2026 01 27 17:11:54
+          textstatus: Running
+        - name: hdbpreprocessor
+          description: HDB Preprocessor
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:05:30
+          pid: 31421
+          starttime: 2026 01 27 17:12:10
+          textstatus: Running
+        - name: hdbwebdispatcher
+          description: HDB Web Dispatcher
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:04:56
+          pid: 32534
+          starttime: 2026 01 27 17:12:44
+          textstatus: Running
+        - name: hdbxsengine
+          description: HDB XSEngine-TG5
+          dispstatus: SAPControl-GREEN
+          elapsedtime: 0:05:30
+          pid: 31463
+          starttime: 2026 01 27 17:12:10
+          textstatus: Running
+        system_instances:
+        - currentInstance: true
+          dispstatus: SAPControl-GREEN
+          features: HDB|HDB_WORKER
+          hostname: hana3
+          httpPort: 53013
+          httpsPort: 53014
+          instanceNr: 30
+          startPriority: '0.3'
+        system_replication:
+          local_site_id: '3'
+          site/3/PRIMARY_MASTERS: hana2
+          site/3/REPLICATION_MODE: ASYNC
+          site/3/SITE_NAME: SITEC
+          site/3/SOURCE_SITE_ID: '2'
+        host_configuration:
+          failoverActualGroup: default
+          failoverConfigGroup: default
+          failoverStatus: ''
+          host: hana3
+          hostActive: yes
+          hostActualRoles: worker
+          hostConfigRoles: worker
+          hostStatus: ok
+          indexServerActualRole: master
+          indexServerConfigRole: worker
+          nameServerActualRole: master
+          nameServerConfigRole: master 1
+          removeStatus: ''
+          storageActualPartition: '1'
+          storageConfigPartition: '1'
+          storagePartition: '1'
+          workerActualGroups: default
+          workerConfigGroups: default
+        sr_state:
+          active_primary_site: '2'
+          hasConsumers: 'false'
+          hintBasedRoutingSite: ''
+          isConsumer: 'true'
+          isPrimarySuspended: 'false'
+          isSource: 'false'
+          isTakeoverActive: 'false'
+          isTimetravelEnabled: 'false'
+          mapping/hana3:
+          - SITEC/hana3
+          - SITEB/hana2
+          - SITEA/hana1
+          mode: async
+          online: 'true'
+          operation_mode: logreplay
+          primary_masters: hana2
+          replayMode: auto
+          siteMapping/SITEB:
+          - SITEC
+          - SITEA
+          siteOperationMode/SITEA: logreplay
+          siteOperationMode/SITEB: primary
+          siteOperationMode/SITEC: logreplay
+          siteReplicationMode/SITEA: sync
+          siteReplicationMode/SITEB: primary
+          siteReplicationMode/SITEC: async
+          siteTier/SITEA: '2'
+          siteTier/SITEB: '1'
+          siteTier/SITEC: '2'
+          site_id: '3'
+          site_name: SITEC
+    sapservices:
+    - LD_LIBRARY_PATH=/usr/sap/TG5/HDB30/exe:$LD_LIBRARY_PATH;export LD_LIBRARY_PATH;/usr/sap/TG5/HDB30/exe/sapstartsrv pf=/usr/sap/TG5/SYS/profile/TG5_HDB30_hana3 -D -u tg5adm
+clusters:
+- name: hacluster
+  authkey_hex: '6436363436623562386361373163646366393936363939656462663565303730'
+  nodes:
+  - hana2
+  - hana1
+  corosync:
+    consensus: 6000
+    join: 60
+    max_messages: 20
+    token: 5000
+    token_retransmits_before_loss_const: 10
+  state: S_IDLE
+  sbd:
+    config:
+      SBD_DELAY_START: '71'
+      SBD_DEVICE: /dev/disk/by-id/scsi-36001405338848708bb84155a8872e6a0
+      SBD_MOVE_TO_ROOT_CGROUP: auto
+      SBD_OPTS: ''
+      SBD_PACEMAKER: yes
+      SBD_STARTMODE: always
+      SBD_SYNC_RESOURCE_STARTUP: yes
+      SBD_TIMEOUT_ACTION: flush,reboot
+      SBD_WATCHDOG_DEV: /dev/watchdog
+      SBD_WATCHDOG_TIMEOUT: '15'
+    devices:
+    - device: /dev/disk/by-id/scsi-36001405338848708bb84155a8872e6a0
+      dump:
+        header_version: '2.1'
+        sector_size: 512
+        slots: 255
+        timeout_allocate: 2
+        timeout_loop: 1
+        timeout_msgwait: 30
+        timeout_watchdog: 15
+        uuid: 370d2341-9b09-4076-a1a1-70ec672a46b8
+      list:
+      - name: hana1
+        id: 0
+        status: clear
+      - name: hana2
+        id: 1
+        status: clear
+      status: healthy
+  cib:
+    tag: cib
+    children:
+    - tag: configuration
+      children:
+      - tag: crm_config
+        children:
+        - tag: cluster_property_set
+          attrs:
+            id: cib-bootstrap-options
+          children:
+          - tag: nvpair
+            attrs:
+              name: have-watchdog
+              id: cib-bootstrap-options-have-watchdog
+              value: 'true'
+          - tag: nvpair
+            attrs:
+              name: dc-version
+              id: cib-bootstrap-options-dc-version
+              value: 2.1.7+20231219.0f7f88312-150600.6.12.1-2.1.7+20231219.0f7f88312
+          - tag: nvpair
+            attrs:
+              name: cluster-infrastructure
+              id: cib-bootstrap-options-cluster-infrastructure
+              value: corosync
+          - tag: nvpair
+            attrs:
+              name: cluster-name
+              id: cib-bootstrap-options-cluster-name
+              value: hacluster
+          - tag: nvpair
+            attrs:
+              name: stonith-enabled
+              id: cib-bootstrap-options-stonith-enabled
+              value: 'true'
+          - tag: nvpair
+            attrs:
+              name: stonith-timeout
+              id: cib-bootstrap-options-stonith-timeout
+              value: '83'
+          - tag: nvpair
+            attrs:
+              name: priority-fencing-delay
+              id: cib-bootstrap-options-priority-fencing-delay
+              value: '60'
+          - tag: nvpair
+            attrs:
+              name: stonith-action
+              id: cib-bootstrap-options-stonith-action
+              value: reboot
+          - tag: nvpair
+            attrs:
+              name: last-lrm-refresh
+              id: cib-bootstrap-options-last-lrm-refresh
+              value: '1769505295'
+          - tag: nvpair
+            attrs:
+              name: maintenance-mode
+              id: cib-bootstrap-options-maintenance-mode
+              value: 'false'
+        - tag: cluster_property_set
+          attrs:
+            id: SAPHanaSR
+          children:
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_glob_topology
+              id: SAPHanaSR-hana_tg5_glob_topology
+              value: ScaleUp
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_lss_SITEA
+              id: SAPHanaSR-hana_tg5_site_lss_SITEA
+              value: '4'
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_lss_SITEB
+              id: SAPHanaSR-hana_tg5_site_lss_SITEB
+              value: '4'
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_srr_SITEA
+              id: SAPHanaSR-hana_tg5_site_srr_SITEA
+              value: S
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_srr_SITEB
+              id: SAPHanaSR-hana_tg5_site_srr_SITEB
+              value: P
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_srMode_SITEB
+              id: SAPHanaSR-hana_tg5_site_srMode_SITEB
+              value: sync
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_srMode_
+              id: SAPHanaSR-hana_tg5_site_srMode_
+              value: sync
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_srMode_SITEA
+              id: SAPHanaSR-hana_tg5_site_srMode_SITEA
+              value: sync
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_mns_SITEA
+              id: SAPHanaSR-hana_tg5_site_mns_SITEA
+              value: hana1
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_mns_SITEB
+              id: SAPHanaSR-hana_tg5_site_mns_SITEB
+              value: hana2
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_lpt_SITEB
+              id: SAPHanaSR-hana_tg5_site_lpt_SITEB
+              value: '1769505444'
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_glob_sec
+              id: SAPHanaSR-hana_tg5_glob_sec
+              value: SITEA
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_srHook_SITEA
+              id: SAPHanaSR-hana_tg5_site_srHook_SITEA
+              value: SOK
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_lpt_SITEA
+              id: SAPHanaSR-hana_tg5_site_lpt_SITEA
+              value: '30'
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_opMode_SITEB
+              id: SAPHanaSR-hana_tg5_site_opMode_SITEB
+              value: logreplay
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_opMode_SITEA
+              id: SAPHanaSR-hana_tg5_site_opMode_SITEA
+              value: logreplay
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_glob_prim
+              id: SAPHanaSR-hana_tg5_glob_prim
+              value: SITEB
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_srPoll_SITEA
+              id: SAPHanaSR-hana_tg5_site_srPoll_SITEA
+              value: SOK
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_srHook_SITEB
+              id: SAPHanaSR-hana_tg5_site_srHook_SITEB
+              value: PRIM
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_srPoll_SITEB
+              id: SAPHanaSR-hana_tg5_site_srPoll_SITEB
+              value: PRIM
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_srPoll_
+              id: SAPHanaSR-hana_tg5_site_srPoll_
+              value: SOK
+          - tag: nvpair
+            attrs:
+              name: hana_tg5_site_srHook_SITEC
+              id: SAPHanaSR-hana_tg5_site_srHook_SITEC
+              value: SOK
+      - tag: nodes
+        children:
+        - tag: node
+          attrs:
+            id: '1'
+            uname: hana1
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: nodes-1
+            children:
+            - tag: nvpair
+              attrs:
+                name: hana_tg5_vhost
+                id: nodes-1-hana_tg5_vhost
+                value: hana1
+            - tag: nvpair
+              attrs:
+                name: hana_tg5_site
+                id: nodes-1-hana_tg5_site
+                value: SITEA
+        - tag: node
+          attrs:
+            id: '2'
+            uname: hana2
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: nodes-2
+            children:
+            - tag: nvpair
+              attrs:
+                name: standby
+                id: nodes-2-standby
+                value: off
+            - tag: nvpair
+              attrs:
+                name: hana_tg5_vhost
+                id: nodes-2-hana_tg5_vhost
+                value: hana2
+            - tag: nvpair
+              attrs:
+                name: hana_tg5_site
+                id: nodes-2-hana_tg5_site
+                value: SITEB
+      - tag: resources
+        children:
+        - tag: primitive
+          attrs:
+            class: stonith
+            id: stonith-sbd
+            type: external/sbd
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: stonith-sbd-instance_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: pcmk_delay_max
+                id: stonith-sbd-instance_attributes-pcmk_delay_max
+                value: 30s
+        - tag: primitive
+          attrs:
+            class: ocf
+            id: rsc_ip_TG5_HDB30
+            provider: heartbeat
+            type: IPaddr2
+          children:
+          - tag: instance_attributes
+            attrs:
+              id: rsc_ip_TG5_HDB30-instance_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: ip
+                id: rsc_ip_TG5_HDB30-instance_attributes-ip
+                value: 192.168.244.130
+          - tag: operations
+            children:
+            - tag: op
+              attrs:
+                name: monitor
+                id: rsc_ip_TG5_HDB30-monitor-10
+                interval: '10'
+                timeout: '20'
+        - tag: clone
+          attrs:
+            id: cln_SAPHanaTop_TG5_HDB30
+          children:
+          - tag: meta_attributes
+            attrs:
+              id: cln_SAPHanaTop_TG5_HDB30-meta_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: clone-node-max
+                id: cln_SAPHanaTop_TG5_HDB30-meta_attributes-clone-node-max
+                value: '1'
+            - tag: nvpair
+              attrs:
+                name: interleave
+                id: cln_SAPHanaTop_TG5_HDB30-meta_attributes-interleave
+                value: 'true'
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_SAPHanaTop_TG5_HDB30
+              provider: suse
+              type: SAPHanaTopology
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_SAPHanaTop_TG5_HDB30-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: SID
+                  id: rsc_SAPHanaTop_TG5_HDB30-instance_attributes-SID
+                  value: TG5
+              - tag: nvpair
+                attrs:
+                  name: InstanceNumber
+                  id: rsc_SAPHanaTop_TG5_HDB30-instance_attributes-InstanceNumber
+                  value: '30'
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: start
+                  id: rsc_SAPHanaTop_TG5_HDB30-start-0
+                  interval: '0'
+                  timeout: '600'
+              - tag: op
+                attrs:
+                  name: stop
+                  id: rsc_SAPHanaTop_TG5_HDB30-stop-0
+                  interval: '0'
+                  timeout: '300'
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_SAPHanaTop_TG5_HDB30-monitor-50
+                  interval: '50'
+                  timeout: '600'
+        - tag: clone
+          attrs:
+            id: cln_SAPHanaFil_TG5_HDB30
+          children:
+          - tag: meta_attributes
+            attrs:
+              id: cln_SAPHanaFil_TG5_HDB30-meta_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: clone-node-max
+                id: cln_SAPHanaFil_TG5_HDB30-meta_attributes-clone-node-max
+                value: '1'
+            - tag: nvpair
+              attrs:
+                name: interleave
+                id: cln_SAPHanaFil_TG5_HDB30-meta_attributes-interleave
+                value: 'true'
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_SAPHanaFil_TG5_HDB30
+              provider: suse
+              type: SAPHanaFilesystem
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_SAPHanaFil_TG5_HDB30-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: SID
+                  id: rsc_SAPHanaFil_TG5_HDB30-instance_attributes-SID
+                  value: TG5
+              - tag: nvpair
+                attrs:
+                  name: InstanceNumber
+                  id: rsc_SAPHanaFil_TG5_HDB30-instance_attributes-InstanceNumber
+                  value: '30'
+              - tag: nvpair
+                attrs:
+                  name: ON_FAIL_ACTION
+                  id: rsc_SAPHanaFil_TG5_HDB30-instance_attributes-ON_FAIL_ACTION
+                  value: fence
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: start
+                  id: rsc_SAPHanaFil_TG5_HDB30-start-0
+                  interval: '0'
+                  timeout: '10'
+              - tag: op
+                attrs:
+                  name: stop
+                  id: rsc_SAPHanaFil_TG5_HDB30-stop-0
+                  interval: '0'
+                  timeout: '20'
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_SAPHanaFil_TG5_HDB30-monitor-120
+                  interval: '120'
+                  timeout: '120'
+        - tag: clone
+          attrs:
+            id: mst_SAPHanaCon_TG5_HDB30
+          children:
+          - tag: meta_attributes
+            attrs:
+              id: mst_SAPHanaCon_TG5_HDB30-meta_attributes
+            children:
+            - tag: nvpair
+              attrs:
+                name: clone-node-max
+                id: mst_SAPHanaCon_TG5_HDB30-meta_attributes-clone-node-max
+                value: '1'
+            - tag: nvpair
+              attrs:
+                name: promotable
+                id: mst_SAPHanaCon_TG5_HDB30-meta_attributes-promotable
+                value: 'true'
+            - tag: nvpair
+              attrs:
+                name: interleave
+                id: mst_SAPHanaCon_TG5_HDB30-meta_attributes-interleave
+                value: 'true'
+          - tag: primitive
+            attrs:
+              class: ocf
+              id: rsc_SAPHanaCon_TG5_HDB30
+              provider: suse
+              type: SAPHanaController
+            children:
+            - tag: instance_attributes
+              attrs:
+                id: rsc_SAPHanaCon_TG5_HDB30-instance_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: SID
+                  id: rsc_SAPHanaCon_TG5_HDB30-instance_attributes-SID
+                  value: TG5
+              - tag: nvpair
+                attrs:
+                  name: InstanceNumber
+                  id: rsc_SAPHanaCon_TG5_HDB30-instance_attributes-InstanceNumber
+                  value: '30'
+              - tag: nvpair
+                attrs:
+                  name: PREFER_SITE_TAKEOVER
+                  id: rsc_SAPHanaCon_TG5_HDB30-instance_attributes-PREFER_SITE_TAKEOVER
+                  value: 'true'
+              - tag: nvpair
+                attrs:
+                  name: DUPLICATE_PRIMARY_TIMEOUT
+                  id: rsc_SAPHanaCon_TG5_HDB30-instance_attributes-DUPLICATE_PRIMARY_TIMEOUT
+                  value: '7200'
+              - tag: nvpair
+                attrs:
+                  name: AUTOMATED_REGISTER
+                  id: rsc_SAPHanaCon_TG5_HDB30-instance_attributes-AUTOMATED_REGISTER
+                  value: 'true'
+            - tag: meta_attributes
+              attrs:
+                id: rsc_SAPHanaCon_TG5_HDB30-meta_attributes
+              children:
+              - tag: nvpair
+                attrs:
+                  name: priority
+                  id: rsc_SAPHanaCon_TG5_HDB30-meta_attributes-priority
+                  value: '100'
+            - tag: operations
+              children:
+              - tag: op
+                attrs:
+                  name: start
+                  id: rsc_SAPHanaCon_TG5_HDB30-start-0
+                  interval: '0'
+                  timeout: '3600'
+              - tag: op
+                attrs:
+                  name: stop
+                  id: rsc_SAPHanaCon_TG5_HDB30-stop-0
+                  interval: '0'
+                  timeout: '3600'
+              - tag: op
+                attrs:
+                  name: promote
+                  id: rsc_SAPHanaCon_TG5_HDB30-promote-0
+                  interval: '0'
+                  timeout: '900'
+              - tag: op
+                attrs:
+                  name: demote
+                  id: rsc_SAPHanaCon_TG5_HDB30-demote-0
+                  interval: '0'
+                  timeout: '320'
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_SAPHanaCon_TG5_HDB30-monitor-60
+                  interval: '60'
+                  role: Promoted
+                  timeout: '700'
+              - tag: op
+                attrs:
+                  name: monitor
+                  id: rsc_SAPHanaCon_TG5_HDB30-monitor-61
+                  interval: '61'
+                  role: Unpromoted
+                  timeout: '700'
+      - tag: constraints
+  crm_mon:
+    tag: crm_mon
+    attrs:
+      version: 2.1.7+20231219.0f7f88312-150600.6.12.1
+    children:
+    - tag: summary
+      children:
+      - tag: current_dc
+        attrs:
+          name: hana2
+          id: '2'
+      - tag: nodes_configured
+        attrs:
+          number: '2'
+      - tag: last_change
+        attrs:
+          time: Tue Jan 27 17:17:24 2026
+      - tag: resources_configured
+        attrs:
+          blocked: '0'
+          disabled: '0'
+          number: '8'
+      - tag: cluster_options
+        attrs:
+          stonith-enabled: 'true'
+    - tag: nodes
+      children:
+      - tag: node
+        attrs:
+          name: hana1
+          expected_up: 'true'
+          id: '1'
+          is_dc: 'false'
+          maintenance: 'false'
+          online: 'true'
+          pending: 'false'
+          resources_running: '4'
+          shutdown: 'false'
+          standby: 'false'
+          standby_onfail: 'false'
+          type: member
+          unclean: 'false'
+      - tag: node
+        attrs:
+          name: hana2
+          expected_up: 'true'
+          id: '2'
+          is_dc: 'true'
+          maintenance: 'false'
+          online: 'true'
+          pending: 'false'
+          resources_running: '4'
+          shutdown: 'false'
+          standby: 'false'
+          standby_onfail: 'false'
+          type: member
+          unclean: 'false'
+    - tag: resources
+      children:
+      - tag: resource
+        attrs:
+          active: 'true'
+          blocked: 'false'
+          failed: 'false'
+          failure_ignored: 'false'
+          id: stonith-sbd
+          managed: 'true'
+          nodes_running_on: '1'
+          orphaned: 'false'
+          resource_agent: stonith:external/sbd
+          role: Started
+        children:
+        - tag: node
+          attrs:
+            name: hana1
+            cached: 'true'
+            id: '1'
+      - tag: resource
+        attrs:
+          active: 'true'
+          blocked: 'false'
+          failed: 'false'
+          failure_ignored: 'false'
+          id: rsc_ip_TG5_HDB30
+          managed: 'true'
+          nodes_running_on: '1'
+          orphaned: 'false'
+          resource_agent: ocf::heartbeat:IPaddr2
+          role: Started
+        children:
+        - tag: node
+          attrs:
+            name: hana2
+            cached: 'true'
+            id: '2'
+      - tag: clone
+        attrs:
+          failed: 'false'
+          failure_ignored: 'false'
+          id: cln_SAPHanaTop_TG5_HDB30
+          managed: 'true'
+          multi_state: 'false'
+          unique: 'false'
+        children:
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaTop_TG5_HDB30
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaTopology
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: hana1
+              cached: 'true'
+              id: '1'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaTop_TG5_HDB30
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaTopology
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: hana2
+              cached: 'true'
+              id: '2'
+      - tag: clone
+        attrs:
+          failed: 'false'
+          failure_ignored: 'false'
+          id: cln_SAPHanaFil_TG5_HDB30
+          managed: 'true'
+          multi_state: 'false'
+          unique: 'false'
+        children:
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaFil_TG5_HDB30
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaFilesystem
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: hana1
+              cached: 'true'
+              id: '1'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaFil_TG5_HDB30
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaFilesystem
+            role: Started
+          children:
+          - tag: node
+            attrs:
+              name: hana2
+              cached: 'true'
+              id: '2'
+      - tag: clone
+        attrs:
+          failed: 'false'
+          failure_ignored: 'false'
+          id: mst_SAPHanaCon_TG5_HDB30
+          managed: 'true'
+          multi_state: 'true'
+          unique: 'false'
+        children:
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaCon_TG5_HDB30
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaController
+            role: Slave
+          children:
+          - tag: node
+            attrs:
+              name: hana1
+              cached: 'true'
+              id: '1'
+        - tag: resource
+          attrs:
+            active: 'true'
+            blocked: 'false'
+            failed: 'false'
+            failure_ignored: 'false'
+            id: rsc_SAPHanaCon_TG5_HDB30
+            managed: 'true'
+            nodes_running_on: '1'
+            orphaned: 'false'
+            resource_agent: ocf::suse:SAPHanaController
+            role: Master
+          children:
+          - tag: node
+            attrs:
+              name: hana2
+              cached: 'true'
+              id: '2'
+    - tag: node_attributes
+      children:
+      - tag: node
+        attrs:
+          name: hana1
+        children:
+        - tag: attribute
+          attrs:
+            name: hana_tg5_clone_state
+            value: DEMOTED
+        - tag: attribute
+          attrs:
+            name: hana_tg5_roles
+            value: master1:master:worker:master
+        - tag: attribute
+          attrs:
+            name: hana_tg5_site
+            value: SITEA
+        - tag: attribute
+          attrs:
+            name: hana_tg5_srah
+            value: '-'
+        - tag: attribute
+          attrs:
+            name: hana_tg5_version
+            value: 2.00.080.00
+        - tag: attribute
+          attrs:
+            name: hana_tg5_vhost
+            value: hana1
+        - tag: attribute
+          attrs:
+            name: master-rsc_SAPHanaCon_TG5_HDB30
+            value: '100'
+      - tag: node
+        attrs:
+          name: hana2
+        children:
+        - tag: attribute
+          attrs:
+            name: hana_tg5_clone_state
+            value: PROMOTED
+        - tag: attribute
+          attrs:
+            name: hana_tg5_roles
+            value: master1:master:worker:master
+        - tag: attribute
+          attrs:
+            name: hana_tg5_site
+            value: SITEB
+        - tag: attribute
+          attrs:
+            name: hana_tg5_srah
+            value: '-'
+        - tag: attribute
+          attrs:
+            name: hana_tg5_version
+            value: 2.00.080.00
+        - tag: attribute
+          attrs:
+            name: hana_tg5_vhost
+            value: hana2
+        - tag: attribute
+          attrs:
+            name: master-rsc_SAPHanaCon_TG5_HDB30
+            value: '150'
+    - tag: node_history
+      children:
+      - tag: node
+        attrs:
+          name: hana1
+        children:
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: stonith-sbd
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaTop_TG5_HDB30
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaFil_TG5_HDB30
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaCon_TG5_HDB30
+            migration-threshold: '5000'
+      - tag: node
+        attrs:
+          name: hana2
+        children:
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaTop_TG5_HDB30
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaFil_TG5_HDB30
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_ip_TG5_HDB30
+            migration-threshold: '5000'
+        - tag: resource_history
+          attrs:
+            fail-count: '0'
+            id: rsc_SAPHanaCon_TG5_HDB30
+            migration-threshold: '5000'

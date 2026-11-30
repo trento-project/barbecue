@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Best practice on vmware: the values that the checks catalog 1.4.0 expects when the provider is
+# vmware. kvm, vmware and nutanix share the SUSE on-premises values. A scenario lists the
+# baselines it uses (`baselines: [vmware, hana-scale-up]`), and its own values win.
+host:
+  # 222A57 wants sbd 1.4.0 or newer, C3166E not 1.4.0+20190326.c38c5e6, 53D33E the same
+  # version on every node.
+  packages:
+    sbd: { version: "1.5.2+20250310.2f4d6ee", installtime: 1767225600 }
+  # 816815: sbd.service active and enabled.
+  units:
+    sbd.service: { description: Shared-storage based fencing daemon, load_state: loaded, unit_file_state: enabled, active_state: active }
+cluster:
+  # 156F64, A1244C, 21FCA6, 24ABCB, 845CC9 and their runtime twins (53D035, FB0E0D, 15F7A8).
+  corosync: { token: 5000, consensus: 6000, join: 60, max_messages: 20, token_retransmits_before_loss_const: 10 }
+  # B089BE watchdog 15, 68626E msgwait at least twice the watchdog, 49591F SBD_STARTMODE clean.
+  sbd: { watchdog_timeout: 15, msgwait_timeout: 30, allocate_timeout: 2, loop_timeout: 1, startmode: clean }

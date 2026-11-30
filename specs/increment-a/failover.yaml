@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The secondary takes over: web shows node02 as the primary of the HANA system replication.
+name: Increment A failover
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  - cluster: { name: hana_cluster, health: passing, within: 120s }
+  - cluster:
+      name: hana_cluster
+      details.nodes: { contains: { name: node01, hana_status: Primary } }
+      within: 120s
+when:
+  - act: failover
+then:
+  - cluster:
+      name: hana_cluster
+      details.nodes: { contains: { name: node02, hana_status: Primary } }
+      within: 120s
+  - cluster:
+      name: hana_cluster
+      details.nodes: { contains: { name: node01, hana_status: Secondary } }
+      within: 120s
+  - no_unmatched_calls: true

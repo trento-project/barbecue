@@ -1,0 +1,123 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. Import again rather than edit it by hand.
+#
+# Each photofinish entry of web 3.2.0 that runs on this landscape is a named action: the
+# model difference between the landscape and the landscape with the payloads of the entry,
+# and it starts the agents of its hosts. revert-<entry> is the difference back.
+# `barbecue photofinish <entry>` gives the payloads of the entry their base values, then
+# applies the action (scenarios/photofinish/photofinish.yaml). agent-stop-<host> stops the
+# agent of a host, so web sees its heartbeat fail and can deregister it, and marks it
+# stopped (agent.stopped): barbecue photofinish keeps it stopped, a restore entry starts it.
+
+# The agent of vmnwdev02 stops and stays stopped: its heartbeat fails.
+agent-stop-vmnwdev02:
+- set:
+    path: hosts[name=vmnwdev02].agent.running
+    value: false
+- set:
+    path: hosts[name=vmnwdev02].agent.stopped
+    value: true
+
+# The agent of vmnwdev02 runs again.
+agent-start-vmnwdev02:
+- unset:
+    path: hosts[name=vmnwdev02].agent.running
+- unset:
+    path: hosts[name=vmnwdev02].agent.stopped
+
+# The agent of vmnwdev01 stops and stays stopped: its heartbeat fails.
+agent-stop-vmnwdev01:
+- set:
+    path: hosts[name=vmnwdev01].agent.running
+    value: false
+- set:
+    path: hosts[name=vmnwdev01].agent.stopped
+    value: true
+
+# The agent of vmnwdev01 runs again.
+agent-start-vmnwdev01:
+- unset:
+    path: hosts[name=vmnwdev01].agent.running
+- unset:
+    path: hosts[name=vmnwdev01].agent.stopped
+
+# The agent of vmhdbdev01 stops and stays stopped: its heartbeat fails.
+agent-stop-vmhdbdev01:
+- set:
+    path: hosts[name=vmhdbdev01].agent.running
+    value: false
+- set:
+    path: hosts[name=vmhdbdev01].agent.stopped
+    value: true
+
+# The agent of vmhdbdev01 runs again.
+agent-start-vmhdbdev01:
+- unset:
+    path: hosts[name=vmhdbdev01].agent.running
+- unset:
+    path: hosts[name=vmhdbdev01].agent.stopped
+
+# The agent of vmnwdev04 stops and stays stopped: its heartbeat fails.
+agent-stop-vmnwdev04:
+- set:
+    path: hosts[name=vmnwdev04].agent.running
+    value: false
+- set:
+    path: hosts[name=vmnwdev04].agent.stopped
+    value: true
+
+# The agent of vmnwdev04 runs again.
+agent-start-vmnwdev04:
+- unset:
+    path: hosts[name=vmnwdev04].agent.running
+- unset:
+    path: hosts[name=vmnwdev04].agent.stopped
+
+# The agent of vmhdbdev02 stops and stays stopped: its heartbeat fails.
+agent-stop-vmhdbdev02:
+- set:
+    path: hosts[name=vmhdbdev02].agent.running
+    value: false
+- set:
+    path: hosts[name=vmhdbdev02].agent.stopped
+    value: true
+
+# The agent of vmhdbdev02 runs again.
+agent-start-vmhdbdev02:
+- unset:
+    path: hosts[name=vmhdbdev02].agent.running
+- unset:
+    path: hosts[name=vmhdbdev02].agent.stopped
+
+# The agent of vmnwdev03 stops and stays stopped: its heartbeat fails.
+agent-stop-vmnwdev03:
+- set:
+    path: hosts[name=vmnwdev03].agent.running
+    value: false
+- set:
+    path: hosts[name=vmnwdev03].agent.stopped
+    value: true
+
+# The agent of vmnwdev03 runs again.
+agent-start-vmnwdev03:
+- unset:
+    path: hosts[name=vmnwdev03].agent.running
+- unset:
+    path: hosts[name=vmnwdev03].agent.stopped
+
+# Entry gcp-landscape: the landscape of gcp-landscape as imported. Every agent of it runs.
+gcp-landscape:
+- unset:
+    path: hosts[name=vmnwdev02].agent.running
+- unset:
+    path: hosts[name=vmnwdev01].agent.running
+- unset:
+    path: hosts[name=vmhdbdev01].agent.running
+- unset:
+    path: hosts[name=vmnwdev04].agent.running
+- unset:
+    path: hosts[name=vmhdbdev02].agent.running
+- unset:
+    path: hosts[name=vmnwdev03].agent.running

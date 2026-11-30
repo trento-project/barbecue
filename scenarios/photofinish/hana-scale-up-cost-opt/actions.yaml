@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. Import again rather than edit it by hand.
+#
+# Each photofinish entry of web 3.2.0 that runs on this landscape is a named action: the
+# model difference between the landscape and the landscape with the payloads of the entry,
+# and it starts the agents of its hosts. revert-<entry> is the difference back.
+# `barbecue photofinish <entry>` gives the payloads of the entry their base values, then
+# applies the action (scenarios/photofinish/photofinish.yaml). agent-stop-<host> stops the
+# agent of a host, so web sees its heartbeat fail and can deregister it, and marks it
+# stopped (agent.stopped): barbecue photofinish keeps it stopped, a restore entry starts it.
+
+# The agent of vmhdbcost02 stops and stays stopped: its heartbeat fails.
+agent-stop-vmhdbcost02:
+- set:
+    path: hosts[name=vmhdbcost02].agent.running
+    value: false
+- set:
+    path: hosts[name=vmhdbcost02].agent.stopped
+    value: true
+
+# The agent of vmhdbcost02 runs again.
+agent-start-vmhdbcost02:
+- unset:
+    path: hosts[name=vmhdbcost02].agent.running
+- unset:
+    path: hosts[name=vmhdbcost02].agent.stopped
+
+# The agent of vmhdbcost01 stops and stays stopped: its heartbeat fails.
+agent-stop-vmhdbcost01:
+- set:
+    path: hosts[name=vmhdbcost01].agent.running
+    value: false
+- set:
+    path: hosts[name=vmhdbcost01].agent.stopped
+    value: true
+
+# The agent of vmhdbcost01 runs again.
+agent-start-vmhdbcost01:
+- unset:
+    path: hosts[name=vmhdbcost01].agent.running
+- unset:
+    path: hosts[name=vmhdbcost01].agent.stopped
+
+# Entry hana-scale-up-cost-opt: the landscape of hana-scale-up-cost-opt as imported. Every agent
+# of it runs.
+hana-scale-up-cost-opt:
+- unset:
+    path: hosts[name=vmhdbcost02].agent.running
+- unset:
+    path: hosts[name=vmhdbcost01].agent.running

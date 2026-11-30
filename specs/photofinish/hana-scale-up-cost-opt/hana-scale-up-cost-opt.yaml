@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry hana-scale-up-cost-opt on a
+# stack of hana-scale-up-cost-opt: after its action, the agents send the payloads of the entry,
+# apart from the differences that ids.yaml lists for it.
+name: "photofinish hana-scale-up-cost-opt"
+scenario: hana-scale-up-cost-opt
+stack: collector
+when:
+  - act: hana-scale-up-cost-opt
+then:
+  - payloads_match:
+      fixture: ../../../crates/barbecue/tests/fixtures/photofinish/hana-scale-up-cost-opt
+      ids: ../../../scenarios/photofinish/hana-scale-up-cost-opt/ids.yaml
+      within: 120s

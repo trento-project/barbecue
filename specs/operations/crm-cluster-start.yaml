@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Operations phase 1: start the cluster stack of node02 again through web
+# (crmclusterstart@v1). `given` stops it in the model and waits until web shows node02
+# offline. Web allows the start on the HANA secondary while the primary node01 is online
+# (web 3.2.0 Trento.Operations.ClusterPolicy). `crm cluster start` takes effect after the next
+# `crm_mon -1` on node02, so the operator's first verification poll still finds the stack
+# down and the second one finds it up.
+name: Operations crm cluster start
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  # The baseline after the reset. The last run left node02 online, so wait for that, then
+  # stop it.
+  - host: { name: node02, cluster_host_status: online, within: 120s }
+  - act: cluster-stop-node02
+  - host: { name: node02, cluster_host_status: offline, within: 60s }
+when:
+  - request_operation:
+      operation: cluster_host_start
+      target: { cluster: hana_cluster, host: node02 }
+then:
+  - operation: { target: { cluster: hana_cluster, host: node02 }, result: updated, within: 120s }
+  - host: { name: node02, cluster_host_status: online, within: 60s }
+  - agent_called: { host: node02, command: crm, args_contain: ["cluster start"] }
+  - no_unmatched_calls: true

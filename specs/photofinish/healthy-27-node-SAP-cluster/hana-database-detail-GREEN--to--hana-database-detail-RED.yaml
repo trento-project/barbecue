@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. A transition that Trento detects, on a stack of
+# healthy-27-node-SAP-cluster: from the photofinish entry hana-database-detail-GREEN, through
+# its revert, to hana-database-detail-RED.
+name: "photofinish transition hana-database-detail-GREEN to hana-database-detail-RED"
+scenario: healthy-27-node-SAP-cluster
+stack: collector
+given:
+  - act: hana-database-detail-GREEN
+  - payloads_match:
+      files:
+        - ../../../crates/barbecue/tests/fixtures/photofinish/healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery.json
+        - ../../../crates/barbecue/tests/fixtures/photofinish/hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_GREEN.json
+      ids: ../../../scenarios/photofinish/healthy-27-node-SAP-cluster/ids.yaml
+      entry: hana-database-detail-GREEN
+      within: 120s
+when:
+  - act: revert-hana-database-detail-GREEN
+  - act: hana-database-detail-RED
+then:
+  - payloads_match:
+      files:
+        - ../../../crates/barbecue/tests/fixtures/photofinish/hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_RED.json
+      ids: ../../../scenarios/photofinish/healthy-27-node-SAP-cluster/ids.yaml
+      entry: hana-database-detail-RED
+      within: 120s

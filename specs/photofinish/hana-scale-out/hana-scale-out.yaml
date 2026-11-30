@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry hana-scale-out on a stack of
+# hana-scale-out: after its action, the agents send the payloads of the entry, apart from the
+# differences that ids.yaml lists for it.
+name: "photofinish hana-scale-out"
+scenario: hana-scale-out
+stack: collector
+when:
+  - act: hana-scale-out
+then:
+  - payloads_match:
+      fixture: ../../../crates/barbecue/tests/fixtures/photofinish/hana-scale-out
+      ids: ../../../scenarios/photofinish/hana-scale-out/ids.yaml
+      within: 120s

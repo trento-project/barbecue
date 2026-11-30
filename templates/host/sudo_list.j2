@@ -1,0 +1,20 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{# `sudo -l -U <user>` of the sudoers gatherer. The agent reads the lines after "User ... may
+   run the following commands on". #}
+{% set user = args[2] %}
+{% set sudoers = host.os.sudoers %}
+{% set entries = sudoers[user] if user in sudoers else [] %}
+{% if entries %}
+Matching Defaults entries for {{ user }} on {{ host.name }}:
+    always_set_home, env_reset
+
+User {{ user }} may run the following commands on {{ host.name }}:
+{% for e in entries %}
+    ({{ e.run_as | default("ALL") }}{% if e.run_as_group is defined %} : {{ e.run_as_group }}{% endif %}) {% if e.nopasswd | default(false) %}NOPASSWD: {% endif %}{{ e.commands | join(", ") }}
+{% endfor %}
+{% else %}
+User {{ user }} is not allowed to run sudo on {{ host.name }}.
+{% endif %}

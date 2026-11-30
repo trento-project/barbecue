@@ -1,0 +1,135 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# What `barbecue roundtrip` leaves out when it compares the payloads that the real agent 3.2.0
+# sends from the fake hosts with the photofinish fixtures of web 3.2.0. Every entry names its
+# reason. Sources are agent v3.2.0 files.
+#
+# Paths start at the payload (`$`), the envelope is not compared: its agent ID is a UUIDv5 of
+# /etc/machine-id (internal/identity/identity.go), and a hash is not reversible. Files map
+# to fake hosts through the host name instead. In a path, `[*]` matches any list item
+# and `.*` any key. A key that is not a plain name is quoted: `$.status["publish time"]`.
+#
+# These rules apply everywhere and need no entry:
+# - A key that only the collected payload has is not a difference. Agent 3.2.0 sends fields
+#   that the older agents of the fixtures did not send (for example prometheus_targets).
+# - A null value and a missing key are equal. Go writes nil as null, or leaves the key out
+#   when the field has `omitempty`.
+# - An empty list or map equals null or a missing key, both ways. Go writes a nil slice or
+#   map as null, and an older agent may send [] or {} for the same empty value. This holds
+#   for empty values only: a full list against null is a difference, and a list item that
+#   only one side has is a difference, empty or not.
+# - An empty string equals null or a missing key, both ways. Whether a Go string field sends
+#   "" or no key depends on its `omitempty` tag, not on the data: agent 3.2.0 leaves out an
+#   empty Azure `tags` (`json:"tags,omitempty"` in internal/core/cloud/azure.go, the same
+#   since agent 2.1.0), and hand-edited fixtures hold `"tags": ""`. In the other direction,
+#   3.2.0 sends `DBAddress: ""` where 2.1.0 fixtures have no key. A text against "" is a
+#   difference.
+
+# Values the comparison skips, with everything below them. A rule with `mapped: true` is an
+# ID that the ids.yaml of an imported scenario maps: a comparison with that map compares it.
+ignore:
+  - discovery_type: host_discovery
+    path: $.agent_version
+    reason: The agent under test is 3.2.0. The fixtures name the agent that recorded them.
+  - discovery_type: ha_cluster_discovery
+    path: $.Id
+    mapped: true
+    reason: >-
+      The MD5 of /etc/corosync/authkey (getCorosyncAuthkeyMd5,
+      internal/core/cluster/cluster.go). No authkey with a given MD5 can be found. An
+      imported scenario pins its authkey, and its ids.yaml maps the fixture Id to the Id that
+      the fake cluster sends: with that map the Ids compare.
+  - discovery_type: ha_cluster_discovery
+    path: $.Crmmon.Summary.LastChange.Time
+    reason: A timestamp, the last CIB change that crm_mon reports.
+  - discovery_type: sap_system_discovery
+    path: $[*].Id
+    mapped: true
+    reason: >-
+      The MD5 of the HANA landscape id, of the sappfpar output or of /etc/machine-id
+      (detectSystemID, internal/core/sapsystem/sapsystem.go). An MD5 is not reversible. An
+      imported scenario pins those inputs, and its ids.yaml maps each fixture Id to the Id
+      that the fake host sends: with that map the Ids compare.
+  - discovery_type: sap_system_discovery
+    path: $[*].Instances[*].SAPControl.Processes[*].starttime
+    reason: A timestamp, when SAPControl says the process started.
+  - discovery_type: sap_system_discovery
+    path: $[*].Instances[*].SAPControl.Processes[*].elapsedtime
+    reason: A duration since the process start, so it changes with the clock.
+  - discovery_type: saptune_discovery
+    path: $.status["publish time"]
+    reason: A timestamp, when saptune wrote its JSON status.
+
+# Lists whose order says nothing, because the agent fills them from a Go map, whose order
+# is random. Both sides are sorted before the comparison. Every other list keeps its order.
+#
+# Agent v3.2.0 fills no list of a discovery payload from a map, and neither do agents 2.1.0
+# and 2.3.0, so this list is empty. The lists come from:
+# - XML order: the CIB (internal/core/cluster/cib), crm_mon (internal/core/cluster/crmmon)
+#   and the SAPControl answers (internal/core/sapsystem/sapcontrolapi).
+# - Directory order, sorted by name (afero.ReadDir): SAP systems and instances
+#   (FindSystems, FindInstances in internal/core/sapsystem/sapsystem.go).
+# - Command output order: SUSEConnect -s (internal/core/subscription), saptune JSON
+#   (internal/core/saptune), the HANA scripts and hdbnsutil (pkg/utils FindMatches keeps the
+#   order of repeated keys).
+# - Interface order of the kernel: ip_addresses and netmasks (getNetworksData,
+#   internal/discovery/host.go).
+# - The SBD_DEVICE value split at ";" (NewSBD, internal/core/cluster/sbd.go), and the fixed
+#   unit list of host discovery (getSystemdUnitsInfo).
+# Maps reach the payloads as JSON objects, whose key order the comparison ignores anyway:
+# SBD.Config, Profile, SystemReplication, HostConfiguration, HdbnsutilSRstate and
+# prometheus_targets. Two cloud values come from maps but are not lists: the AWS
+# data_disk_number counts the keys of block-device-mapping, and the AWS vpc_id takes the
+# first MAC of a map, so it can change between runs on an instance with more than one MAC
+# (internal/core/cloud/aws_dto.go).
+unordered: []
+
+# Values that compare as text, so the number 24 equals the string "24".
+text:
+  - discovery_type: host_discovery
+    path: $.netmasks[*]
+    reason: >-
+      The fixtures hold the netmasks as strings. Agent 3.2.0 sends numbers (Netmasks []int,
+      internal/core/hosts/discovered_host.go). Web reads both.
+
+# Addresses that the stack gives a fake host and a fixture host never had. The comparison
+# removes the stack IP of the host (the compose network address) from the list, and the
+# item at the same index from each parallel list.
+stack_address:
+  - discovery_type: host_discovery
+    list: $.ip_addresses
+    parallel: [$.netmasks]
+    reason: >-
+      Each fake host has one address on the compose network, and the agent lists every
+      interface address (getNetworksData, internal/discovery/host.go). The fixture
+      addresses come on top of it (network.addresses in the model).
+
+# Addresses that both sides lose before the comparison, with the netmask at the same index.
+# Report paths count the items that are left.
+drop_address:
+  - discovery_type: host_discovery
+    list: $.ip_addresses
+    parallel: [$.netmasks]
+    kind: loopback
+    reason: >-
+      The agent lists the addresses of `lo` first (getNetworksData,
+      internal/discovery/host.go). 127.0.0.1 is always there, and ::1 depends on the IPv6
+      setting of the container network, not on the model.
+  - discovery_type: host_discovery
+    list: $.ip_addresses
+    parallel: [$.netmasks]
+    kind: link_local
+    reason: >-
+      The kernel derives an IPv6 link-local address from the MAC of the interface, and
+      fakehost refuses link-local model addresses (crates/fakehost/src/net.rs), so the
+      fixture value cannot come back. `barbecue import` leaves them out of
+      network.addresses.
+  - discovery_type: host_discovery
+    list: $.ip_addresses
+    parallel: [$.netmasks]
+    kind: invalid
+    reason: >-
+      Some fixtures hold a value that is not an IP address (web 3.2.0
+      hana-scale-up-angi: "82ef:e867:1dcc:8e1a:50a6"). The agent parses every address
+      (net.ParseCIDR), so it never sends one.

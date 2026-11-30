@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# HANA system replication in a scale-up cluster. Each action changes every source that
+# reports the change: the crm_mon and CIB trees of the cluster, and the HANA view of each
+# host (`sap.hana`, `sap.instances`). All strings are templates: they read `params` and the
+# model as it is when the action runs.
+
+# The secondary `to` takes over from the primary `from`. The DC moves with it. Every role
+# attribute of the two nodes swaps, in crm_mon and in the CIB, so the action also works in
+# the other direction.
+hana-failover:
+  # crm_mon: the DC, the virtual IP and the promoted instance move to `to`.
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.summary.current_dc.@name", value: "{{ params.to }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.summary.current_dc.@id", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.nodes.node[name=' ~ params.to ~ '].@id') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.summary.last_change.@origin", value: "{{ params.to }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.nodes.node[name={{ params.from }}].@is_dc", value: "false" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.nodes.node[name={{ params.to }}].@is_dc", value: "true" }
+  # The virtual IP runs on the primary: one resource less on `from`, one more on `to`.
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.nodes.node[name={{ params.from }}].@resources_running", value: "{{ (at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.nodes.node[name=' ~ params.from ~ '].@resources_running') | int) - 1 }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.nodes.node[name={{ params.to }}].@resources_running", value: "{{ (at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.nodes.node[name=' ~ params.to ~ '].@resources_running') | int) + 1 }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.resource[id=rsc_ip_{{ params.sid }}_HDB{{ params.instance }}].node.@name", value: "{{ params.to }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.resource[id=rsc_ip_{{ params.sid }}_HDB{{ params.instance }}].node.@id", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.nodes.node[name=' ~ params.to ~ '].@id') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.clone[id=msl_SAPHana_{{ params.sid }}_HDB{{ params.instance }}].resource[role=Promoted].node.@name", value: "{{ params.to }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.clone[id=msl_SAPHana_{{ params.sid }}_HDB{{ params.instance }}].resource[role=Promoted].node.@id", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.nodes.node[name=' ~ params.to ~ '].@id') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.clone[id=msl_SAPHana_{{ params.sid }}_HDB{{ params.instance }}].resource[role=Unpromoted].node.@name", value: "{{ params.from }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.resources.clone[id=msl_SAPHana_{{ params.sid }}_HDB{{ params.instance }}].resource[role=Unpromoted].node.@id", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.nodes.node[name=' ~ params.from ~ '].@id') }}" }
+  # crm_mon: the role attributes of the two nodes swap.
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.node_attributes.node[name={{ params.from }}].attribute[name=hana_{{ params.sid | lower }}_clone_state].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.node_attributes.node[name=' ~ params.to ~ '].attribute[name=hana_' ~ (params.sid | lower) ~ '_clone_state].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.node_attributes.node[name={{ params.to }}].attribute[name=hana_{{ params.sid | lower }}_clone_state].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.node_attributes.node[name=' ~ params.from ~ '].attribute[name=hana_' ~ (params.sid | lower) ~ '_clone_state].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.node_attributes.node[name={{ params.from }}].attribute[name=hana_{{ params.sid | lower }}_roles].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.node_attributes.node[name=' ~ params.to ~ '].attribute[name=hana_' ~ (params.sid | lower) ~ '_roles].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.node_attributes.node[name={{ params.to }}].attribute[name=hana_{{ params.sid | lower }}_roles].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.node_attributes.node[name=' ~ params.from ~ '].attribute[name=hana_' ~ (params.sid | lower) ~ '_roles].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.node_attributes.node[name={{ params.from }}].attribute[name=hana_{{ params.sid | lower }}_sync_state].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.node_attributes.node[name=' ~ params.to ~ '].attribute[name=hana_' ~ (params.sid | lower) ~ '_sync_state].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.node_attributes.node[name={{ params.to }}].attribute[name=hana_{{ params.sid | lower }}_sync_state].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.node_attributes.node[name=' ~ params.from ~ '].attribute[name=hana_' ~ (params.sid | lower) ~ '_sync_state].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.node_attributes.node[name={{ params.from }}].attribute[name=lpa_{{ params.sid | lower }}_lpt].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.node_attributes.node[name=' ~ params.to ~ '].attribute[name=lpa_' ~ (params.sid | lower) ~ '_lpt].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.node_attributes.node[name={{ params.to }}].attribute[name=lpa_{{ params.sid | lower }}_lpt].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.node_attributes.node[name=' ~ params.from ~ '].attribute[name=lpa_' ~ (params.sid | lower) ~ '_lpt].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.node_attributes.node[name={{ params.from }}].attribute[name=master-rsc_SAPHana_{{ params.sid }}_HDB{{ params.instance }}].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.node_attributes.node[name=' ~ params.to ~ '].attribute[name=master-rsc_SAPHana_' ~ params.sid ~ '_HDB' ~ params.instance ~ '].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.node_attributes.node[name={{ params.to }}].attribute[name=master-rsc_SAPHana_{{ params.sid }}_HDB{{ params.instance }}].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.node_attributes.node[name=' ~ params.from ~ '].attribute[name=master-rsc_SAPHana_' ~ params.sid ~ '_HDB' ~ params.instance ~ '].@value') }}" }
+  # The CIB: the DC, and the role attributes in the status section.
+  - set: { path: "clusters[name={{ params.cluster }}].cib.@update-origin", value: "{{ params.to }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.@dc-uuid", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.nodes.node[name=' ~ params.to ~ '].@id') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.from }}].transient_attributes.instance_attributes.nvpair[name=master-rsc_SAPHana_{{ params.sid }}_HDB{{ params.instance }}].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].cib.status.node_state[uname=' ~ params.to ~ '].transient_attributes.instance_attributes.nvpair[name=master-rsc_SAPHana_' ~ params.sid ~ '_HDB' ~ params.instance ~ '].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.to }}].transient_attributes.instance_attributes.nvpair[name=master-rsc_SAPHana_{{ params.sid }}_HDB{{ params.instance }}].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].cib.status.node_state[uname=' ~ params.from ~ '].transient_attributes.instance_attributes.nvpair[name=master-rsc_SAPHana_' ~ params.sid ~ '_HDB' ~ params.instance ~ '].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.from }}].transient_attributes.instance_attributes.nvpair[name=hana_{{ params.sid | lower }}_clone_state].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].cib.status.node_state[uname=' ~ params.to ~ '].transient_attributes.instance_attributes.nvpair[name=hana_' ~ (params.sid | lower) ~ '_clone_state].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.to }}].transient_attributes.instance_attributes.nvpair[name=hana_{{ params.sid | lower }}_clone_state].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].cib.status.node_state[uname=' ~ params.from ~ '].transient_attributes.instance_attributes.nvpair[name=hana_' ~ (params.sid | lower) ~ '_clone_state].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.from }}].transient_attributes.instance_attributes.nvpair[name=hana_{{ params.sid | lower }}_sync_state].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].cib.status.node_state[uname=' ~ params.to ~ '].transient_attributes.instance_attributes.nvpair[name=hana_' ~ (params.sid | lower) ~ '_sync_state].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.to }}].transient_attributes.instance_attributes.nvpair[name=hana_{{ params.sid | lower }}_sync_state].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].cib.status.node_state[uname=' ~ params.from ~ '].transient_attributes.instance_attributes.nvpair[name=hana_' ~ (params.sid | lower) ~ '_sync_state].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.from }}].transient_attributes.instance_attributes.nvpair[name=hana_{{ params.sid | lower }}_roles].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].cib.status.node_state[uname=' ~ params.to ~ '].transient_attributes.instance_attributes.nvpair[name=hana_' ~ (params.sid | lower) ~ '_roles].@value') }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.to }}].transient_attributes.instance_attributes.nvpair[name=hana_{{ params.sid | lower }}_roles].@value", value: "{{ at(model, 'clusters[name=' ~ params.cluster ~ '].cib.status.node_state[uname=' ~ params.from ~ '].transient_attributes.instance_attributes.nvpair[name=hana_' ~ (params.sid | lower) ~ '_roles].@value') }}" }
+  # Both hosts: the primary and the secondary of the replication swap.
+  - set: { path: "hosts[name={{ params.from }}].sap.hana.sr.primary", value: "{{ at(model, 'hosts[name=' ~ params.from ~ '].sap.hana.sr.secondary') }}" }
+  - set: { path: "hosts[name={{ params.from }}].sap.hana.sr.secondary", value: "{{ at(model, 'hosts[name=' ~ params.from ~ '].sap.hana.sr.primary') }}" }
+  - set: { path: "hosts[name={{ params.to }}].sap.hana.sr.primary", value: "{{ at(model, 'hosts[name=' ~ params.from ~ '].sap.hana.sr.secondary') }}" }
+  - set: { path: "hosts[name={{ params.to }}].sap.hana.sr.secondary", value: "{{ at(model, 'hosts[name=' ~ params.from ~ '].sap.hana.sr.primary') }}" }
+
+# The replication between `primary` and `secondary` turns `status`: SFAIL when it breaks,
+# SOK when it works again. The cluster shows it on the secondary: its sync state, and a
+# promotion score of -INFINITY while it fails.
+hana-sr-status:
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.node_attributes.node[name={{ params.secondary }}].attribute[name=hana_{{ params.sid | lower }}_sync_state].@value", value: "{{ params.status }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.node_attributes.node[name={{ params.secondary }}].attribute[name=master-rsc_SAPHana_{{ params.sid }}_HDB{{ params.instance }}].@value", value: "{{ '-INFINITY' if params.status == 'SFAIL' else '100' }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.secondary }}].transient_attributes.instance_attributes.nvpair[name=hana_{{ params.sid | lower }}_sync_state].@value", value: "{{ params.status }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.secondary }}].transient_attributes.instance_attributes.nvpair[name=master-rsc_SAPHana_{{ params.sid }}_HDB{{ params.instance }}].@value", value: "{{ '-INFINITY' if params.status == 'SFAIL' else '100' }}" }
+  - set: { path: "hosts[name={{ params.primary }}].sap.hana.sr.status", value: "{{ params.status }}" }
+  - set: { path: "hosts[name={{ params.secondary }}].sap.hana.sr.status", value: "{{ params.status }}" }
+
+# The HANA instance of `host` stops. SAPControl reports it GRAY with only its daemon, GRAY
+# (web fixture test/fixtures/discovery/sap_system_discovery_database_stopped_instance.json).
+# The python scripts and hdbnsutil read the GRAY instance from the model. The cluster shows
+# the landscape status 1 (down) in the node's roles.
+hana-instance-stop:
+  - set: { path: "hosts[name={{ params.host }}].sap.instances[number={{ params.instance }}].processes", value: "{{ [at(model, 'hosts[name=' ~ params.host ~ '].sap.instances[number=' ~ params.instance ~ '].processes[name=hdbdaemon]')] }}" }
+  - set: { path: "hosts[name={{ params.host }}].sap.instances[number={{ params.instance }}].processes[name=hdbdaemon].dispstatus", value: "SAPControl-GRAY" }
+  - set: { path: "hosts[name={{ params.host }}].sap.instances[number={{ params.instance }}].processes[name=hdbdaemon].textstatus", value: "Stopped" }
+  - set: { path: "hosts[name={{ params.host }}].sap.instances[number={{ params.instance }}].processes[name=hdbdaemon].starttime", value: "" }
+  - set: { path: "hosts[name={{ params.host }}].sap.instances[number={{ params.instance }}].processes[name=hdbdaemon].elapsedtime", value: "" }
+  - set: { path: "hosts[name={{ params.host }}].sap.instances[number={{ params.instance }}].dispstatus", value: "SAPControl-GRAY" }
+  - set: { path: "clusters[name={{ params.cluster }}].crm_mon.node_attributes.node[name={{ params.host }}].attribute[name=hana_{{ params.sid | lower }}_roles].@value", value: "1{{ at(model, 'clusters[name=' ~ params.cluster ~ '].crm_mon.node_attributes.node[name=' ~ params.host ~ '].attribute[name=hana_' ~ (params.sid | lower) ~ '_roles].@value')[1:] }}" }
+  - set: { path: "clusters[name={{ params.cluster }}].cib.status.node_state[uname={{ params.host }}].transient_attributes.instance_attributes.nvpair[name=hana_{{ params.sid | lower }}_roles].@value", value: "1{{ at(model, 'clusters[name=' ~ params.cluster ~ '].cib.status.node_state[uname=' ~ params.host ~ '].transient_attributes.instance_attributes.nvpair[name=hana_' ~ (params.sid | lower) ~ '_roles].@value')[1:] }}" }

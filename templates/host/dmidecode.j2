@@ -1,0 +1,27 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{% import "host/_dmi.j2" as dmi %}
+{% set d = dmi.table[host.cloud.provider] %}
+# dmidecode 3.6
+Getting SMBIOS data from sysfs.
+SMBIOS 2.8 present.
+
+Handle 0x0000, DMI type 0, 24 bytes
+BIOS Information
+	Vendor: {{ d["bios-vendor"] }}
+	Version: rel-1.16.3-0-ga6ed6b701f0a-prebuilt.qemu.org
+	Release Date: 04/01/2014
+
+Handle 0x0100, DMI type 1, 27 bytes
+System Information
+	Manufacturer: {{ d["system-manufacturer"] }}
+	Product Name: {{ d["product"] }}
+	Version: {{ d["system-version"] }}
+
+Handle 0x0300, DMI type 3, 22 bytes
+Chassis Information
+	Manufacturer: {{ d["system-manufacturer"] }}
+	Type: Other
+	Asset Tag: {{ d["chassis-asset-tag"] }}

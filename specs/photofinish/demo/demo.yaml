@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry demo on a stack of demo:
+# after its action, the agents send the payloads of the entry, apart from the differences that
+# ids.yaml lists for it.
+name: "photofinish demo"
+scenario: demo
+stack: collector
+when:
+  - act: demo
+then:
+  - payloads_match:
+      fixtures:
+        - ../../../crates/barbecue/tests/fixtures/photofinish/healthy-27-node-SAP-cluster
+        - ../../../crates/barbecue/tests/fixtures/photofinish/hana-scale-out
+        - ../../../crates/barbecue/tests/fixtures/photofinish/hana-diskless-sbd
+        - ../../../crates/barbecue/tests/fixtures/photofinish/multi-tenant
+        - ../../../crates/barbecue/tests/fixtures/photofinish/hana-scale-up-angi
+        - ../../../crates/barbecue/tests/fixtures/photofinish/sap-system-java
+        - ../../../crates/barbecue/tests/fixtures/photofinish/hana-scale-up-cost-opt
+        - ../../../crates/barbecue/tests/fixtures/photofinish/hana-scale-up-multi-tier
+      ids: ../../../scenarios/photofinish/demo/ids.yaml
+      within: 120s

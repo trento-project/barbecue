@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The build needs the Rust workspace and the template library only.
+*
+!Cargo.toml
+!Cargo.lock
+!crates/
+!templates/
+crates/*/target

@@ -10,8 +10,20 @@ header:
     content: |
       SPDX-FileCopyrightText: SUSE LLC
       SPDX-License-Identifier: GPL-3.0-or-later
+  # The checker has no Jinja style. Twig uses the same {# ... #} comments. A template header
+  # is `{#-` ... `-#}` or `{#` ... `#}` so that it renders nothing.
+  languages:
+    Jinja2:
+      extensions:
+        - ".j2"
+      comment_style_id: Twig
   paths-ignore:
     - "**/etc/**"
     - "**/usr/**"
+    - "crates/barbecue-core/tests/golden/**"
+    # Discovery payloads copied from trento-project/web; each has a `.license` note.
+    - "crates/barbecue/tests/fixtures/photofinish/**"
     - ".github/dependabot.yml"
     - "LICENSE"
+    - "Cargo.lock"
+    - ".gitignore"

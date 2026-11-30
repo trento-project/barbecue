@@ -1,0 +1,9 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+#!/bin/sh
+SAPSYSTEMNAME={{ host.sap.hana.sid }}
+export SAPSYSTEMNAME
+SAPSYSTEM={{ host.sap.hana.instance }}
+export SAPSYSTEM

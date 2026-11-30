@@ -1,0 +1,29 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{#- `hdbnsutil -sr_state -sapcontrol=1` of an imported host. su runs it as <sid>adm, so the
+   user names the system; its first database instance answers with `sr_state`.
+
+   An instance that a stop operation stopped (lib/sapcontrol.j2) is offline and knows its
+   own setup only: no mappings and no tiers, its role toward the other sites unknown, as in
+   web 3.2.0's fixture test/fixtures/discovery/sap_system_discovery_database_stopped_instance.json.
+   Web then gives a stopped primary the tier 1 and a stopped secondary none
+   (lib/trento/discovery/policies/sap_system_policy.ex parse_system_replication_tier). -#}
+{% import "sap/_tool_output.j2" as tool %}
+{% import "lib/sapcontrol.j2" as sc %}
+{% set sid = (extra.user or "")[:-3] | upper %}
+{% set ns = namespace(map=none, stopped=false) %}
+{% for s in host.sap.systems if s.sid == sid %}
+{% for i in s.instances if i.sr_state is defined and ns.map is none %}
+{% set ns.map = i.sr_state %}
+{% set ns.stopped = sc.changed(model, s.sid, i) == "SAPControl-GRAY" %}
+{% endfor %}
+{% endfor %}
+{% if ns.map is not none and ns.stopped %}
+{% for key, value in ns.map | items if key in ["hasConsumers", "isConsumer", "isPrimarySuspended", "isSource", "isTakeoverActive", "mode", "online", "operation_mode", "site_id", "site_name"] %}
+{{ key }}={{ "false" if key == "online" else ("unknown" if key in ["hasConsumers", "isSource", "operation_mode"] else value) }}
+{% endfor %}
+{% elif ns.map is not none %}
+{{ tool.lines(ns.map) }}
+{%- endif %}

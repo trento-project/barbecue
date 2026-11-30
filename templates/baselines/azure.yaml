@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Best practice on Azure: the values that the checks catalog 1.4.0 expects when the provider
+# is azure. A scenario lists the baselines it uses, and its own values win.
+host:
+  # 222A57, C3166E and 53D33E: a supported sbd, the same on every node.
+  packages:
+    sbd: { version: "1.5.2+20250310.2f4d6ee", installtime: 1767225600 }
+  # 816815: sbd.service active and enabled.
+  units:
+    sbd.service: { description: Shared-storage based fencing daemon, load_state: loaded, unit_file_state: enabled, active_state: active }
+cluster:
+  # 156F64 and A1244C: token 30000 and consensus 36000 on Azure.
+  corosync: { token: 30000, consensus: 36000, join: 60, max_messages: 20, token_retransmits_before_loss_const: 10 }
+  # B089BE watchdog 60 on Azure, 68626E msgwait at least twice the watchdog, 49591F
+  # SBD_STARTMODE always on Azure.
+  sbd: { watchdog_timeout: 60, msgwait_timeout: 120, allocate_timeout: 2, loop_timeout: 1, startmode: always }

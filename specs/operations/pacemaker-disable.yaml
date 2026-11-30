@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Operations phase 1: disable pacemaker.service on node02 through web (pacemakerdisable@v1).
+# Web allows it while the unit file state that web shows is enabled (web 3.2.0
+# Trento.Operations.ClusterPolicy). The operator calls systemd over D-Bus, which fakehost turns
+# into `@systemd` calls. `DisableUnitFiles` sets the unit file state of node02 in the model, so
+# the operator's verification and the next host discovery read disabled. node01 keeps its
+# unit enabled.
+name: Operations pacemaker disable
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  # The baseline after the reset. The last run left the unit disabled.
+  - host:
+      name: node02
+      systemd_units: { contains: { name: pacemaker.service, unit_file_state: enabled } }
+      within: 120s
+when:
+  - request_operation:
+      operation: pacemaker_disable
+      target: { cluster: hana_cluster, host: node02 }
+then:
+  - operation: { target: { cluster: hana_cluster, host: node02 }, result: updated, within: 120s }
+  - host:
+      name: node02
+      systemd_units: { contains: { name: pacemaker.service, unit_file_state: disabled } }
+      within: 60s
+  - host:
+      name: node01
+      systemd_units: { contains: { name: pacemaker.service, unit_file_state: enabled } }
+  - agent_called:
+      host: node02
+      command: "@systemd"
+      args_contain: ["DisableUnitFiles pacemaker.service"]
+  - no_unmatched_calls: true

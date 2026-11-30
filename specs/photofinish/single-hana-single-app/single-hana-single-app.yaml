@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry single-hana-single-app on a
+# stack of single-hana-single-app: after its action, the agents send the payloads of the entry,
+# apart from the differences that ids.yaml lists for it.
+name: "photofinish single-hana-single-app"
+scenario: single-hana-single-app
+stack: collector
+when:
+  - act: single-hana-single-app
+then:
+  - payloads_match:
+      fixture: ../../../crates/barbecue/tests/fixtures/photofinish/single-hana-single-app
+      ids: ../../../scenarios/photofinish/single-hana-single-app/ids.yaml
+      within: 120s

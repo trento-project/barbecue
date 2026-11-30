@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Best practice on Google Cloud: the values that the checks catalog 1.4.0 expects when the
+# provider is gcp. The SBD checks do not apply on GCP. A scenario lists the baselines it uses,
+# and its own values win.
+cluster:
+  # 156F64, A1244C: token 20000 and consensus 24000 on GCP.
+  corosync: { token: 20000, consensus: 24000, join: 60, max_messages: 20, token_retransmits_before_loss_const: 10 }

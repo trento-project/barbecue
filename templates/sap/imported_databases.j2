@@ -1,0 +1,10 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{#- databases.lst of an imported database (`extra.item`): nine fields per line (sapsystem.go
+   GetDatabases). -#}
+# DATABASE:CONTAINER:USER:GROUP:USERID:GROUPID:HOST:SQLPORT:ACTIVE
+{% for d in extra.item.databases %}
+{{ d.Database | default("") }}:{{ d.Container | default("") }}:{{ d.User | default("") }}:{{ d.Group | default("") }}:{{ d.UserId | default("") }}:{{ d.GroupId | default("") }}:{{ d.Host | default("") }}:{{ d.SqlPort | default("") }}:{{ d.Active | default("") }}
+{% endfor %}

@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[toolchain]
+channel = "1.97"
+components = ["clippy", "rustfmt"]

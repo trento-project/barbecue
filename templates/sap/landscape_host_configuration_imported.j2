@@ -1,0 +1,25 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{#- `python /usr/sap/<SID>/<instance>/exe/python_support/landscapeHostConfiguration.py --sapcontrol=1`
+   of an imported instance: `host_configuration` of the instance that the script path names.
+   An instance that a stop operation stopped (lib/sapcontrol.j2) is not active: it keeps only
+   its configured roles, as in web 3.2.0's fixture
+   test/fixtures/discovery/sap_system_discovery_database_stopped_instance.json. -#}
+{% import "sap/_tool_output.j2" as tool %}
+{% import "lib/sapcontrol.j2" as sc %}
+{% set parts = args[0] | split("/") | list %}
+{% for s in host.sap.systems if s.sid == parts[3] %}
+{% for i in s.instances if i.name == parts[4] and i.host_configuration is defined %}
+{% if sc.changed(model, s.sid, i) == "SAPControl-GRAY" %}
+{% for key, value in i.host_configuration | items if key in ["host", "hostConfigRoles", "indexServerConfigRole", "nameServerConfigRole", "workerConfigGroups"] %}
+{{ key }}={{ value }}
+{% endfor %}
+hostActive=no
+hostStatus=error
+{% else %}
+{{ tool.lines(i.host_configuration) }}
+{%- endif %}
+{% endfor %}
+{% endfor %}
