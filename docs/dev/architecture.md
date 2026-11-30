@@ -10,7 +10,7 @@ controller owns the model of all the hosts and renders every answer. Each fake h
 every command, SOAP call and metadata request of its agent to the controller.
 
 ```text
- barbecue CLI (up, down, status, act, calls, tui, test, coverage, roundtrip)
+ barbecue CLI (up, down, status, act, set, reset, agent, ids, calls, tui, test, coverage, ...)
      │ HTTP, bearer token
      ▼
  controller (barbecue controller, in its own container)
@@ -53,7 +53,9 @@ The controller is `barbecue controller`. `barbecue up` runs it in the container
 
 At start, it loads the scenario (`barbecue_core::scenario::Scenario::load`):
 
-1. It reads `scenario.yaml`, `actions.yaml` and the optional `rules.yaml` of the scenario.
+1. It reads `scenario.yaml`, `actions.yaml` and the optional `rules.yaml` of the scenario. The
+   folders of `include:` in `scenario.yaml` load as scenarios of their own, and their hosts and
+   clusters join the fleet (see [Fleets](model.md#fleets)).
 2. It reads the library rules: `templates/rules.yaml`, then `templates/rules/*.yaml` in file
    name order. Both are optional. A rule ID must be unique across all of them.
 3. It merges the baselines under the values of the scenario.
@@ -85,6 +87,29 @@ the call and keeps running.
 SOAP calls take the same path: `POST /v1/hosts/<host>/soap/<instance>`, matched on the
 operation name and the fields of the request. Without a SOAP rule, the answer is a SOAP fault,
 and the call log records the call as unmatched.
+
+#### Locks and slow calls
+
+The controller keeps the state behind one lock. A command matches and renders under the read
+lock, so the commands of many hosts run in parallel. It takes the write lock only for a rule with
+effects or counters, or one whose calls a deferred effect counts. The effects then apply to the
+model of that moment. A command that rendered before a reset applies nothing after it, because
+the reset undid it. The call log has its own small lock, so a command that changes nothing else
+logs under the read lock. A command wakes the timer loop only when it moves the time at which
+the next deferred effect is due or expires.
+
+Before this, every command took the write lock for its whole call. The commands of 27 agents ran
+one at a time, and each `act`, reset and timer tick queued behind them.
+
+A command that takes more than 1 second writes a warning to the log of the controller:
+
+```text
+slow exec on <host>: <command line> took <time>, waited <time> for the state lock, handled in <time>
+```
+
+The first time is the whole call. The second is the wait for the lock, and the third the time
+that the controller needed. A long wait for the lock means that many commands or a long write
+(a reset, an action) held it.
 
 ### The call log
 
@@ -128,9 +153,9 @@ route under `/v1`.
 | `GET /v1/state` | The scenario, the salt, the generation, the model, the pending effects and the failed effects. |
 | `POST /v1/actions/{name}` | Apply a named action. |
 | `POST /v1/patches` | Apply a list of patches. |
-| `POST /v1/reset` | Load the scenario again: `{ "scenario"?: <folder name>, "salt"?: <salt> }`. |
+| `POST /v1/reset` | Load the scenario again: `{ "scenario"?: <folder name>, "salt"?: <salt>, "identities"?: "fixed" \| "salted" }`. `fixed` keeps the identities that an imported scenario pins, and is the default. |
 | `GET /v1/hosts`, `GET /v1/hosts/{host}` | The hosts: name, IP, machine ID, agent ID, instances, synced generation, agent settings. |
-| `GET /v1/hosts/{host}/files?after=<generation>` | The rendered files. Waits up to 25 seconds for a generation above `after`. |
+| `GET /v1/hosts/{host}/files?after=<generation>` | The rendered files, the `identity_generation` of the host and whether its agent runs. Waits up to 25 seconds for a generation above `after`. |
 | `POST /v1/hosts/{host}/exec` | Answer a command: `{ argv, user?, stdin? }`. |
 | `POST /v1/hosts/{host}/soap/{instance}` | Answer a SAPControl SOAP request. The header `x-barbecue-generation` names the generation of the answer. |
 | `GET /v1/hosts/{host}/agent-config` | The `agent.yaml` of the host. |
@@ -193,8 +218,19 @@ each path.
 A shim sends its command line and standard input to the controller, prints the answer and exits
 with the exit code of the answer. The agent runs the SAP tools as
 `/usr/bin/su -lc "<command>" <sid>adm`, so the `su` shim sends the inner command and the user.
-One shim call takes at most 5 seconds, retries included. If the controller does not answer in
-time, the shim exits with code 1 and a clear message, and the agent never hangs.
+A shim call has two budgets. The shim retries the connection for 5 seconds, the time that a
+controller takes to restart. Once connected, it waits up to 30 seconds for the answer, so a slow
+controller makes a command slow, not failed. If the controller does not answer in time, the shim
+exits with code 1 and a message, and the agent never hangs. A failed call also writes one line to
+the stderr of PID 1, which is the log of the container, because the agent logs only the exit
+status of a command:
+
+```text
+fakehost: shim <command line> failed after <seconds>s: <reason>
+```
+
+The reason of a failed connection names its cause, for example the refused connection. See
+[Troubleshooting](../user/troubleshooting.md#a-command-is-slow-or-fails-in-the-agent-log).
 
 This run used the shims on a Mac, against a controller without Docker:
 
@@ -237,6 +273,12 @@ mode=primary
   with `hardware` gets fake `/proc` files, and the agent reads them through `HOST_PROC`.
 - **Logs.** It copies the agent output to the container log and replaces the password of every
   URL with `***`.
+- **An outside server.** For a Trento outside the stack (`up --server-url`), compose maps a name
+  that points at the docker host with `extra_hosts` and sets `BARBECUE_KEEP_HOSTS` to the mapped
+  names. fakehost copies docker's lines for them from `/etc/hosts` at its start and appends them
+  to every `/etc/hosts` that it writes from the model. Without that, the file sync would
+  overwrite the line, and the agent would resolve the name through DNS again. With `--ca-file`,
+  fakehost also copies the CA certificate to `/etc/pki/trust/anchors/` and trusts it.
 
 The agent has no systemd in the container. It starts with `trento-agent start` and a generated
 `agent.yaml`.
@@ -248,11 +290,12 @@ The agent has no systemd in the container. It starts with `trento-agent start` a
 | Item | Value |
 |---|---|
 | Compose project | `barbecue-<project>`. The default project is `default`. |
-| State folder | `.barbecue/<project>/`: the compose file, `stack.json`, the generated secrets and the env files, mode 0600. |
-| Images | `barbecue/fakehost:rpm-3.2.0` and `barbecue/controller:local`. A project other than `default` adds `-<project>` to each tag, so it never replaces the images of another stack. |
+| State folder | `<state folder>/<project>/`: the compose file, `stack.json`, the generated secrets and the env files, mode 0600. The state folder is `BARBECUE_STATE_DIR`, else `.barbecue/` of the current folder. Only `up` creates it. |
+| Images | `barbecue/fakehost:rpm-3.2.0` and `barbecue/controller:local`. A project other than `default` adds `-<project>` to each tag, so it never replaces the images of another stack. With `--images <registry>`: `<registry>/barbecue-fakehost:<tag>-agent-3.2.0` and `<registry>/barbecue-controller:<tag>`, and the compose file has no build sections. |
+| Templates | `--templates`, else `BARBECUE_TEMPLATES`, else `templates/` two folders above the scenario, else the copy built into barbecue (the `include_dir` crate embeds `templates/`). `stack.json` records the folder, and nothing for the built-in copy. The controller image carries `/templates`, and compose mounts a folder over it only when the stack has one. |
 | Ports | On `127.0.0.1` only: web at the port base, wanda at the port base + 1, the controller at the port base + 900. The default port base is 24000. |
 | Network | `--subnet`, default `172.31.0.0/24`. The lower half holds the static IPs of the hosts. Docker gives addresses of the upper half to the other services. |
-| Server images | `trento-web:3.2.0`, `trento-wanda:2.2.0`, `trento-checks:1.4.0`, `postgres:17.5` from `registry.suse.com`, and `rabbitmq:3.12.6-management-alpine`. |
+| Server images | `registry.suse.com/trento/trento-web:3.2.0`, `registry.suse.com/trento/trento-wanda:2.2.0` and `registry.suse.com/trento/trento-checks:1.4.0`. PostgreSQL is `registry.suse.com/suse/postgres:17.5`. RabbitMQ is `docker.io/rabbitmq:3.12.6-management-alpine`, the one image that does not come from `registry.suse.com`. |
 | Platform | `linux/amd64` for every service. On an arm64 Docker host, web and wanda get `ERL_FLAGS=+JMsingle true`. |
 
 The services of a stack with a server, as `docker compose ps` showed them for the project

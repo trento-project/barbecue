@@ -65,7 +65,7 @@ without the mask.
 
 ## Errors in the agent log in the first seconds
 
-These lines are normal right after the start (from `docs/evidence/increment-a.md`):
+These lines are normal right after the start (from For developers: `docs/evidence/increment-a.md`):
 
 - One heartbeat `404` for each host. The first heartbeat reaches web before the first host
   discovery registers the host.
@@ -90,6 +90,68 @@ $ barbecue calls --project docs --unmatched
 These two calls came from shims that ran by hand. A real agent calls `corosync-cmapctl -b` and
 `hdbnsutil -sr_state -sapcontrol=1`, and rules answer both. If a real agent makes an unmatched
 call, the list is the to-do list for a new rule: see [Extend barbecue](../dev/extending.md).
+
+## A command is slow, or fails in the agent log
+
+**Symptom.** The log of a fake-host container has a line like this:
+
+```text
+fakehost: shim crm_mon -1 failed after 5.01s: barbecue: controller unreachable at http://127.0.0.1:30999 (no connection within 5s: error sending request for url (http://127.0.0.1:30999/v1/hosts/node01/exec): client error (Connect): tcp connect error: Connection refused (os error 61))
+```
+
+Or the log of the controller has a warning like this:
+
+```text
+slow exec on <host>: <command line> took <time>, waited <time> for the state lock, handled in <time>
+```
+
+The first line came from a shim that ran by hand on a Mac, so its error number is the one of
+macOS. In a container, the number is 111.
+
+**Cause.** Each command of the agent goes to the controller through a shim. The shim has two
+budgets:
+
+- It retries the connection for 5 seconds. This covers the time that a controller needs to
+  restart. A controller that stays unreachable ends the call with exit code 1, and the shim
+  writes the `fakehost: shim <command> failed after <seconds>s: <reason>` line to the log of the
+  container. The reason names the cause, for example the refused connection. The agent logs only
+  the exit status of a command, so this line is the only place that says why.
+- Once connected, it waits up to 30 seconds for the answer. A busy controller makes a command
+  slow. It does not make the command fail. The wait ends with `no answer from the controller ...
+  within 30s` only when the controller does not answer at all.
+
+A `slow exec` warning means that one command took more than 1 second in the controller. The
+three times are the whole call, the wait for the state lock and the handling. A long wait for
+the lock means that other commands, an action or a reset held it.
+
+**Fix.**
+
+- A `failed after` line with a refused connection: the controller is down or restarts. Look at it
+  with `docker compose -p barbecue-<project> ps controller`, and start the stack again if it
+  exited.
+- A single `slow exec` line right after a reset or an action is normal: the commands of many
+  agents queue behind the change.
+- Many `slow exec` lines with a long handling time: the machine is overloaded, for example by
+  image builds under emulation. Wait, or run fewer hosts.
+
+## A fleet command ends with exit code 2
+
+`act`, `set`, `reset` and `agent` wait until web shows the change, at most 50 seconds. If the
+bound ends first, the command exits with 2 and names what is missing:
+
+- `<hosts> did not apply generation <n> of the controller`: the fake host has not fetched the new
+  files. The agent may be stopped, the container may be down, or the controller may be busy.
+  Look at `barbecue status`.
+- `web does not show these hosts with a passing heartbeat: <hosts>`: web has no host, or a host
+  with another heartbeat. The agent may be stopped, or web may be slow.
+- `web still lists these paused hosts: <hosts>`: (`reset` only) web removes a host only after its
+  heartbeat stopped, so the reset waits for that. Raise the bound with `--wait=<timeout>`.
+- `no new payload from <hosts>`: on a collector stack, the agents have not sent a new payload.
+- `the controller or web did not answer`: neither answered within the bound and the grace of
+  five seconds.
+
+A command that refuses before any change exits with 1. Its message says why: an unknown action
+or host, a missing parameter, a scenario that the stack does not serve. Nothing changed.
 
 ## A spec is broken, not failed
 

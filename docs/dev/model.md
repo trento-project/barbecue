@@ -289,6 +289,16 @@ saptune-solution:
 The loader checks what it can without the model: the shape of every patch, the syntax of every
 template, the parameters of every use, and the rule of every `after` that waits for calls.
 
+`barbecue act --catalog <file or folder>` reads a catalog in the same format
+(`ActionLibrary::load_file`). `ActionLibrary::merged` joins it with the library of the stack and
+refuses a name that both define, or that two files of a folder define. The CLI expands the
+action on its own machine against the live model (`expand_staged`) and sends the patches as one
+change to `POST /v1/patches`. An action with deferred patches (`after`) cannot come from a
+catalog, because the controller keeps the deferred effects of its own rules and actions only.
+`--param` values are typed on the command line: `true` and `false` are booleans, an integer
+without a leading zero is a number, and anything else is text. `barbecue set` sends one `set`
+patch whose value is not a template.
+
 ## Baselines
 
 A baseline is a model fragment with best-practice values, in `templates/baselines/<name>.yaml`:
@@ -330,10 +340,70 @@ The loader fills each identity that the scenario does not pin
 | Cluster ID in web | UUIDv5 of that MD5, in the same namespace. |
 | HANA landscape ID | `hex(sha256("barbecue-landscape:" + salt + ":" + sid))[0..32]`. The agent reports its MD5 as the database ID. |
 
-The salt is the scenario name, or the spec name in a test run.
+The salt is the scenario name. In a test run it is the `salt` key of the spec, else the slug
+of the spec name: lowercase, with `-` between the words.
 
-TODO: after the merge of import phase 2c, add three items:
+An included folder (see [Fleets](#fleets)) takes its own scenario name as its salt. When the
+fleet loads with another salt, the folder takes `<salt>/<name>`.
 
-- The pinned identities of the imported scenarios.
-- `POST /v1/reset` with `identities: fixed | salted`.
-- The web IDs of SAP systems: UUIDv5 of the database web ID and the tenant.
+### Pinned identities
+
+An imported scenario pins every value that the agent hashes into an ID: `agent.force_id` and
+`machine_id` of each host, `authkey_hex` of each cluster and `landscape_id` of each HANA system.
+The loader fills only what the scenario leaves out, so a pinned value wins over the salt. The
+IDs that web shows then follow from the pinned values, and `ids.yaml` of the scenario maps them
+to the IDs of the photofinish fixtures.
+
+`POST /v1/reset` takes `identities: fixed | salted`. `fixed` is the default. It keeps the pinned
+identities. `salted` replaces them with identities from the salt
+(`barbecue_core::identity::salt_pinned_identities`): each host loses `agent.force_id` and gets the
+machine ID of the salt, each cluster gets the authkey of the salt, and each pinned
+`landscape_id` becomes the landscape ID of the salt and the pinned value, so the hosts of one
+database keep sharing it. The spec runner sends `salted` for a spec on a Trento server, unless the
+spec says `identities: fixed`. A hand-made scenario pins nothing, so both modes give it the same
+identities.
+
+### The IDs that web shows
+
+`barbecue ids` and `ids.yaml` use `barbecue_core::identity`:
+
+| ID in web | Derivation |
+|---|---|
+| Host | The agent ID. |
+| Cluster | UUIDv5 of the cluster ID that the agent reports (the MD5 of the authkey), in the agent namespace. |
+| Database | UUIDv5 of the database ID that the agent reports (the MD5 of the landscape ID), in the agent namespace. |
+| SAP system | UUIDv5 of the tenant, in the namespace of the web ID of its database. |
+
+`barbecue ids` refuses a scenario in which two definitions of one name get different IDs.
+
+## Fleets
+
+`scenario.yaml` may list `include:`, a list of `{ scenario: <folder>, paused: <bool> }` with
+`paused: true` as the default. Each folder is a sibling folder of the scenario. The loader
+(`barbecue_core::scenario`) loads it as a scenario of its own, with its baselines, its checks and
+its identities. Then the hosts and the clusters of the folder follow those of the including
+scenario, in list order.
+
+- A paused folder gets `agent.running: false` on each host.
+- The IP of each host of an included folder moves up by the number of hosts that come before it
+  in the fleet. The imported folders all number their hosts from `172.31.0.11`, so the fleet
+  numbers its hosts on from there, as one import of all the folders would.
+- A host name, a cluster name or a host IP that two scenarios of the fleet hold is an error that
+  names both scenarios. A folder that is listed twice, a folder that has `include:` itself and a
+  name that is not a plain sibling folder (letters, digits, `.`, `_`, `-`) are errors too.
+- The actions, the rules and the templates of an included folder stay out of the fleet.
+
+`barbecue import --photofinish` writes `demo/scenario.yaml` as such a list of eight folders. The
+file has 961 bytes, where the union of the eight models had 1.2 MB, and the loaded model is the
+same.
+
+## Agent launch values and the identity generation
+
+Each host has its own identity generation, which `GET /v1/hosts/<host>/files` returns as
+`identity_generation`. fakehost reads the host info again and restarts the agent when it changes.
+A reset gives a host a new one only when its agent ID or its launch values differ from the launch
+of its last generation, or from the model before the reset (a patch can have changed it). The
+launch values are `agent.force_id`, `HOST_PROC` (from `hardware`) and the Prometheus flags. The
+other hosts take the reset as new files, and their agents report it at their next discovery.
+Before this change, every reset restarted every agent, and a 27-host fleet sent about 150
+payloads to web at once.
