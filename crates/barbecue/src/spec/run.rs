@@ -347,7 +347,8 @@ impl<'a> Runner<'a> {
             .hosts()
             .await
             .map_err(|e| format!("reading the hosts from the controller: {e:#}"))?;
-        // The agents of the new identities start after the reset: count their calls only.
+        // Count the calls after the reset only: the agents of new identities start now, and
+        // the other agents read the files of the reset from now on.
         let baseline = steps::max_call_seq(self.controller)
             .await
             .map_err(|e| format!("reading the calls from the controller: {e:#}"))?;

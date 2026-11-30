@@ -8,7 +8,7 @@ use crate::stack::compose::Subnet;
 use anyhow::{Context as _, Result};
 use barbecue_core::agent;
 use barbecue_core::api::{
-    AgentSettings, CallKind, CallRecord, CollectedPayload, EffectFailure, ExecRequest,
+    AgentLaunch, AgentSettings, CallKind, CallRecord, CollectedPayload, EffectFailure, ExecRequest,
     ExecResponse, HostFiles, HostInfo, HostNetwork, Identities, StateView,
 };
 use barbecue_core::deferred::{self, Applied, Deferred, Failure, Pending};
@@ -173,7 +173,11 @@ struct Live {
     counters: BTreeMap<String, u64>,
     salt: String,
     generation: u64,
+    /// The newest identity generation. A host takes it when a reset changes what its agent
+    /// starts with, and a host without an entry in `identities` has it.
     identity_generation: u64,
+    /// The identity generation of each host and what its agent starts with since then.
+    identities: BTreeMap<String, HostIdentity>,
     settings: Option<AgentSettings>,
     calls: CallLog,
     /// The last payload per host (or unknown agent ID) and discovery type.
@@ -184,6 +188,22 @@ struct Live {
     started: Instant,
     /// The latest deferred effects that did not apply, at most `EFFECT_FAILURES_KEPT`.
     effect_failures: VecDeque<EffectFailure>,
+}
+
+/// What the agent of a host reads only when it starts: its agent ID (`--force-agent-id`, or
+/// the ID of /etc/machine-id, agent v3.2.0 `cmd/config.go`) and the launch settings that
+/// fakehost turns into its arguments and environment.
+#[derive(Debug, Clone, PartialEq)]
+struct Launch {
+    agent_id: String,
+    agent: AgentLaunch,
+}
+
+/// The identity generation that the controller serves to a host, and the launch it stands for.
+#[derive(Debug, Clone)]
+struct HostIdentity {
+    generation: u64,
+    launch: Launch,
 }
 
 /// How many failed deferred effects `GET /v1/state` keeps. The call log has them all, until
@@ -301,7 +321,7 @@ impl Controller {
         let (scenario, renderer, salt) =
             load(scenario_dir, templates, salt, subnet, Identities::Fixed)?;
         let (changed, _) = watch::channel(1);
-        let live = Live {
+        let mut live = Live {
             model: scenario.model.clone(),
             scenario,
             renderer,
@@ -309,6 +329,7 @@ impl Controller {
             salt,
             generation: 1,
             identity_generation: 1,
+            identities: BTreeMap::new(),
             settings: None,
             calls: CallLog::new(CALL_LOG_CAPACITY),
             collected: BTreeMap::new(),
@@ -317,6 +338,7 @@ impl Controller {
             started: Instant::now(),
             effect_failures: VecDeque::new(),
         };
+        live.renew_identities(&BTreeMap::new());
         Ok(Controller {
             live: RwLock::new(live),
             changed,
@@ -408,6 +430,7 @@ impl Controller {
             identities,
         )
         .map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
+        let before = live.launches();
         live.model = scenario.model.clone();
         live.scenario = scenario;
         live.renderer = renderer;
@@ -415,9 +438,10 @@ impl Controller {
         live.counters.clear();
         live.pending.clear();
         live.effect_failures.clear();
-        // The hosts take new agent IDs, so the payloads of the old ones say nothing.
+        // The payloads show the model before the reset, some of them under old agent IDs.
         live.collected.clear();
         live.identity_generation += 1;
+        live.renew_identities(&before);
         live.bump();
         Ok(live.view())
     }
@@ -782,6 +806,45 @@ impl Live {
         })
     }
 
+    /// What the agent of each host of the model starts with, by host name.
+    fn launches(&self) -> BTreeMap<String, Launch> {
+        self.hosts()
+            .into_iter()
+            .map(|h| {
+                let launch = Launch {
+                    agent_id: h.agent_id,
+                    agent: h.agent,
+                };
+                (h.name, launch)
+            })
+            .collect()
+    }
+
+    /// Gives the newest identity generation to every host whose agent may run with another
+    /// launch than the model has now, so fakehost restarts that agent and no other. The agent
+    /// runs with the launch of the last identity generation of its host. A patch changes the
+    /// launch in the model and restarts nothing, but fakehost reads the patched launch when its
+    /// container starts again: `before`, the launches before the reset, covers that. A host
+    /// keeps its identity generation only when both are the launch now. A host that is new to
+    /// the model takes the newest one, which no earlier host of that name had.
+    fn renew_identities(&mut self, before: &BTreeMap<String, Launch>) {
+        let newest = self.identity_generation;
+        let identities = self
+            .launches()
+            .into_iter()
+            .map(|(host, launch)| {
+                let generation = match self.identities.get(&host) {
+                    Some(known) if known.launch == launch && before.get(&host) == Some(&launch) => {
+                        known.generation
+                    }
+                    _ => newest,
+                };
+                (host, HostIdentity { generation, launch })
+            })
+            .collect();
+        self.identities = identities;
+    }
+
     fn hosts(&self) -> Vec<HostInfo> {
         self.model
             .get("hosts")
@@ -810,9 +873,13 @@ impl Live {
             .and_then(Value::as_bool)
             != Some(false);
         let files = self.world().files(host).map_err(ApiError::from)?;
+        let identity_generation = self
+            .identities
+            .get(host)
+            .map_or(self.identity_generation, |i| i.generation);
         Ok(HostFiles {
             generation: self.generation,
-            identity_generation: self.identity_generation,
+            identity_generation,
             files,
             agent_running,
         })

@@ -46,6 +46,9 @@ pub struct RenderedFile {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostFiles {
     pub generation: u64,
+    /// When it changes, fakehost reads the host info again and restarts the agent. Each host
+    /// has its own: a reset changes it only for the hosts whose agent ID or launch settings
+    /// change, so the agents of the other hosts run on and see the reset in their files.
     pub identity_generation: u64,
     pub files: Vec<RenderedFile>,
     /// False when the model has `agent.running: false` for the host. fakehost then stops

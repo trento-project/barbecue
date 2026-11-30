@@ -11,7 +11,9 @@
 //! of the scenario and the identities that it pins stay (`Identities::Fixed`). The model has
 //! no `agent.stopped` mark after the load, so every stopped agent runs again. The hosts of a
 //! paused include are paused again. A host that the scenario gained after `barbecue up` has
-//! no container, and the reset refuses it.
+//! no container, and the reset refuses it. An agent restarts only when the reset changes its
+//! agent ID or its launch settings, after a patch or an edit of the scenario. The other hosts
+//! take the reset as new files, and their agents report it at their next discoveries.
 //!
 //! Then, within one bound (`--wait`, default 50 s) that starts with the command, two steps run
 //! side by side:
