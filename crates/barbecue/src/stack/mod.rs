@@ -18,7 +18,7 @@ use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write as _;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -122,6 +122,14 @@ impl StackDir {
             .into());
         }
         let dir = dir.canonicalize().context("resolving the state folder")?;
+        let me = nix::unistd::geteuid().as_raw();
+        let root_dir = root.canonicalize().context("resolving the state root")?;
+        check_trusted(&root_dir, true, me)?;
+        check_trusted(&dir, true, me)?;
+        let info = dir.join("stack.json");
+        if info.exists() {
+            check_trusted(&info, false, me)?;
+        }
         Ok(StackDir {
             project: project.to_string(),
             root,
@@ -183,6 +191,46 @@ impl StackDir {
         let info = self.read_info()?;
         ControllerClient::new(&info.controller_url, self.controller_token()?)
     }
+}
+
+/// Why a path is not private to the user `me`, if it is not: a symbolic link, the wrong kind,
+/// another owner, or writable by the group or by others. `folder` says what it must be.
+pub(crate) fn not_private_as(path: &Path, folder: bool, me: u32) -> Option<String> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) => return Some(e.to_string()),
+    };
+    if meta.file_type().is_symlink() {
+        return Some("a symbolic link".into());
+    }
+    if folder && !meta.is_dir() {
+        return Some("not a folder".into());
+    }
+    if !folder && !meta.is_file() {
+        return Some("not a file".into());
+    }
+    if meta.uid() != me {
+        return Some(format!("owner {}, not {me}", meta.uid()));
+    }
+    if meta.mode() & 0o022 != 0 {
+        return Some(format!("mode {:o}", meta.mode() & 0o777));
+    }
+    None
+}
+
+/// Refuses a state path that another user owns or that others can write: its `stack.json`
+/// names the server and the password file that the commands then use.
+pub(crate) fn check_trusted(path: &Path, folder: bool, me: u32) -> Result<()> {
+    let Some(problem) = not_private_as(path, folder, me) else {
+        return Ok(());
+    };
+    let fix = if folder { "chmod 700" } else { "chmod 600" };
+    bail!(
+        "{} is not private to you ({problem}): barbecue will not read a stack from it. \
+         Run `{fix} {}` if it is yours, or point {STATE_DIR_ENV} to a folder that is",
+        path.display(),
+        path.display()
+    )
 }
 
 /// What a running stack looks like from the outside. Holds paths, never secrets.
@@ -533,4 +581,29 @@ pub(crate) async fn checked(response: reqwest::Response, what: &str) -> Result<r
         message,
     }
     .into())
+}
+
+#[cfg(test)]
+mod private_tests {
+    use super::*;
+
+    #[test]
+    fn another_owner_or_a_group_writable_mode_is_not_private() {
+        let tmp = tempfile::tempdir().unwrap();
+        let me = nix::unistd::geteuid().as_raw();
+        assert_eq!(not_private_as(tmp.path(), true, me), None);
+        let reason = not_private_as(tmp.path(), true, me + 1).unwrap();
+        assert!(reason.starts_with("owner "), "{reason}");
+        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o770)).unwrap();
+        assert_eq!(
+            not_private_as(tmp.path(), true, me).as_deref(),
+            Some("mode 770")
+        );
+        let message = check_trusted(tmp.path(), true, me).unwrap_err().to_string();
+        assert!(message.contains("chmod 700"), "{message}");
+        assert!(
+            message.contains(&tmp.path().display().to_string()),
+            "{message}"
+        );
+    }
 }

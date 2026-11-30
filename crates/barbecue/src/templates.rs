@@ -15,7 +15,7 @@ use anyhow::{Context, Result, ensure};
 use include_dir::{Dir, DirEntry, include_dir};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime};
@@ -302,24 +302,7 @@ fn extract(dir: &Path) -> Result<()> {
 /// Why a folder of the cache is not private to the user, if it is not: a symbolic link,
 /// not a folder, another owner, or writable by the group or by others.
 fn not_private(folder: &Path) -> Option<String> {
-    let meta = match fs::symlink_metadata(folder) {
-        Ok(meta) => meta,
-        Err(e) => return Some(e.to_string()),
-    };
-    if meta.file_type().is_symlink() {
-        return Some("a symbolic link".into());
-    }
-    if !meta.is_dir() {
-        return Some("not a folder".into());
-    }
-    let me = nix::unistd::geteuid().as_raw();
-    if meta.uid() != me {
-        return Some(format!("owner {}, not {me}", meta.uid()));
-    }
-    if meta.mode() & 0o022 != 0 {
-        return Some(format!("mode {:o}", meta.mode() & 0o777));
-    }
-    None
+    crate::stack::not_private_as(folder, true, nix::unistd::geteuid().as_raw())
 }
 
 /// The marker holds the hash, and the files are the embedded ones: the same paths, the same

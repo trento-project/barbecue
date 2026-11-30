@@ -118,6 +118,51 @@ async fn the_state_dir_comes_from_the_environment() {
     assert!(!cwd.join(".barbecue").exists());
 }
 
+/// A state folder that others can write is refused by every command that reads a stack,
+/// before it uses `stack.json`, and its message names the folder and the fix.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_state_folder_that_others_can_write_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (scenario, templates) = land(&tmp.path().join("fleet"));
+    let base = start_controller(&scenario, &templates).await;
+    let state = tmp.path().join("state");
+    let stack = write_stack(&state, &scenario, &base);
+    let cwd = tmp.path().join("elsewhere");
+    fs::create_dir_all(&cwd).unwrap();
+    let folder = stack.dir().to_path_buf();
+    let commands: [&[&str]; 3] = [&["status"], &["trento", "get", "/api/v1/hosts"], &["calls"]];
+
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o777)).unwrap();
+    for args in commands {
+        let output = barbecue(&cwd, Some(&state), args).await;
+        assert_ne!(output.status.code(), Some(0), "{args:?}: {}", text(&output));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&folder.display().to_string())
+                && stderr.contains("not private")
+                && stderr.contains("mode 777")
+                && stderr.contains("chmod 700"),
+            "{args:?}: {}",
+            text(&output)
+        );
+    }
+
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    let output = barbecue(&cwd, Some(&state), &["status"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+
+    let info = folder.join("stack.json");
+    fs::set_permissions(&info, fs::Permissions::from_mode(0o666)).unwrap();
+    let output = barbecue(&cwd, Some(&state), &["status"]).await;
+    assert_ne!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("chmod 600"),
+        "{}",
+        text(&output)
+    );
+}
+
 /// The read commands, and the fleet commands that web calls.
 const READ_COMMANDS: [&[&str]; 4] = [
     &["status"],
