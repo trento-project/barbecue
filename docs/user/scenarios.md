@@ -17,11 +17,12 @@ The pages for developers explain the model in full: [the model and the rules](..
 | Folder | What it holds |
 |---|---|
 | `scenarios/hana-scale-up/` | The hand-made scenario: two nodes, one Pacemaker cluster, one HANA database with system replication, on kvm. `barbecue up` uses it by default. |
-| `scenarios/photofinish/<name>/` | The 11 landscapes of the photofinish fixtures of web 3.2.0, made by `barbecue import`. A landscape is a set of hosts, clusters and SAP systems that belong together. |
+| `scenarios/photofinish/<name>/` | The 11 landscapes of the photofinish fixtures of web 3.2.0, made by `barbecue import`. A landscape is a set of hosts, clusters and SAP systems that belong together. The folder `demo` is a fleet of eight of them. |
 | `scenarios/variants/aws-ensa2-simple-mount/` | A copy of `aws-landscape` with an ENSA2 ASCS/ERS cluster and simple-mount file systems, for the checks that no imported landscape reaches. |
 
 `barbecue up --scenario <folder>` starts a stack for any scenario folder, also one outside
-this repository. Imported scenarios need the template library of the checkout:
+this repository. Barbecue uses the template library that is built into it. Add `--templates`
+to use the library of your checkout instead, for example after you changed a template:
 
 ```text
 barbecue up --with-server --scenario scenarios/photofinish/aws-landscape --templates templates
@@ -31,9 +32,10 @@ barbecue up --with-server --scenario scenarios/photofinish/aws-landscape --templ
 
 | File | What it holds |
 |---|---|
-| `scenario.yaml` | The model: the hosts and the clusters. |
+| `scenario.yaml` | The model: the hosts and the clusters. It may also list `include:` folders, see [Fleets](#fleets-include). |
 | `actions.yaml` | The named actions, for example `failover`. Optional. |
 | `tui.yaml` | The rows of the key state panel of `barbecue tui`. Optional. |
+| `ids.yaml` | The IDs of an imported scenario in the fixtures and in web, and the payload differences that `barbecue roundtrip` expects. Written by `barbecue import`. |
 | `rules.yaml` | Rules of this scenario that add to or replace the shared rules. Optional, see [Extend barbecue](../dev/extending.md). |
 | `overrides/` | Raw outputs that win over the rendered answers. Optional, see [Reproduce a customer's output](#reproduce-a-customers-output). |
 
@@ -153,7 +155,7 @@ Apply an action to a running stack with `barbecue act`. This run used a controll
 $ barbecue act --project docs corosync-token-drift
 Applied corosync-token-drift to hana-scale-up: generation 2.
 $ barbecue act --project docs no-such-action
-Error: POST /v1/actions/no-such-action: 404 Not Found: "no action named \"no-such-action\""
+barbecue: POST /v1/actions/no-such-action: 404 Not Found: "no action named \"no-such-action\""
 ```
 
 The second command exits with code 1. A spec applies an action with the step `act`, and a
@@ -181,6 +183,10 @@ table, and all of them are required.
 | `sap-control-command` | `id`, `sid`, `select`, `target` | A SAPControl start or stop that changes the process states step by step. |
 
 The operations use most of these actions: see [Operations](operations.md).
+
+`barbecue act <name> --param k=v --catalog <file or folder>` runs an action from a catalog of
+your own, in the format of this library: a name, then a list of patches whose strings read
+`{{ params.<name> }}`. See [Name the states](web-e2e.md#name-the-states-the-action-catalog).
 
 ## Host identities
 
@@ -213,9 +219,19 @@ A scenario can pin a value instead: `machine_id` or `agent.force_id` on a host, 
 on a cluster. The imported scenarios pin the agent IDs of their fixtures, so web shows the same
 host IDs as photofinish.
 
-TODO: after the merge of import phase 2c, describe pinned and per-spec identities: imported
-scenarios pin every identity, server specs get salted identities unless the spec says
-`identities: fixed`, and `POST /v1/reset` takes `identities: fixed | salted`.
+The imported scenarios pin every identity: `agent.force_id` and `machine_id` of each host,
+`authkey_hex` of each cluster and `landscape_id` of each HANA system. Web then shows the same host
+IDs as photofinish did. `barbecue up`, `barbecue photofinish` and collector specs keep them.
+
+A spec on a Trento server gets identities from its own salt instead, so that two specs never
+share a host, a cluster or a database in web. A spec that wants the pinned identities says so
+with the top-level key `identities: fixed` (see [Specs](specs.md#the-keys-of-a-spec)).
+The reset of the controller takes the same choice: `POST /v1/reset` has the field
+`identities`, `fixed` (the default) or `salted`. A hand-made scenario pins nothing, so both
+choices give it the identities of its salt.
+
+`barbecue ids <scenario>` prints the IDs that web shows for a scenario (see
+[Command line](cli.md#ids)).
 
 ## Imported scenarios
 
@@ -227,6 +243,7 @@ $ barbecue import crates/barbecue/tests/fixtures/photofinish/sap-system-java --o
 barbecue: imported crates/barbecue/tests/fixtures/photofinish/sap-system-java into /tmp/t10b/import-java
 $ ls /tmp/t10b/import-java
 actions.yaml
+ids.yaml
 scenario.yaml
 tui.yaml
 ```
@@ -246,13 +263,39 @@ folders to `scenarios/photofinish/`.
 `barbecue roundtrip` proves an import: it compares what the real agents send with the
 fixtures. See [Command line](cli.md#roundtrip).
 
-TODO: after the merge of import phase 2c, describe the files that it adds:
+The import also writes `ids.yaml`: the IDs of the fixtures and the IDs that web shows for the fake
+hosts, and the payload differences that the round-trip expects. A web test that holds the fixture
+IDs moves to barbecue with the `replace` map of `ids.yaml`. See [Web end-to-end tests on
+barbecue](web-e2e.md#differences-from-photofinish).
 
-- `scenarios/photofinish/photofinish.yaml`: every photofinish entry as a named action.
-- `scenarios/photofinish/demo/`: one scenario with all 49 hosts.
-- `ids.yaml` in each landscape: the fixture IDs and the barbecue IDs.
+`barbecue import --photofinish` imports all the entries of web 3.2.0. It writes these files:
 
-Until then, `scenarios/photofinish/variants.yaml` lists the variant folders.
+- `scenarios/photofinish/photofinish.yaml`: the catalog with every photofinish entry (82 of them)
+  as a named action, with the payload regions that it changes. `barbecue photofinish` reads it.
+- `scenarios/photofinish/demo/`: one fleet with all 49 hosts of the eight folders that web loads
+  on top of each other. Its `scenario.yaml` is a list of `include:` folders, so it holds no
+  copy of the hosts. Every host starts paused.
+- `ids.yaml` in each landscape.
+- The specs in `specs/photofinish/`.
+
+### Fleets: `include:`
+
+A scenario can build its fleet from other scenarios. `scenario.yaml` then lists sibling folders in
+`include:`:
+
+```yaml
+name: demo
+include:
+  - scenario: healthy-27-node-SAP-cluster
+    paused: true
+  - scenario: hana-scale-out
+    paused: true
+```
+
+Each included folder loads as it does alone. Its hosts and clusters join the fleet, in list order.
+A paused include (the default) starts its hosts with a stopped agent, so web does not see them
+until an action starts the agents. `paused: false` starts them. The rules for the IP shift, the
+salt and the refused duplicates are in [Describe the fleet](web-e2e.md#describe-the-fleet-include).
 
 ## Check an answer without a stack
 

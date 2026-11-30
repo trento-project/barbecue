@@ -72,6 +72,7 @@ is the time that the step took: the `then` step waited 8 seconds for web.
 | `scenario` | The scenario folder name, for example `hana-scale-up`. The stack must serve it. Required. |
 | `stack` | `server` (the default) for a stack with a Trento server, or `collector`. |
 | `salt` | The salt of the host identities. The default is the name in lowercase, with `-` between the words. |
+| `identities` | `salted` (the default on a Trento server) or `fixed`. See [Identities](#identities). |
 | `given`, `when`, `then` | Lists of steps. Each step is a map with one key. |
 
 An unknown key or step stops the run before any spec starts. The message names the part and
@@ -308,9 +309,55 @@ PASS Import sap-system-java payloads (specs/import/sap-system-java.yaml, 2.1s)
 `barbecue roundtrip`. A relative folder is relative to the spec file. A collector spec on a
 stack with a server is broken, and the reverse too.
 
-TODO: after the merge of import phase 2c, document the new keys and steps: the top-level key
-`identities: fixed`, the `payloads_match` fields `fixtures`, `files`, `ids` and `entry`, and the
-steps `deregister_host` and `host_deregistered`.
+### Compare single files and photofinish entries
+
+`payloads_match` takes these fields:
+
+| Field | Meaning |
+|---|---|
+| `fixture` | One fixture folder. |
+| `fixtures` | A list of fixture folders. |
+| `files` | A list of single fixture files, as a photofinish entry loads them. |
+| `types` | The discovery types to compare. All types by default. |
+| `ids` | The `ids.yaml` of the scenario: the ID map and the expected differences. |
+| `entry` | The photofinish entry whose expected differences apply (`entries` in `ids.yaml`). It needs `ids`. |
+
+A step needs `fixture`, `fixtures` or `files`. The folder of a spec for an imported landscape
+has one such spec for each photofinish entry in `specs/photofinish/<landscape>/`.
+
+## Identities
+
+An imported scenario pins the fixture identities: agent IDs, machine IDs, cluster authkeys and
+HANA landscape IDs. A spec on a Trento server replaces them with identities from the salt of the
+spec, so that two specs never share a host, a cluster or a database in web. Before it does, the
+setup deregisters the hosts of earlier identities with the same names in web, once their
+heartbeat failed.
+
+A spec can keep the pinned identities with the top-level key `identities: fixed`. The hosts then
+have the IDs of the fixtures. A collector spec always keeps them, because `payloads_match`
+compares the fixture IDs, and `identities: salted` is an error there.
+
+```yaml
+name: Fixture identities on a server
+scenario: healthy-27-node-SAP-cluster
+identities: fixed
+```
+
+## Deregister a host
+
+Two steps deregister a host in web and check the result. Both need a Trento server.
+`deregister_host` sends `DELETE /api/v1/hosts/<id>` for a host of the spec. Web 3.2.0 takes it
+only when the heartbeat of the host failed, so stop the agent first. `host_deregistered` waits
+until web lists no host with that name. This is the start of
+`specs/photofinish/healthy-27-node-SAP-cluster/server/host-vmhdbdev01-restore.yaml`:
+
+```yaml
+given:
+  - act: agent-stop-vmhdbdev01
+  - host: { name: vmhdbdev01, heartbeat: critical, within: 120s }
+  - deregister_host: vmhdbdev01
+  - host_deregistered: { name: vmhdbdev01, within: 60s }
+```
 
 ## Run specs
 
