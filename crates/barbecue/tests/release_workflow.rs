@@ -168,3 +168,29 @@ fn the_images_are_signed_with_cosign_v3() {
         Some(&json!("v3.1.4"))
     );
 }
+
+/// A tag whose CLI build fails must not push or sign images: `images` waits for `cli`.
+#[test]
+fn the_images_wait_for_the_cli_build() {
+    let workflow = workflow();
+    let needs = job(&workflow, "images")["needs"].clone();
+    let needs: Vec<&str> = match &needs {
+        Value::String(one) => vec![one.as_str()],
+        Value::Array(list) => list.iter().filter_map(Value::as_str).collect(),
+        other => panic!("needs: {other}"),
+    };
+    assert!(needs.contains(&"version"), "{needs:?}");
+    assert!(needs.contains(&"cli"), "{needs:?}");
+}
+
+/// Every action is pinned to a commit with its version in a comment, so that a reader and
+/// Dependabot can tell which release it is.
+#[test]
+fn every_action_pin_names_its_version() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/release.yml");
+    let text = std::fs::read_to_string(path).unwrap();
+    for line in text.lines().filter(|l| l.trim_start().starts_with("uses:")) {
+        let (_, comment) = line.split_once(" # v").unwrap_or(("", ""));
+        assert!(!comment.is_empty(), "no version comment: {line}");
+    }
+}
