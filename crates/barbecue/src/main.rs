@@ -32,8 +32,29 @@ enum Command {
     Down(cli::down::DownArgs),
     /// Show the hosts of a stack, as the controller and Trento see them.
     Status(cli::status::StatusArgs),
-    /// Apply a named action of the scenario, for example `failover`.
+    /// Apply a named action, for example `failover`, and wait until web shows it.
+    ///
+    /// Without `--param` and `--catalog`, the action comes from the scenario's
+    /// `actions.yaml`. With either flag, barbecue expands it on this machine from the catalog
+    /// and the built-in library, against the live model, and sends its patches. An action with
+    /// deferred patches (`after`) needs the scenario's `actions.yaml`.
+    ///
+    /// The wait (default 50s) covers the immediate part of the action on the hosts that it
+    /// changes: they apply the change, then, with a Trento server, web lists each of them with
+    /// a passing heartbeat one discovery period plus 2 s later. Without a server, until the
+    /// controller holds new payloads. Deferred effects are not waited for: the output counts
+    /// the deferred effects pending in the whole stack, not only those of this action.
+    ///
+    /// Exit codes: 0 when web shows the change, 1 when the command refuses before any change
+    /// (an unknown action, a missing or unknown parameter, a catalog error, patches that do
+    /// not apply), 2 for a timeout or an infrastructure error.
     Act(cli::act::ActArgs),
+    /// Set one value of the model, for example `hosts[name=node01].saptune.solution`, and wait
+    /// until web shows it.
+    ///
+    /// The value is JSON and is not a template. The wait and the exit codes are those of
+    /// `act`: 1 for a value that is not JSON or a path that the controller refuses.
+    Set(cli::set::SetArgs),
     /// List the calls the agents made.
     Calls(cli::calls::CallsArgs),
     /// Open the terminal UI: hosts, key state, actions and the call log.
@@ -146,6 +167,7 @@ async fn main() -> Result<()> {
         Command::Down(args) => cli::down::run(args).await,
         Command::Status(args) => cli::status::run(args).await,
         Command::Act(args) => std::process::exit(cli::exit::code_of(cli::act::run(args).await)),
+        Command::Set(args) => std::process::exit(cli::exit::code_of(cli::set::run(args).await)),
         Command::Calls(args) => cli::calls::run(args).await,
         Command::Tui(args) => barbecue::tui::run(args).await,
         Command::Trento(args) => cli::trento::run(args).await,

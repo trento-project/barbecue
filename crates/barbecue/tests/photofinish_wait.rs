@@ -492,14 +492,15 @@ async fn an_action_that_fails_to_apply_exits_1_and_changes_nothing() {
     assert_eq!(after["model"], before["model"]);
 }
 
-/// A deferred part is not waited for: `act` says how many deferred effects wait.
+/// A deferred part is not waited for: `act` says how many deferred effects of the whole
+/// stack wait.
 #[tokio::test(flavor = "multi_thread")]
 async fn act_reports_the_deferred_effects_that_wait() {
     let stack = Stack::start(false).await;
     let (output, _) = stack.barbecue(&["act", "--no-wait", "tune-later"]).await;
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     assert!(
-        text(&output).contains("; 1 deferred effects pending"),
+        text(&output).contains("; 1 deferred effect pending in the stack."),
         "{}",
         text(&output)
     );
@@ -508,6 +509,12 @@ async fn act_reports_the_deferred_effects_that_wait() {
         .await;
     let json: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(json["pending"], 2, "{}", text(&output));
+    let (output, _) = stack.barbecue(&["act", "--no-wait", "tune-later"]).await;
+    assert!(
+        text(&output).contains("; 3 deferred effects pending in the stack."),
+        "{}",
+        text(&output)
+    );
     // With nothing deferred: no note, and 0 in the JSON.
     let stack = Stack::start(false).await;
     let (output, _) = stack.barbecue(&["act", "--no-wait", "retune-a"]).await;

@@ -179,6 +179,11 @@ impl ActionLibrary {
         Ok(self)
     }
 
+    /// Whether the library has an action of this name.
+    pub fn contains(&self, name: &str) -> bool {
+        self.actions.contains_key(name)
+    }
+
     /// Checks a use: the library action exists, and `with` gives exactly its parameters.
     pub fn check_use(&self, use_action: &UseAction) -> Result<()> {
         let name = &use_action.action;
