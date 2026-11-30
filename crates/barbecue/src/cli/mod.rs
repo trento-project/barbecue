@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: SUSE LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The stack commands: `up`, `down`, `status`, `act`, `set`, `photofinish`, `agent`,
-//! `calls`, `test`, `roundtrip` and `trento`, and `import`, which needs no stack.
+//! The stack commands: `up`, `down`, `status`, `act`, `set`, `reset`, `photofinish`,
+//! `agent`, `calls`, `test`, `roundtrip` and `trento`, and `import`, which needs no stack.
 //!
 //! Progress goes to stderr. The result goes to stdout: short text for people, one JSON
 //! document with `--json`.
@@ -16,6 +16,7 @@ pub mod exit;
 pub mod ids;
 pub mod import;
 pub mod photofinish;
+pub mod reset;
 pub mod roundtrip;
 pub mod set;
 pub mod status;

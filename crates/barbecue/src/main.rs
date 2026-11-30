@@ -55,6 +55,8 @@ enum Command {
     /// The value is JSON and is not a template. The wait and the exit codes are those of
     /// `act`: 1 for a value that is not JSON or a path that the controller refuses.
     Set(cli::set::SetArgs),
+    /// Put the fleet back to its scenario as it loads and wait until web shows it.
+    Reset(cli::reset::ResetArgs),
     /// List the calls the agents made.
     Calls(cli::calls::CallsArgs),
     /// Open the terminal UI: hosts, key state, actions and the call log.
@@ -168,6 +170,7 @@ async fn main() -> Result<()> {
         Command::Status(args) => cli::status::run(args).await,
         Command::Act(args) => std::process::exit(cli::exit::code_of(cli::act::run(args).await)),
         Command::Set(args) => std::process::exit(cli::exit::code_of(cli::set::run(args).await)),
+        Command::Reset(args) => std::process::exit(cli::exit::code_of(cli::reset::run(args).await)),
         Command::Calls(args) => cli::calls::run(args).await,
         Command::Tui(args) => barbecue::tui::run(args).await,
         Command::Trento(args) => cli::trento::run(args).await,
