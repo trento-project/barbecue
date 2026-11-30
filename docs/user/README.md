@@ -23,8 +23,8 @@ Then read what you need:
 - [Specs](specs.md): write Given/When/Then tests that assert on Trento.
 - [Command line](cli.md): every subcommand, its flags and an example.
 - [Terminal UI](tui.md): watch and drive a stack from one screen.
-- [Photofinish and Cypress](photofinish-and-cypress.md): replace photofinish in the end-to-end
-  tests of web.
+- [Web end-to-end tests on barbecue](web-e2e.md): drive a fleet from the Cypress tests of web
+  with `reset`, `act`, `set` and `agent`, and load the scenario dump of a customer.
 - [Checks](checks.md): find out which checks the fake hosts answer, and flip a check result.
 - [Operations](operations.md): the 15 operations of Trento and what each one changes.
 - [Troubleshooting](troubleshooting.md): problems that users meet, and their fixes.
