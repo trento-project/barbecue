@@ -136,7 +136,7 @@ The release workflow publishes both to `ghcr.io/trento-project` (see [For develo
 `<tag>` is the version of the release without its `v`, for example `0.1.0`, or `main` for the
 newest build of the `main` branch. The release assets hold the CLI as a Linux x86_64 binary
 (`barbecue-x86_64-unknown-linux-gnu.tar.gz`). It needs glibc 2.39 or newer. SLES 15 and
-openSUSE Leap 15.6 are older: use the container images there, or build the CLI from source.
+openSUSE Leap 15.6 are older: build the CLI from source there (`cargo build --release`).
 
 A released CLI uses its own version when you give `--images` alone. A local build has no
 version, so it needs `--images-tag`:
@@ -244,10 +244,10 @@ node02     172.31.13.12    48551a7b-a68b-5e96-a07d-ad3ef3255351  unknown      -
   discovery period plus 2 seconds later web lists each of them with a passing heartbeat. The
   discovery periods are 10 seconds, and 20 seconds for subscriptions and for a whole host. On a
   collector stack, the wait ends when the controller holds a new payload of each touched host.
+  A host that is paused or stopped is not waited for.
 - The wait covers the heartbeat of the agents and one discovery period that web acknowledges.
   It does not prove that web finished projecting SAP systems, databases or clusters. A test
   that needs those checks them in the UI or the API.
-  A host that is paused or stopped is not waited for.
 - The command ends soon after its bound, five seconds at most, also when web or the controller
   stops answering.
 - `--json` prints the result, with `waited_s` (the seconds that the wait took, or `null`
