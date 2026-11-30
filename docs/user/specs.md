@@ -369,5 +369,5 @@ barbecue test --fail-fast specs/operations          # stop after the first spec 
 ```
 
 A folder gives its `*.yaml` files in sorted order, without subfolders. A stack serves one
-scenario, so run the specs of one scenario on its stack. The [CI page](../dev/ci.md) shows how
+scenario, so run the specs of one scenario on its stack. The [For developers: CI page](../dev/ci.md) shows how
 CI groups the specs by scenario.

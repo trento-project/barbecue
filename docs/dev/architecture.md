@@ -247,6 +247,9 @@ online=true
 mode=primary
 ```
 
+`Current DC` names the DC, the designated coordinator: the node that makes the decisions of the
+Pacemaker cluster.
+
 ### The run loop
 
 `fakehost run` brings the host up and keeps it in sync:

@@ -40,7 +40,9 @@ barbecue serves four jobs:
 You need Docker (Docker Desktop or Docker Engine) and the Rust toolchain that
 `rust-toolchain.toml` names. On an arm64 Mac, Docker Desktop runs the `linux/amd64` images
 with emulation. The first start builds two images and pulls the Trento Server 3.2.0 images
-from `registry.suse.com`.
+from `registry.suse.com`. On an arm64 Mac, the first `up` took about 7 minutes (7 minutes and
+13 seconds in the recorded run), most of it for the two Rust builds. Keep several gigabytes of
+disk free: see [the quick start](docs/user/quick-start.md#what-you-need).
 
 1. Get the checkout and build the command line tool. The fake agents are on the branch
    `fake-agents` of https://github.com/trento-project/barbecue until that branch merges into
@@ -64,14 +66,16 @@ from `registry.suse.com`.
 
    ```text
    Stack barbecue-docs is up.
-   Trento web:  http://localhost:30000  (user admin, password in /Volumes/workspace/barbecue-wt/docs/.barbecue/docs/admin-password)
+   Trento web:  http://localhost:30000  (user admin, password in <checkout>/.barbecue/docs/admin-password)
    Controller:  http://127.0.0.1:30900
      node01     172.31.13.11    a4514521-1676-55fc-85d0-27aaf69c3b91  registered
      node02     172.31.13.12    48551a7b-a68b-5e96-a07d-ad3ef3255351  registered
    ```
 
-3. Open `http://localhost:24000` and log in as `admin`. The password is in
-   `.barbecue/default/admin-password` of your checkout.
+3. Open the web address that `up` printed and log in as `admin`. With the defaults that is
+   `http://localhost:24000`, and the password is in `.barbecue/default/admin-password` of your
+   checkout. The run above used the project `docs` and port 30000, so it printed
+   `http://localhost:30000` and the password file `.barbecue/docs/admin-password`.
 
 4. Make the HANA secondary take over, then look at the hosts:
 

@@ -34,7 +34,8 @@ reads them. The agent inputs are grouped by source:
 | `agent` | The setup of the agent: `force_id`, `running`, `prometheus`. |
 | `hardware` | `cpus`, `sockets`, `memory_mb`, `boot_time`: fake `/proc` files that the agent reads through `HOST_PROC`. |
 
-Each item of `clusters` has `name`, `nodes`, `corosync`, `sbd`, `cib` and `crm_mon`. An imported
+Each item of `clusters` has `name`, `nodes`, `corosync`, `sbd`, `cib` and `crm_mon`. The `cib` is
+the CIB, the cluster information base that holds the Pacemaker configuration. An imported
 cluster can also have `state` (the answer of `crmadmin -qS`) and `per_node.<host>`: the answers
 of a node that saw another CIB, crm_mon or state, or that was offline.
 

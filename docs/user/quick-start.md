@@ -6,7 +6,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
 # Quick start
 
 This page starts a stack with two fake hosts and a Trento Server 3.2.0, changes it, tests it
-and stops it. If the images exist, it takes about five minutes. The first build takes longer.
+and stops it. If the images exist, it takes about five minutes. The first build takes about
+7 minutes on an arm64 Mac, because Docker emulates the amd64 images (7 minutes and 13 seconds
+in the recorded run). It is faster on an amd64 machine.
 
 The outputs on this page come from one run on an arm64 Mac, with its own project name, ports and
 subnet: `--project docs --port-base 30000 --subnet 172.31.13.0/24`. With the defaults, web
@@ -23,8 +25,12 @@ listens on port 24000, the controller on 24900, and the hosts get addresses in
   `cargo` command.
 - Network access to `registry.suse.com` and `download.opensuse.org`. The fake-host image
   installs the agent RPM 3.2.0 from the OBS project `devel:sap:trento`.
-- Free disk space for the images and the build cache. If the disk fills up, Docker Desktop
-  breaks (see [Troubleshooting](troubleshooting.md)).
+- Free disk space for the images and the build cache. A recorded run of 27 fake hosts and
+  other stacks used about 4.9 GB for the containers on the Docker VM (For developers:
+  `docs/evidence/import-phase2b.md`). The images and the build cache of the two Rust builds
+  come on top. Run `df -h` before the first build and
+  keep at least 5 GB free. If the disk fills up, Docker Desktop breaks (see
+  [Troubleshooting](troubleshooting.md)).
 
 ## 1. Get barbecue and build the command line tool
 
@@ -38,14 +44,16 @@ cargo build --release -p barbecue
 export PATH="$PWD/target/release:$PATH"
 ```
 
-Run every `barbecue` command from the checkout root. The tool keeps the state of each stack in
-`.barbecue/<project>/` of the current folder.
+Run the `barbecue` commands of this page from the checkout root, because they name the scenarios
+and specs of the checkout. The tool keeps the state of each stack in `.barbecue/<project>/` of
+the current folder, or in `<project>/` of the folder that `BARBECUE_STATE_DIR` names. A released
+tool needs no checkout: see [Command line](cli.md#prebuilt-images).
 
 ## 2. Start the stack
 
 ```text
 $ barbecue up --project docs --port-base 30000 --subnet 172.31.13.0/24 --with-server --build
-barbecue: wrote /Volumes/workspace/barbecue-wt/docs/.barbecue/docs/compose.yaml
+barbecue: wrote <checkout>/.barbecue/docs/compose.yaml
 barbecue: building the images
 ...
 barbecue: starting the controller and the server
@@ -55,7 +63,7 @@ barbecue: pushed the agent settings to the controller
 barbecue: starting the fake hosts
 barbecue: waiting for 2 hosts to register
 Stack barbecue-docs is up.
-Trento web:  http://localhost:30000  (user admin, password in /Volumes/workspace/barbecue-wt/docs/.barbecue/docs/admin-password)
+Trento web:  http://localhost:30000  (user admin, password in <checkout>/.barbecue/docs/admin-password)
 Controller:  http://127.0.0.1:30900
   node01     172.31.13.11    a4514521-1676-55fc-85d0-27aaf69c3b91  registered
   node02     172.31.13.12    48551a7b-a68b-5e96-a07d-ad3ef3255351  registered
@@ -82,8 +90,10 @@ HANA database with system replication.
 
 ## 3. Look at the stack
 
-Open `http://localhost:24000` and log in as `admin`. The password is in
-`.barbecue/default/admin-password`. Web shows two hosts, the cluster `hana_cluster` and the
+Open the web address that `up` printed and log in as `admin`. With the defaults, that is
+`http://localhost:24000` and the password is in `.barbecue/default/admin-password`. This run
+used the project `docs` and port 30000, so it printed `http://localhost:30000`, and the password
+is in `.barbecue/docs/admin-password`. Web shows two hosts, the cluster `hana_cluster` and the
 database `PRD`.
 
 The command line shows the same hosts:

@@ -11,7 +11,7 @@ host. On a fake host, the rules of those commands carry effects: changes of the 
 check that the agent does after the change, and every later discovery, see the new state.
 
 Each operation has a spec in `specs/operations/` or `specs/increment-c/`. Each spec ran live
-through web 3.2.0 and wanda 2.2.0 (see `docs/evidence/ops-phase1.md` and
+through web 3.2.0 and wanda 2.2.0 (For developers: `docs/evidence/ops-phase1.md` and
 `docs/evidence/ops-phase2.md`).
 
 ## The 15 operations
@@ -22,7 +22,7 @@ through web 3.2.0 and wanda 2.2.0 (see `docs/evidence/ops-phase1.md` and
 | `cluster_maintenance_change` | `{ cluster }` | `maintenance`, `resource_id` | One resource goes in or out of maintenance. |
 | `cluster_maintenance_change` | `{ cluster }` | `maintenance`, `node_id` | One node goes in or out of maintenance. |
 | `cluster_resource_refresh` | `{ cluster }` | `resource_id`, `node_id` (both optional) | Nothing: `crm resource refresh` answers success. |
-| `cluster_host_stop` | `{ cluster, host }` | none | The cluster stack of the host stops. The DC moves to another online node. |
+| `cluster_host_stop` | `{ cluster, host }` | none | The cluster stack of the host stops. The DC (designated coordinator, the node that makes the cluster decisions) moves to another online node. |
 | `cluster_host_start` | `{ cluster, host }` | none | The cluster stack of the host starts, after one more `crm_mon -1` call. |
 | `pacemaker_enable` | `{ cluster, host }` | none | `pacemaker.service` becomes `enabled`. |
 | `pacemaker_disable` | `{ cluster, host }` | none | `pacemaker.service` becomes `disabled`. |
@@ -126,7 +126,9 @@ barbecue controller --scenario scenarios/hana-scale-up --templates templates --l
 ```
 
 It sent `shutdown -r +1` through a `shutdown` shim as node02. A shim is a link to the `fakehost`
-binary: [Set up a scratch copy](../dev/extending.md#set-up-a-scratch-copy) creates it.
+binary. Follow [For developers: Set up a scratch copy](../dev/extending.md#set-up-a-scratch-copy)
+first: it builds the binaries and creates the link `/tmp/barbecue-scratch/shims/shutdown` that the
+command below uses.
 
 ```text
 $ BARBECUE_CONTROLLER=http://127.0.0.1:30900 BARBECUE_HOST=node02 /tmp/barbecue-scratch/shims/shutdown -r +1 "Trento host reboot"
@@ -155,8 +157,11 @@ $ curl -s http://127.0.0.1:30900/v1/state | python3 -c 'import json, sys; print(
 ]
 ```
 
-The output is shortened: the list has three effects, due after 10, 10 and 40 seconds. Twelve
-seconds later, one effect was left, and the model said that the agent of node02 was stopped:
+The output is shortened to the first effect. The list has three, and each counts from the
+command: `agent.running` becomes `false` after 10 seconds, the shutdown mark goes after 10 seconds
+too, and `agent.running` becomes `true` again after 40 seconds. Twelve seconds later, only the
+last effect was left (due in about 28 seconds), and the model said that the agent of node02 was
+stopped:
 
 ```text
 $ curl -s http://127.0.0.1:30900/v1/state | python3 -c 'import json, sys; s = json.load(sys.stdin); print(len(s["pending"]), next(h for h in s["model"]["hosts"] if h["name"] == "node02")["agent"])'
@@ -188,7 +193,7 @@ to 42 seconds.
   clustered instance only in maintenance, and in maintenance Pacemaker does not watch the
   resources.
 - The maintenance of a resource or a node changes crm_mon, which web reads. On a real cluster, crmsh
-  also writes CIB attributes. barbecue leaves them as they are.
+  also writes CIB attributes (the CIB is the cluster information base, the Pacemaker configuration). barbecue leaves them as they are.
 - A cluster stop leaves the resources as they are, and checks still get answers on the stopped
   node.
 - The reboot is faster than on a real host: 10 seconds instead of the minute that

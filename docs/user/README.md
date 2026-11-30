@@ -34,6 +34,7 @@ Words that these pages use:
 - A **stack** is a set of containers that `barbecue up` starts: the controller, one container
   for each fake host, and an optional Trento Server.
 - A **scenario** is a folder that describes the hosts, clusters and SAP systems of a stack.
+- A **fleet** is a scenario that builds its hosts from other scenarios with `include:`.
 - The **model** is the data of a scenario while the stack runs. Every answer of a fake host
   comes from it.
 - An **action** is a named change of the model, for example `failover`.

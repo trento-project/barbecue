@@ -14,7 +14,8 @@ the rules, the importer or CI. If you only run fake agents, read [docs/user/](..
   templates, effects, deferred effects and baselines.
 - [Extend barbecue](extending.md): add a command rule, a file, a SOAP operation, an effect or a
   library action, and answer a new gatherer.
-- [CI](ci.md): the two workflows, the matrix, the exit policy and the artifacts.
+- [CI](ci.md): the test workflows, the matrix, the exit policy, the release workflow and the
+  artifacts.
 - [Testing barbecue](testing.md): the conventions for tests and live runs, and the traps of the
   development setup.
 
@@ -23,6 +24,8 @@ The design and its history:
 - [Design: fake Trento agents](../design/fake-agents.md): the approach and the decisions.
 - [Design addendum: full coverage](../design/fake-agents-full-coverage.md): the model that
   mirrors the agent inputs, the import, the checks and the operations.
+- [Design: web e2e tests on barbecue](../design/web-e2e-on-barbecue.md): the commands that web's
+  Cypress suite uses, and the order of the work.
 - [Check coverage](../checks-coverage.md): how barbecue answers each check of `trento-checks`
   1.4.0.
 - `docs/evidence/`: the records of the live runs, with real output.

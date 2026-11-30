@@ -17,7 +17,7 @@ barbecue tui --project demo
 ## The screen
 
 This screen comes from a stack of the project `docs`, right after the drift spec. So the salt is
-the salt of that spec, and the corosync token is 30000:
+the salt of that spec, and the corosync token is 30000. The row `Cluster DC` shows the DC, the designated coordinator that makes the cluster decisions:
 
 ```text
 ┌ barbecue ──────────────────────────────────────────────────────────────────────────────────────────────────┐

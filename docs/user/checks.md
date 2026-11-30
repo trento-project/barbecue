@@ -12,7 +12,7 @@ each check, and a change of the model changes the result.
 
 This page explains how to find out which checks the fake hosts answer, and how to flip a check
 result in a spec. The full matrix of the 148 checks of `trento-checks` 1.4.0 is in
-[docs/checks-coverage.md](../checks-coverage.md).
+[For developers: docs/checks-coverage.md](../checks-coverage.md).
 
 ## Coverage
 
@@ -54,7 +54,7 @@ barbecue: node01: gathering 78 facts
 ```
 
 Without `--json`, the command prints a table and a summary line. The summary of a run on the
-variant scenario (`docs/evidence/checks-phase2b.md`):
+variant scenario (For developers: `docs/evidence/checks-phase2b.md`):
 
 ```text
 112 of 122 checks that apply here have a host where they apply with zero gathering errors and zero facts without value. 26 checks apply to no host
@@ -132,7 +132,7 @@ CHECK   APPLIES ON     CLEAN ON
 84 of 84 checks that apply to a landscape have a clean host there. 64 apply to no landscape: 0AA227 0B2F82 0D636F ...
 ```
 
-The merge of the checks lane (`docs/evidence/checks-phase2b.md`) ended with this line and exit
+The merge of the checks lane (For developers: `docs/evidence/checks-phase2b.md`) ended with this line and exit
 code 0:
 
 ```text
@@ -141,7 +141,7 @@ code 0:
 
 The four landscapes were `hana-scale-up`, `aws-landscape`, `hana-scale-up-angi` and the variant
 `aws-ensa2-simple-mount`. The coverage gate of CI merges the reports of every landscape (see
-[CI](../dev/ci.md)).
+[For developers: CI](../dev/ci.md)).
 
 ### The allowlist
 
@@ -161,7 +161,7 @@ An entry is `{ id, reason }`. `--allow-not-applicable <file>` reads another file
 A flip spec starts from the baselines, patches the value that one gatherer reads, and expects
 the result of one check to change. There is one flip spec for each gatherer, in
 `specs/checks/` and `specs/checks/aws-landscape/`. The table of all flip specs is in
-[docs/checks-coverage.md](../checks-coverage.md#flip-specs).
+[For developers: docs/checks-coverage.md](../checks-coverage.md#flip-specs).
 
 This is the pattern, from `specs/increment-b/drift.yaml`, shortened to one check of ten:
 
@@ -211,4 +211,4 @@ To write your own flip, find the path that the gatherer reads with `barbecue ren
 with an action or a `patch` step. See [Specs](specs.md) for the steps.
 
 A check that reads a value that no rule answers gives a gathering error. Adding an answer is a
-change of barbecue: see [Extend barbecue](../dev/extending.md#answer-a-new-gatherer).
+change of barbecue: see [For developers: Extend barbecue](../dev/extending.md#answer-a-new-gatherer).

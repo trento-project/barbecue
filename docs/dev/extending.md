@@ -70,8 +70,13 @@ corosync-cmapctl
 shutdown
 ```
 
-The commands below expect the debug build of `barbecue` on your `PATH`. The scenario copy is
-`/tmp/barbecue-scratch/scenarios/hana-scale-up`. `barbecue render` finds the template library
+The commands below expect the debug build of `barbecue` on your `PATH`. Put it there first:
+
+```text
+export PATH="${CARGO_TARGET_DIR:-$PWD/target}/debug:$PATH"
+```
+
+The scenario copy is `/tmp/barbecue-scratch/scenarios/hana-scale-up`. `barbecue render` finds the template library
 two folders above it, so the copy needs no `--templates`. The examples add these files to the
 copy:
 
@@ -193,7 +198,7 @@ totem.token (u32) = 30000
 
 `"{{ params.token }}"` is one expression, so the value stays the number 30000. Write an action so
 that it changes every source that reports the change. `hana-failover` changes crm_mon, the CIB
-and the HANA view of both hosts, because the agent reads all three.
+(the cluster information base, the Pacemaker configuration) and the HANA view of both hosts, because the agent reads all three.
 
 ## Add an effect
 
@@ -290,8 +295,10 @@ $ barbecue render --scenario /tmp/barbecue-scratch/scenarios/hana-scale-up --hos
 Error: Template { template: "cluster/corosync_cmapctl_key.j2", error: "rendering template cluster/corosync_cmapctl_key.j2: undefined value: `args[1]` is undefined (from line 1) (in cluster/corosync_cmapctl_key.j2:2)" }
 ```
 
-Put the `args` line back after the test. The call log names the rule that answered each call. If an answer changes for no visible
-reason, look there first. A scenario rule with the ID of a library rule replaces it in its place.
+Put the `args` line back after the test.
+
+The call log names the rule that answered each call. If an answer changes for no visible reason,
+look there first. A scenario rule with the ID of a library rule replaces it in its place.
 
 **File templates must not read counters.** A counter does not change the generation, so fakehost
 does not fetch the files again. Use a deferred effect for a change that a file must show.
@@ -310,7 +317,7 @@ Each change gets an offline test before the live check. The test files that matt
 |---|---|
 | `crates/barbecue-core/tests/library.rs` | The answers of the shared library for `hana-scale-up`. The checks of increment B. |
 | `crates/barbecue-core/tests/gatherers.rs` | The inputs of the checks gatherers, parsed like the agent parses them. |
-| `crates/barbecue-core/tests/operations.rs` | Offline replays of the operators: the calls of each operation in their order. |
+| `crates/barbecue-core/tests/operations.rs` | Offline replays of the operations: the calls of each operation in their order. |
 | `crates/barbecue/tests/sap_operations.rs` | The SAP start and stop replays on imported scenarios. |
 | `crates/barbecue/tests/repo_specs.rs` | Every spec of `specs/` loads, and every `act` exists. |
 | `crates/barbecue/tests/checks_specs.rs` | Every flip patch changes what the agent reads. |

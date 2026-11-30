@@ -702,4 +702,4 @@ $ barbecue controller --scenario scenarios/hana-scale-up --templates templates -
 2026-11-28T22:03:04.817053Z  INFO barbecue::controller: controller listening on 127.0.0.1:30900
 ```
 
-The HTTP API of the controller is in [Architecture](../dev/architecture.md#the-controller-api).
+The HTTP API of the controller is in [For developers: Architecture](../dev/architecture.md#the-controller-api).

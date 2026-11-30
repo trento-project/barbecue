@@ -10,7 +10,7 @@ every fake host comes from it, so all hosts agree with each other. This page exp
 scenario looks, how you change it while the stack runs, and how you check an answer without a
 stack.
 
-The pages for developers explain the model in full: [the model and the rules](../dev/model.md).
+The pages for developers explain the model in full: [For developers: the model and the rules](../dev/model.md).
 
 ## Where the scenarios are
 
@@ -36,7 +36,7 @@ barbecue up --with-server --scenario scenarios/photofinish/aws-landscape --templ
 | `actions.yaml` | The named actions, for example `failover`. Optional. |
 | `tui.yaml` | The rows of the key state panel of `barbecue tui`. Optional. |
 | `ids.yaml` | The IDs of an imported scenario in the fixtures and in web, and the payload differences that `barbecue roundtrip` expects. Written by `barbecue import`. |
-| `rules.yaml` | Rules of this scenario that add to or replace the shared rules. Optional, see [Extend barbecue](../dev/extending.md). |
+| `rules.yaml` | Rules of this scenario that add to or replace the shared rules. Optional, see [For developers: Extend barbecue](../dev/extending.md). |
 | `overrides/` | Raw outputs that win over the rendered answers. Optional, see [Reproduce a customer's output](#reproduce-a-customers-output). |
 
 The shared template library is `templates/` at the root of the checkout. It holds the rules,
@@ -60,8 +60,8 @@ Each host has these keys:
   saptune and the SAP tools.
 
 Each cluster in `clusters` has `name`, `nodes`, `corosync`, `sbd`, and two XML trees: `cib`
-(the output of `cibadmin --query --local`) and `crm_mon` (the output of
-`crm_mon -X --inactive`). The nodes of a cluster share it.
+(the CIB, the cluster information base that holds the Pacemaker configuration: the output of
+`cibadmin --query --local`) and `crm_mon` (the output of `crm_mon -X --inactive`). The nodes of a cluster share it.
 
 An XML tree is a map with the keys `tag`, `attrs` and `children`, and `text` for an element
 with text. This is the start of the CIB of `hana-scale-up`:
@@ -116,7 +116,7 @@ In an XML tree, the segments work on elements:
 - `@k` reads the attribute `k`.
 
 Values compare as text, so `[port=22]` matches the number 22. The full grammar is in
-[the model and the rules](../dev/model.md#paths).
+[For developers: the model and the rules](../dev/model.md#paths).
 
 ## Actions
 
@@ -168,7 +168,7 @@ table, and all of them are required.
 
 | Action | Parameters | Change |
 |---|---|---|
-| `hana-failover` | `cluster`, `sid`, `instance`, `from`, `to` | `to` takes over from `from`. The DC, the virtual IP, the promoted instance and the HANA roles move in crm_mon, in the CIB and on both hosts. |
+| `hana-failover` | `cluster`, `sid`, `instance`, `from`, `to` | `to` takes over from `from`. The DC (designated coordinator, the node that makes the cluster decisions), the virtual IP, the promoted instance and the HANA roles move in crm_mon, in the CIB and on both hosts. |
 | `hana-sr-status` | `cluster`, `sid`, `instance`, `primary`, `secondary`, `status` | The system replication turns `SFAIL` or `SOK`. |
 | `hana-instance-stop` | `cluster`, `host`, `sid`, `instance` | The HANA instance of the host stops (GRAY). |
 | `cluster-maintenance` | `cluster`, `on` | The whole cluster goes in or out of maintenance mode. |

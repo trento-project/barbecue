@@ -14,9 +14,12 @@ Run the three checks of `rust.yml`. All three must pass:
 
 ```text
 cargo fmt --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
+
+`--locked` makes cargo fail when `Cargo.lock` is out of date, instead of changing it. CI uses it,
+so a local run that passes without it can still fail there.
 
 - Write the failing test first. Watch it fail for the right reason, then write the code.
 - When you change a test that still passes, prove that it can fail: break the code on purpose,
@@ -57,11 +60,13 @@ Most work on rules and templates needs no stack:
 $ BARBECUE_CONTROLLER=http://127.0.0.1:30900 BARBECUE_HOST=node01 ./crmadmin -qD
 node01
 $ BARBECUE_CONTROLLER=http://127.0.0.1:30999 BARBECUE_HOST=node01 ./crm_mon -1
-barbecue: controller unreachable at http://127.0.0.1:30999 (no answer within 5s)
+barbecue: controller unreachable at http://127.0.0.1:30999 (no connection within 5s: error sending request for url (http://127.0.0.1:30999/v1/hosts/node01/exec): client error (Connect): tcp connect error: Connection refused (os error 61))
+fakehost: shim crm_mon -1 failed after 5.01s: barbecue: controller unreachable at http://127.0.0.1:30999 (no connection within 5s: error sending request for url (http://127.0.0.1:30999/v1/hosts/node01/exec): client error (Connect): tcp connect error: Connection refused (os error 61))
 ```
 
 The second shim exited with code 1 after 5 seconds, because no controller listened on that
-port. The offline tests in `crates/barbecue-core/tests/` and `crates/barbecue/tests/` use the
+port. It printed the message twice: once as the answer of the command, and once as the log line
+of a failed call (outside a container, on stderr). The offline tests in `crates/barbecue-core/tests/` and `crates/barbecue/tests/` use the
 same code as the controller, so they never disagree with it.
 
 ## One cargo target for each worktree

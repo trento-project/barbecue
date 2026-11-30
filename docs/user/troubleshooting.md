@@ -6,7 +6,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 # Troubleshooting
 
 This page lists problems that users of barbecue meet, with their causes and fixes. Problems of
-people who change barbecue itself are in [Testing barbecue](../dev/testing.md).
+people who change barbecue itself are in [For developers: Testing barbecue](../dev/testing.md).
 
 ## Docker Desktop stops building after the disk was full
 
@@ -36,8 +36,9 @@ images take several gigabytes.
 The fake-host image is `linux/amd64`, because Trento supports the agent on x86_64 only. All
 images of the stack run as `linux/amd64`, and Docker Desktop emulates them on an arm64 Mac.
 
-The BEAM of web and wanda runs stale JIT code under emulation, unless it maps its code once. On
-an arm64 Docker host, `barbecue up` gives web and wanda the variable `ERL_FLAGS=+JMsingle true`.
+Web and wanda run on the BEAM, the Erlang virtual machine. The BEAM has a JIT (a just-in-time
+compiler that turns code into machine code while it runs). Under emulation, the JIT code can
+go stale, unless the BEAM maps its code once. On an arm64 Docker host, `barbecue up` gives web and wanda the variable `ERL_FLAGS=+JMsingle true`.
 RabbitMQ does not get it: its image runs OTP 25, which rejects the flag and starts fine without
 it.
 
@@ -89,7 +90,7 @@ $ barbecue calls --project docs --unmatched
 
 These two calls came from shims that ran by hand. A real agent calls `corosync-cmapctl -b` and
 `hdbnsutil -sr_state -sapcontrol=1`, and rules answer both. If a real agent makes an unmatched
-call, the list is the to-do list for a new rule: see [Extend barbecue](../dev/extending.md).
+call, the list is the to-do list for a new rule: see [For developers: Extend barbecue](../dev/extending.md).
 
 ## A command is slow, or fails in the agent log
 
