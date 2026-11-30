@@ -147,3 +147,34 @@ fn ids_of_an_include_fleet_cover_every_base() {
         }
     }
 }
+
+/// `barbecue ids .` inside a fleet folder finds the includes beside it, as the absolute path
+/// does.
+#[test]
+fn ids_of_dot_inside_a_fleet_folder_match_the_absolute_path() {
+    let root = tempfile::tempdir().unwrap();
+    copy_dir(
+        &photofinish("hana-scale-up-angi"),
+        &root.path().join("hana-scale-up-angi"),
+    );
+    let fleet = root.path().join("fleet");
+    fs::create_dir_all(&fleet).unwrap();
+    fs::write(
+        fleet.join("scenario.yaml"),
+        "name: fleet\ninclude:\n  - { scenario: hana-scale-up-angi }\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_barbecue"))
+        .current_dir(&fleet)
+        .args(["ids", ".", "--json", "--templates"])
+        .arg(repo_root().join("templates"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "barbecue ids . failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dot: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(dot, ids_of(&fleet));
+}

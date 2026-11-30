@@ -25,6 +25,7 @@ impl Scenario {
     /// merge under the scenario's own values, see [`apply_baselines`]. The sibling folders
     /// that `include` lists add their hosts and clusters, see [`include_bases`].
     pub fn load(scenario_dir: &Path, templates_dir: &Path, salt: Option<&str>) -> Result<Scenario> {
+        let scenario_dir = &resolved(scenario_dir);
         let (name, mut model, includes) = read_scenario(scenario_dir)?;
         let actions_file = scenario_dir.join("actions.yaml");
         let definitions: BTreeMap<String, ActionDef> =
@@ -110,6 +111,13 @@ fn paused_by_default() -> bool {
     true
 }
 
+/// The absolute path of a scenario folder, so that `.` and a relative path have a parent
+/// (the folder of the includes) and a name, as an absolute path does. A path that does not
+/// resolve stays as it is: the read of its `scenario.yaml` then fails with it.
+fn resolved(dir: &Path) -> PathBuf {
+    dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf())
+}
+
 /// `scenario.yaml` of a folder: the scenario name (the `name` key, else the folder name),
 /// the model without `include`, and the includes.
 fn read_scenario(dir: &Path) -> Result<(String, Value, Vec<Include>)> {
@@ -139,6 +147,7 @@ fn read_scenario(dir: &Path) -> Result<(String, Value, Vec<Include>)> {
 /// `scenario.yaml` files alone. It reads no template and checks nothing more:
 /// [`Scenario::load`] does that.
 pub fn host_names(scenario_dir: &Path) -> Result<(String, Vec<String>)> {
+    let scenario_dir = &resolved(scenario_dir);
     let names = |model: &Value| -> Vec<String> {
         model
             .get("hosts")
