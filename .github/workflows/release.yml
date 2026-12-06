@@ -81,6 +81,7 @@ jobs:
     needs: version
     if: needs.version.outputs.release == 'true'
     runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -90,14 +91,33 @@ jobs:
         # binary. The asset name barbecue-<target>.tar.gz has the arch and the OS, which is
         # what jaxxstorm/action-install-gh-release matches without settings.
         include:
-          # A fixed image, not ubuntu-latest: the CLI needs the glibc of its runner or newer.
+          # The CLI needs the glibc it was built with, or newer. SLES 15 SP4 has glibc 2.31,
+          # so the binary runs on SLES 15 SP4, openSUSE Leap 15.4 and every newer system.
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-24.04
+            container: registry.suse.com/bci/bci-base:15.4@sha256:5f0d026bbf4f1e90b563f69327aea6a3d8744a31c346008bf0556f732ed6236c
     steps:
+      # The base image has no compiler, git or rustup. With git, actions/checkout clones
+      # instead of downloading an archive.
+      - name: Install the build tools
+        run: zypper -n in --no-recommends gcc gzip tar curl git-core
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Install rustup
+        env:
+          RUSTUP_VERSION: 1.29.3
+          RUSTUP_INIT_SHA256: b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+        run: |
+          curl -sSfo /tmp/rustup-init \
+            "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/x86_64-unknown-linux-gnu/rustup-init"
+          echo "$RUSTUP_INIT_SHA256  /tmp/rustup-init" | sha256sum -c -
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install

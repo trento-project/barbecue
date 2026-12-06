@@ -135,8 +135,9 @@ building them:
 The release workflow publishes both to `ghcr.io/trento-project` (see [For developers: CI](../dev/ci.md#releaseyml-publish-a-release)).
 `<tag>` is the version of the release without its `v`, for example `0.1.0`, or `main` for the
 newest build of the `main` branch. The release assets hold the CLI as a Linux x86_64 binary
-(`barbecue-x86_64-unknown-linux-gnu.tar.gz`). It needs glibc 2.39 or newer. SLES 15 and
-openSUSE Leap 15.6 are older: build the CLI from source there (`cargo build --release`).
+(`barbecue-x86_64-unknown-linux-gnu.tar.gz`). It needs glibc 2.31 or newer, so it runs on
+SLES 15 SP4, openSUSE Leap 15.4 and newer systems. On older systems, build the CLI from
+source (`cargo build --release`).
 
 A released CLI uses its own version when you give `--images` alone. A local build has no
 version, so it needs `--images-tag`:
