@@ -11,7 +11,7 @@ use crate::api::RenderedFile;
 use crate::deferred::{Deferred, Work};
 use crate::model::{Change, CommandRule, Effect, FileEncoding, FileRule, Patch, Rules, SoapRule};
 use crate::patch;
-use crate::render::{self, RenderContext, Renderer};
+use crate::render::{self, ConvertedModel, RenderContext, Renderer};
 use anyhow::Context as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -65,6 +65,8 @@ pub struct World<'a> {
     pub renderer: &'a Renderer,
     pub library: &'a ActionLibrary,
     pub model: &'a Value,
+    /// `model` converted once for many renders, see [`ConvertedModel`].
+    pub converted_model: Option<&'a ConvertedModel>,
     pub counters: &'a BTreeMap<String, u64>,
 }
 
@@ -136,6 +138,7 @@ impl<'a> World<'a> {
     ) -> RenderContext<'c> {
         RenderContext {
             model: self.model,
+            converted_model: self.converted_model,
             host,
             args,
             counters: self.counters,
@@ -457,6 +460,7 @@ impl<'a> World<'a> {
             let render_with = |use_action: &UseAction, model: &Value| -> anyhow::Result<_> {
                 let ctx = render::template_context(&RenderContext {
                     model,
+                    converted_model: None,
                     host: &host_value,
                     args: call.args(),
                     counters: self.counters,

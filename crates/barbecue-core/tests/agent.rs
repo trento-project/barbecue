@@ -82,6 +82,7 @@ fn templates_see_the_forced_agent_id() {
         renderer: &renderer,
         library: &library,
         model: &scenario.model,
+        converted_model: None,
         counters: &counters,
     };
     assert_eq!(world.host("node01").unwrap()["agent_id"], FIXTURE_ID);

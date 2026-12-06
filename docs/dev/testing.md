@@ -121,8 +121,8 @@ Record each live run with its real output in `docs/evidence/`, without secrets.
 broad one takes calls from the library. The call log names the rule that answered. See
 [Extend barbecue](extending.md#traps).
 
-**File templates must not read counters.** A counter does not change the generation. So fakehost
-does not fetch the files again, and the file stays old.
+**File templates must not read counters.** A counter does not change the generation. The
+controller renders the files of a host once for each generation, so the file stays old.
 
 **Secrets stay in `.barbecue/`.** The generated passwords and tokens live in
 `.barbecue/<project>/` with mode 0600. Let the CLI read them. `barbecue trento get <path>` asks

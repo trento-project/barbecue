@@ -76,6 +76,7 @@ impl Ops {
             renderer: &self.renderer,
             library: &self.scenario.library,
             model: &self.model,
+            converted_model: None,
             counters: &self.counters,
         }
     }
@@ -92,6 +93,7 @@ impl Ops {
             renderer: &self.renderer,
             library: &self.scenario.library,
             model: &self.model,
+            converted_model: None,
             counters: &self.counters,
         };
         let applied = deferred::tick(&mut self.pending, &world, self.now);
@@ -129,6 +131,7 @@ impl Ops {
             renderer: &self.renderer,
             library: &self.scenario.library,
             model: &self.model,
+            converted_model: None,
             counters: &self.counters,
         };
         let rule = world

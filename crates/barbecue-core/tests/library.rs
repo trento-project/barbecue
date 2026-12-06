@@ -65,6 +65,7 @@ impl Fixture {
             renderer: &self.renderer,
             library: &self.scenario.library,
             model: &self.model,
+            converted_model: None,
             counters: &self.counters,
         }
     }
@@ -387,6 +388,7 @@ fn a_hex_file_that_is_not_hex_names_its_template() {
         renderer: &fixture.renderer,
         library: &fixture.scenario.library,
         model: &fixture.model,
+        converted_model: None,
         counters: &fixture.counters,
     };
     let error = world.files("node01").unwrap_err();

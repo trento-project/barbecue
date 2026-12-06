@@ -22,10 +22,42 @@ pub struct Renderer {
 
 pub struct RenderContext<'a> {
     pub model: &'a Json,
+    /// `model` as a template value, converted before (see [`ConvertedModel`]). Without it,
+    /// each render converts the model.
+    pub converted_model: Option<&'a ConvertedModel>,
     pub host: &'a Json,
     pub args: &'a [String],
     pub counters: &'a BTreeMap<String, u64>,
     pub extra: Json,
+}
+
+/// The model as a template value. Each render needs the whole model, and converting a large
+/// model takes long. So convert it once and give it to many renders. A render uses it only
+/// for the model that it came from: for another model, the render converts that model.
+/// Make a new one when the model changes.
+#[derive(Clone)]
+pub struct ConvertedModel {
+    /// The address of the model that it came from.
+    source: usize,
+    value: Value,
+}
+
+impl ConvertedModel {
+    pub fn new(model: &Json) -> ConvertedModel {
+        ConvertedModel {
+            source: address(model),
+            value: ser(model),
+        }
+    }
+
+    /// The template value, when `model` is the model that it came from.
+    fn of(&self, model: &Json) -> Option<Value> {
+        (self.source == address(model)).then(|| self.value.clone())
+    }
+}
+
+fn address(model: &Json) -> usize {
+    std::ptr::from_ref(model).addr()
 }
 
 impl Renderer {
@@ -204,10 +236,15 @@ fn template_error(error: anyhow::Error) -> minijinja::Error {
 
 /// The variables of a template: `model`, `host`, `cluster`, `args`, `counters` and
 /// `extra`. `cluster` is the item of `model.clusters` whose `nodes` hold the host's name, or
-/// `none`.
+/// `none`. The counters and the rest are converted for each render, so they are always the
+/// current ones. Only the model can come converted (see [`ConvertedModel`]).
 pub(crate) fn template_context(ctx: &RenderContext) -> Value {
+    let model = ctx
+        .converted_model
+        .and_then(|converted| converted.of(ctx.model))
+        .unwrap_or_else(|| ser(ctx.model));
     context! {
-        model => ser(ctx.model),
+        model => model,
         host => ser(ctx.host),
         cluster => ser(host_cluster(ctx.model, ctx.host)),
         args => ser(ctx.args),

@@ -92,6 +92,7 @@ impl Fixture {
             renderer: &self.renderer,
             library: &self.scenario.library,
             model: &self.model,
+            converted_model: None,
             counters: &self.counters,
         }
     }

@@ -9,19 +9,19 @@ use anyhow::{Context as _, Result};
 use barbecue_core::agent;
 use barbecue_core::api::{
     AgentLaunch, AgentSettings, CallKind, CallRecord, CollectedPayload, EffectFailure, ExecRequest,
-    ExecResponse, HostFiles, HostInfo, HostNetwork, Identities, StateView,
+    ExecResponse, HostFiles, HostInfo, HostNetwork, Identities, RenderedFile, StateView,
 };
 use barbecue_core::deferred::{self, Applied, Deferred, Failure, Pending};
 use barbecue_core::identity;
 use barbecue_core::model::{After, CommandRule, Effect, MetadataRule, Patch, Scenario};
 use barbecue_core::patch;
-use barbecue_core::render::{RenderContext, Renderer};
+use barbecue_core::render::{ConvertedModel, RenderContext, Renderer};
 use barbecue_core::rules::override_path;
 use barbecue_core::surface::{Call, RenderError, World};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -192,6 +192,21 @@ struct Live {
     started: Instant,
     /// The latest deferred effects that did not apply, at most `EFFECT_FAILURES_KEPT`.
     effect_failures: VecDeque<EffectFailure>,
+    /// The files that hosts polled at the current generation. A files poll holds the read
+    /// lock of the state, so the cache has its own lock, like the call log.
+    files_cache: Mutex<FilesCache>,
+    /// The model as a template value. The first render of a generation converts it, and the
+    /// renders after it use it. `bump` drops it: every change of the model calls `bump`.
+    converted_model: OnceLock<ConvertedModel>,
+}
+
+/// The rendered files of each host at one generation. Each host polls its files again at
+/// the end of each long poll, also when nothing changed, and the files of a large model
+/// take long to render.
+#[derive(Default)]
+struct FilesCache {
+    generation: u64,
+    hosts: BTreeMap<String, Vec<RenderedFile>>,
 }
 
 /// What the agent of a host reads only when it starts: its agent ID (`--force-agent-id`, or
@@ -382,6 +397,8 @@ impl Controller {
             pending: Pending::default(),
             started: Instant::now(),
             effect_failures: VecDeque::new(),
+            files_cache: Mutex::default(),
+            converted_model: OnceLock::new(),
         };
         live.renew_identities(&BTreeMap::new());
         Ok(Controller {
@@ -778,6 +795,7 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 impl Live {
     fn bump(&mut self) {
         self.generation += 1;
+        self.converted_model = OnceLock::new();
         self.changed.send_replace(self.generation);
     }
 
@@ -806,6 +824,7 @@ impl Live {
             renderer: &self.renderer,
             library: &self.scenario.library,
             model: &self.model,
+            converted_model: None,
             counters: &self.counters,
         };
         let applied = deferred::tick(&mut self.pending, &world, now);
@@ -978,6 +997,10 @@ impl Live {
             renderer: &self.renderer,
             library: &self.scenario.library,
             model: &self.model,
+            converted_model: Some(
+                self.converted_model
+                    .get_or_init(|| ConvertedModel::new(&self.model)),
+            ),
             counters: &self.counters,
         }
     }
@@ -988,7 +1011,7 @@ impl Live {
             .pointer("/agent/running")
             .and_then(Value::as_bool)
             != Some(false);
-        let files = self.world().files(host).map_err(ApiError::from)?;
+        let files = self.rendered_files(host)?;
         let identity_generation = self
             .identities
             .get(host)
@@ -999,6 +1022,37 @@ impl Live {
             files,
             agent_running,
         })
+    }
+
+    /// The files of a host, rendered once per generation. They read the model, the rules and
+    /// the templates, and each of those changes only with a new generation. The counters
+    /// change without one, so file templates must not read them (see `World::files`). The
+    /// caller holds the read lock, so the generation stays the same until the files are in
+    /// the cache.
+    fn rendered_files(&self, host: &str) -> Result<Vec<RenderedFile>, ApiError> {
+        let cache = || {
+            self.files_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        {
+            let cache = cache();
+            if cache.generation == self.generation
+                && let Some(files) = cache.hosts.get(host)
+            {
+                return Ok(files.clone());
+            }
+        }
+        let files = self.world().files(host).map_err(ApiError::from)?;
+        let mut cache = cache();
+        if cache.generation != self.generation {
+            *cache = FilesCache {
+                generation: self.generation,
+                hosts: BTreeMap::new(),
+            };
+        }
+        cache.hosts.insert(host.to_string(), files.clone());
+        Ok(files)
     }
 
     /// Matches and renders an exec under the read lock. A call that changes nothing else is
@@ -1179,6 +1233,7 @@ impl Live {
             renderer: &self.renderer,
             library: &self.scenario.library,
             model: &self.model,
+            converted_model: None,
             counters: &self.counters,
         };
         let applied =
@@ -1291,6 +1346,7 @@ impl Live {
         let extra = serde_json::to_value(request).map_err(|e| ApiError::Internal(e.to_string()))?;
         let ctx = RenderContext {
             model: &self.model,
+            converted_model: None,
             host: &host_value,
             args: &[],
             counters: &self.counters,
@@ -1538,6 +1594,226 @@ copy-flag:
             tokio::task::yield_now().await;
         }
         assert_eq!(node01(&c.state().await.model)["flag"], "later");
+    }
+
+    /// `probe` counts its calls and leaves the generation as it is. `/etc/probes` shows the
+    /// count. A file template must not read counters (see `World::files`): here the count
+    /// only shows when the controller renders the files again. `show` answers with the flag
+    /// of node01 as the model has it, and the count. `flip` changes the flag.
+    const FILE_RULES: &str = r#"
+commands:
+  - id: probe
+    command: probe
+    stdout: ""
+    counters: [probes]
+  - id: show
+    command: show
+    template: show.j2
+  - id: flip
+    command: flip
+    stdout: ""
+    effects:
+      - set: { path: "hosts[name=node01].flag", value: flipped }
+files:
+  - id: flag
+    path: /etc/flag
+    template: files/flag.j2
+  - id: probes
+    path: /etc/probes
+    template: files/probes.j2
+  - id: agent-id
+    path: /etc/agent-id
+    template: files/agent_id.j2
+"#;
+
+    fn files_controller(dir: &TempDir) -> Arc<Controller> {
+        let templates = dir.path().join("templates");
+        write(&templates.join("rules/files.yaml"), FILE_RULES);
+        write(&templates.join("files/flag.j2"), "{{ host.flag }}\n");
+        write(
+            &templates.join("files/probes.j2"),
+            "{{ counters.probes | default(0) }}\n",
+        );
+        write(
+            &templates.join("files/agent_id.j2"),
+            "{{ host.agent_id }}\n",
+        );
+        write(
+            &templates.join("show.j2"),
+            "{{ model.hosts[0].flag }} {{ counters.probes | default(0) }}\n",
+        );
+        controller(dir)
+    }
+
+    /// The text of the file at `path`.
+    fn text(files: &HostFiles, path: &str) -> String {
+        use base64::Engine as _;
+        let file = files
+            .files
+            .iter()
+            .find(|f| f.path == path)
+            .unwrap_or_else(|| panic!("no {path} in {files:?}"));
+        let content = base64::engine::general_purpose::STANDARD
+            .decode(&file.content_b64)
+            .unwrap();
+        String::from_utf8(content).unwrap()
+    }
+
+    /// Each host polls its files again at the end of each long poll, also when nothing has
+    /// changed. The files of a large model take long to render, so that poll answers with the
+    /// files of the generation. `probe` changes a counter and not the generation, so only a
+    /// new render shows it. The paused clock ends the long poll at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_files_poll_without_a_change_does_not_render_the_files_again() {
+        let dir = TempDir::new().unwrap();
+        let c = files_controller(&dir);
+        let first = c.files("node01", 0).await.unwrap();
+        assert_eq!(text(&first, "/etc/probes"), "0\n");
+        c.exec("node01", request(&["probe"])).await.unwrap();
+        let again = c.files("node01", first.generation).await.unwrap();
+        assert_eq!(again.generation, first.generation);
+        assert_eq!(
+            text(&again, "/etc/probes"),
+            "0\n",
+            "the poll rendered the files again"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn files_are_rendered_again_after_a_patch() {
+        let dir = TempDir::new().unwrap();
+        let c = files_controller(&dir);
+        let first = c.files("node01", 0).await.unwrap();
+        assert_eq!(text(&first, "/etc/flag"), "before\n");
+        let patch = Patch::Set {
+            path: "hosts[name=node01].flag".into(),
+            value: Value::from("patched"),
+        };
+        c.patches(&[patch]).await.unwrap();
+        let next = c.files("node01", first.generation).await.unwrap();
+        assert!(next.generation > first.generation);
+        assert_eq!(text(&next, "/etc/flag"), "patched\n");
+    }
+
+    /// A deferred effect changes the model from the timer loop, without a request. The paused
+    /// clock moves to the effect, 10 s on, before the end of the long poll.
+    #[tokio::test(start_paused = true)]
+    async fn files_are_rendered_again_after_a_deferred_effect_applies() {
+        let dir = TempDir::new().unwrap();
+        let c = files_controller(&dir);
+        tokio::spawn(c.clone().run_timers());
+        let first = c.files("node01", 0).await.unwrap();
+        c.exec("node01", request(&["later"])).await.unwrap();
+        let next = c.files("node01", first.generation).await.unwrap();
+        assert!(next.generation > first.generation);
+        assert_eq!(text(&next, "/etc/flag"), "later\n");
+    }
+
+    /// A patch of the forced agent ID restarts no agent. The reset that takes it away again
+    /// gives node01 a new identity generation, so fakehost restarts its agent.
+    #[tokio::test(start_paused = true)]
+    async fn files_after_a_reset_carry_the_new_identity_generation_and_the_reset_model() {
+        let dir = TempDir::new().unwrap();
+        let c = files_controller(&dir);
+        let first = c.files("node01", 0).await.unwrap();
+        let force = Patch::Merge {
+            path: "hosts[name=node01]".into(),
+            value: serde_json::json!({"agent": {"force_id": "forced"}}),
+        };
+        c.patches(&[force]).await.unwrap();
+        let forced = c.files("node01", first.generation).await.unwrap();
+        assert_eq!(text(&forced, "/etc/agent-id"), "forced\n");
+        assert_eq!(forced.identity_generation, first.identity_generation);
+
+        c.reset(ResetRequest::default()).await.unwrap();
+        let reset = c.files("node01", forced.generation).await.unwrap();
+        assert_eq!(reset.identity_generation, first.identity_generation + 1);
+        assert_eq!(text(&reset, "/etc/agent-id"), text(&first, "/etc/agent-id"));
+    }
+
+    /// The answer of `show` on node01.
+    async fn show(c: &Controller) -> String {
+        c.exec("node01", request(&["show"])).await.unwrap().stdout
+    }
+
+    /// The controller converts the model once for each generation, not for each render. It
+    /// never changes the model without a new generation. Here the test does, to show whether
+    /// the exec converted the model again.
+    #[tokio::test]
+    async fn an_exec_reuses_the_converted_model_of_its_generation() {
+        let dir = TempDir::new().unwrap();
+        let c = files_controller(&dir);
+        assert_eq!(show(&c).await, "before 0\n");
+        c.live.write().await.model["hosts"][0]["flag"] = Value::from("unseen");
+        assert_eq!(
+            show(&c).await,
+            "before 0\n",
+            "the exec converted the model again"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_exec_shows_a_patch_at_once() {
+        let dir = TempDir::new().unwrap();
+        let c = files_controller(&dir);
+        assert_eq!(show(&c).await, "before 0\n");
+        let patch = Patch::Set {
+            path: "hosts[name=node01].flag".into(),
+            value: Value::from("patched"),
+        };
+        c.patches(&[patch]).await.unwrap();
+        assert_eq!(show(&c).await, "patched 0\n");
+    }
+
+    #[tokio::test]
+    async fn an_exec_shows_the_effect_of_a_call_at_once() {
+        let dir = TempDir::new().unwrap();
+        let c = files_controller(&dir);
+        assert_eq!(show(&c).await, "before 0\n");
+        c.exec("node01", request(&["flip"])).await.unwrap();
+        assert_eq!(show(&c).await, "flipped 0\n");
+    }
+
+    /// The timer loop applies the effect of `later` 10 s after the call. The files poll waits
+    /// for that change, and the paused clock gets there at once.
+    #[tokio::test(start_paused = true)]
+    async fn an_exec_shows_a_deferred_effect_once_it_applies() {
+        let dir = TempDir::new().unwrap();
+        let c = files_controller(&dir);
+        tokio::spawn(c.clone().run_timers());
+        let generation = c.generation().await;
+        assert_eq!(show(&c).await, "before 0\n");
+        c.exec("node01", request(&["later"])).await.unwrap();
+        c.files("node01", generation).await.unwrap();
+        assert_eq!(show(&c).await, "later 0\n");
+    }
+
+    #[tokio::test]
+    async fn an_exec_shows_the_model_of_a_reset() {
+        let dir = TempDir::new().unwrap();
+        let c = files_controller(&dir);
+        let patch = Patch::Set {
+            path: "hosts[name=node01].flag".into(),
+            value: Value::from("patched"),
+        };
+        c.patches(&[patch]).await.unwrap();
+        assert_eq!(show(&c).await, "patched 0\n");
+        c.reset(ResetRequest::default()).await.unwrap();
+        assert_eq!(show(&c).await, "before 0\n");
+    }
+
+    /// Counters change without a new generation, and command templates can read them.
+    #[tokio::test]
+    async fn an_exec_shows_the_counters_of_now_within_a_generation() {
+        let dir = TempDir::new().unwrap();
+        let c = files_controller(&dir);
+        let generation = c.generation().await;
+        assert_eq!(show(&c).await, "before 0\n");
+        c.exec("node01", request(&["probe"])).await.unwrap();
+        assert_eq!(show(&c).await, "before 1\n");
+        c.exec("node01", request(&["probe"])).await.unwrap();
+        assert_eq!(show(&c).await, "before 2\n");
+        assert_eq!(c.generation().await, generation);
     }
 
     /// The log lines of the tracing events, as `barbecue controller` prints them.

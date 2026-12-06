@@ -111,6 +111,39 @@ The first time is the whole call. The second is the wait for the lock, and the t
 that the controller needed. A long wait for the lock means that many commands or a long write
 (a reset, an action) held it.
 
+#### The files of a host
+
+Each fake host long-polls its files. If the generation of the controller is not the one that the
+host sent, the controller answers at once. Else it waits up to 25 seconds for a change, then
+answers with the files of the current generation. As a result, each host fetches its files at
+least every 25 seconds, even without a change.
+
+The controller renders the files of a host once for each generation and keeps them until the
+generation changes. The files read the model, the rules and the templates. The rules and the
+templates change only at a reset. A reset and every change of the model raise the generation.
+The counters change without a new generation, so file templates must not read them (see
+[Traps](testing.md#traps)). The identity generation and the agent state come fresh with each
+answer.
+
+#### The model as a template value
+
+Each template sees the whole model. The template engine needs the model as a template value,
+and the conversion of a large model takes long. So the controller converts the model once for
+each generation, at the first render. Every file, command and SOAP render of that generation
+uses this value. A change of the model raises the generation, and the next render converts the
+model again. Each render converts the host, the counters and the arguments again. So a command
+template always sees the counters of now.
+
+Before these two changes, each poll rendered the files again, and each render converted the
+whole model again. The photofinish demo has 49 hosts and a model of 1 MB. On a fast laptop, the
+files of one host took about 0.2 seconds of CPU, and a command took up to 10 milliseconds. On an
+emulated x86 VM with 2 vCPUs, these times are about 10 times longer. There, the polls of the
+paused hosts kept both cores busy, and other calls waited for many seconds.
+
+Now the files of one host take about 14 milliseconds on the same laptop, and a command takes less
+than 1 millisecond. After a change of the model, the 49 hosts get their new files in about 0.3
+seconds of CPU, before about 8 seconds.
+
 ### The call log
 
 The call log keeps the newest 10,000 records. A record has a sequence number, the time, the

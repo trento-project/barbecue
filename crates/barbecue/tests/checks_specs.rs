@@ -121,6 +121,7 @@ fn surface(scenario: &Scenario, model: &serde_json::Value) -> BTreeMap<String, S
         renderer: &renderer,
         library: &scenario.library,
         model,
+        converted_model: None,
         counters: &counters,
     };
     let probes: [&[&str]; 3] = [

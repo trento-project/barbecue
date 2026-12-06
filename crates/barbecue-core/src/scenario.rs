@@ -623,6 +623,7 @@ fn apply_baselines(model: &mut Value, templates_dir: &Path) -> Result<()> {
             };
             let ctx = render::template_context(&RenderContext {
                 model: &scenario,
+                converted_model: None,
                 host,
                 args: &[],
                 counters: &counters,

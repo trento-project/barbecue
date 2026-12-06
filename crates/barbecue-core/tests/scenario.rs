@@ -558,6 +558,7 @@ fn rendered_files(
         renderer: &renderer,
         library: &scenario.library,
         model: &scenario.model,
+        converted_model: None,
         counters: &counters,
     };
     let files = world.files(host).map_err(|e| e.to_string())?;
@@ -644,6 +645,7 @@ fn rendered(
         renderer: &renderer,
         library: &scenario.library,
         model: &scenario.model,
+        converted_model: None,
         counters: &counters,
     };
     world.files(host).unwrap()
@@ -726,6 +728,7 @@ fn a_mode_expr_that_is_not_an_octal_text_is_an_error_that_names_the_rule() {
             renderer: &renderer,
             library: &scenario.library,
             model: &scenario.model,
+            converted_model: None,
             counters: &counters,
         };
         let error = world.files("n1").unwrap_err().to_string();

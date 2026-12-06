@@ -41,6 +41,7 @@ fn files_with(host: Value) -> BTreeMap<String, String> {
         renderer: &renderer,
         library: &scenario.library,
         model: &model,
+        converted_model: None,
         counters: &counters,
     };
     world

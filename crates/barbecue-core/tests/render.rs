@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: SUSE LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use barbecue_core::render::{RenderContext, Renderer};
+use barbecue_core::render::{ConvertedModel, RenderContext, Renderer};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -18,6 +18,7 @@ fn context<'a>(
 ) -> RenderContext<'a> {
     RenderContext {
         model,
+        converted_model: None,
         host,
         args,
         counters,
@@ -386,4 +387,45 @@ fn cib_primitives_lists_the_primitives_of_a_type_with_their_parameters() {
         )
         .unwrap();
     assert_eq!(none, "0");
+}
+
+/// A render with a converted model does not convert the model again. Here the model changes
+/// after the conversion, at the same address, so the render shows the model as it was
+/// converted. The controller makes a new converted model at each change of the model.
+#[test]
+fn a_render_reuses_the_converted_model() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let mut model = json!({"flag": "converted"});
+    let converted = ConvertedModel::new(&model);
+    model["flag"] = json!("changed");
+    let host = json!({"name": "node01"});
+    let counters = BTreeMap::new();
+    let ctx = RenderContext {
+        converted_model: Some(&converted),
+        ..context(&model, &host, &[], &counters)
+    };
+    assert_eq!(
+        renderer.render_str("{{ model.flag }}", &ctx).unwrap(),
+        "converted"
+    );
+}
+
+/// A converted model belongs to the model that it came from. A render of another model, such
+/// as the copy that an effect changes, converts that model.
+#[test]
+fn a_converted_model_is_not_used_for_another_model() {
+    let renderer = Renderer::new(&fixtures().join("templates"), Path::new("/nonexistent")).unwrap();
+    let first = json!({"flag": "first"});
+    let other = json!({"flag": "other"});
+    let converted = ConvertedModel::new(&first);
+    let host = json!({"name": "node01"});
+    let counters = BTreeMap::new();
+    let ctx = RenderContext {
+        converted_model: Some(&converted),
+        ..context(&other, &host, &[], &counters)
+    };
+    assert_eq!(
+        renderer.render_str("{{ model.flag }}", &ctx).unwrap(),
+        "other"
+    );
 }
