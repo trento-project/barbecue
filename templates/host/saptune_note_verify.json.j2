@@ -1,0 +1,33 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{# `saptune --format json note verify` (the schema of the agent's fixture
+   test/fixtures/gatherers/saptune-note-verify.output). `host.saptune.verifications` lists
+   {note_id, note_version, parameter, compliant, expected_value, actual_value,
+   override_value}. A verification without `override_value` has no "override value" key. #}
+{% set s = host.saptune %}
+{% set ns = namespace(items=[]) %}
+{% for v in s.verifications | default([]) %}
+{% if v.override_value is defined %}
+{% set item = {"Note ID": v.note_id, "Note version": v.note_version, "parameter": v.parameter, "compliant": v.compliant, "expected value": v.expected_value, "actual value": v.actual_value, "override value": v.override_value} %}
+{% else %}
+{% set item = {"Note ID": v.note_id, "Note version": v.note_version, "parameter": v.parameter, "compliant": v.compliant, "expected value": v.expected_value, "actual value": v.actual_value} %}
+{% endif %}
+{% set ns.items = ns.items + [item] %}
+{% endfor %}
+{{ {
+  "$schema": "file:///usr/share/saptune/schemas/1.0/saptune_note_verify.schema.json",
+  "publish time": "2026-11-27 09:12:41.000",
+  "argv": (["saptune"] + args) | join(" "),
+  "pid": 6594,
+  "command": "note verify",
+  "exit code": 0 if s.compliant else 1,
+  "result": {
+    "verifications": ns.items,
+    "attentions": [],
+    "Notes enabled": s.notes if s.solution else [],
+    "system compliance": s.compliant
+  },
+  "messages": []
+} | tojson(true) }}

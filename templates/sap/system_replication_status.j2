@@ -1,0 +1,77 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{% import "lib/macros.j2" as m %}
+{% set hana = host.sap.hana %}
+{% set sr = hana.sr %}
+{% set instance = host.sap.instances | default([]) | selectattr("number", "equalto", hana.instance) | first %}
+{% set running = instance is defined and instance.dispstatus != "SAPControl-GRAY" %}
+{% set nr = hana.instance %}
+{% if host.name != sr.primary.host or not running %}
+{# A secondary, or a stopped primary, reports only its own site. Web needs local_site_id
+   (keys as in web's fixture test/fixtures/discovery/sap_system_discovery_database_secondary.json). #}
+{% set own = m.site_nr(hana.site) %}
+this system is either not running or not primary system replication site
+SAPCONTROL-OK: <begin>
+local_site_id={{ own }}
+site/{{ own }}/SITE_NAME={{ hana.site }}
+{% if host.name != sr.primary.host %}
+site/{{ own }}/SOURCE_SITE_ID={{ m.site_nr(sr.primary.site) }}
+site/{{ own }}/PRIMARY_MASTERS={{ sr.primary.host }}
+site/{{ own }}/REPLICATION_MODE={{ sr.mode | upper }}
+{% else %}
+site/{{ own }}/REPLICATION_MODE=PRIMARY
+{% endif %}
+SAPCONTROL-OK: <end>
+{% else %}
+{% set ok = sr.status == "SOK" %}
+{% set my_site = hana.site %}
+{% set peer_site = sr.secondary.site %}
+SAPCONTROL-OK: <begin>
+{% for svc in [{"name": "nameserver", "port": "01"}, {"name": "indexserver", "port": "03"}] %}
+{% set base = "service/" ~ host.name ~ "/3" ~ nr ~ svc.port ~ "/" %}
+{{ base }}SHIPPED_LOG_POSITION_TIME=2026-11-27 09:12:13.059197
+{{ base }}LAST_LOG_POSITION_TIME=2026-11-27 09:12:13.059197
+{{ base }}SHIPPED_FULL_REPLICA_DURATION=4060418
+{{ base }}SHIPPED_LAST_DELTA_REPLICA_START_TIME=-
+{{ base }}SHIPPED_FULL_REPLICA_SIZE=1913069568
+{{ base }}SITE_ID={{ m.site_nr(my_site) }}
+{{ base }}LAST_LOG_POSITION=37624000
+{{ base }}SECONDARY_ACTIVE_STATUS={{ "YES" if ok else "NO" }}
+{{ base }}LAST_SAVEPOINT_LOG_POSITION=37624081
+{{ base }}FULL_SYNC=DISABLED
+{{ base }}OPERATION_MODE={{ sr.operation_mode }}
+{{ base }}SHIPPED_LAST_FULL_REPLICA_START_TIME=2026-11-26 08:43:29.183940
+{{ base }}LAST_SAVEPOINT_VERSION=510
+{{ base }}LAST_SAVEPOINT_START_TIME=2026-11-27 09:11:11.401787
+{{ base }}SERVICE_NAME={{ svc.name }}
+{{ base }}PORT=3{{ nr }}{{ svc.port }}
+{{ base }}SHIPPED_DELTA_REPLICA_COUNT=0
+{{ base }}LAST_RESET_TIME=2026-11-26 08:43:19.530050
+{{ base }}SECONDARY_FAILOVER_COUNT=0
+{{ base }}SHIPPED_FULL_REPLICA_COUNT=1
+{{ base }}SHIPPED_LOG_BUFFERS_DURATION=139833248
+{{ base }}REPLICATION_STATUS_DETAILS=
+{{ base }}SHIPPED_DELTA_REPLICA_SIZE=0
+{{ base }}SHIPPED_LOG_POSITION=37624000
+{{ base }}SHIPPED_DELTA_REPLICA_DURATION=0
+{{ base }}RESET_COUNT=0
+{{ base }}SHIPPED_LAST_DELTA_REPLICA_SIZE=0
+{{ base }}SHIPPED_LAST_DELTA_REPLICA_END_TIME=-
+{{ base }}SITE_NAME={{ my_site }}
+{{ base }}SECONDARY_SITE_NAME={{ peer_site }}
+{{ base }}REPLAYED_LOG_POSITION_TIME=2026-11-27 09:12:13.059197
+{{ base }}SHIPPED_LAST_FULL_REPLICA_END_TIME=2026-11-26 08:43:33.244358
+{{ base }}CREATION_TIME=2026-11-26 08:43:19.530050
+{% endfor %}
+site/{{ m.site_nr(peer_site) }}/SITE_NAME={{ peer_site }}
+site/{{ m.site_nr(peer_site) }}/SOURCE_SITE_ID={{ m.site_nr(my_site) }}
+site/{{ m.site_nr(peer_site) }}/REPLICATION_MODE={{ sr.mode | upper }}
+site/{{ m.site_nr(peer_site) }}/REPLICATION_STATUS={{ "ACTIVE" if ok else "ERROR" }}
+overall_replication_status={{ "ACTIVE" if ok else "ERROR" }}
+site/{{ m.site_nr(my_site) }}/REPLICATION_MODE=PRIMARY
+site/{{ m.site_nr(my_site) }}/SITE_NAME={{ my_site }}
+local_site_id={{ m.site_nr(my_site) }}
+SAPCONTROL-OK: <end>
+{% endif %}

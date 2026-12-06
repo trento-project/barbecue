@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry java-system on a stack of
+# sap-system-java: after its action, the agents send the payloads of the entry, apart from the
+# differences that ids.yaml lists for it.
+name: "photofinish java-system"
+scenario: sap-system-java
+stack: collector
+when:
+  - act: java-system
+then:
+  - payloads_match:
+      fixture: ../../../crates/barbecue/tests/fixtures/photofinish/sap-system-java
+      ids: ../../../scenarios/photofinish/sap-system-java/ids.yaml
+      within: 120s

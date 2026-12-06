@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# saptune applies the HANA solution: the values that the checks catalog 1.4.0 expects from
+# saptune on a HANA host. An imported landscape never gets this baseline: its hosts carry the
+# saptune state of their fixture (installed or not, and the raw `saptune status`), and a
+# baseline must not hide it. A scenario lists the baselines it uses, and its own values win.
+host:
+  packages:
+    saptune: { version: "3.1.2" }
+  units:
+    saptune.service: { unit_file_state: enabled, active_state: active }
+  # 3A59DC and 3AD734: the HANA solution with the same notes on every node.
+  saptune:
+    solution: HANA
+    compliant: true
+    notes: ["941735", "1771258", "2684254", "1680803"]
+    # `saptune note verify`: compliant, the same on every node, no override (3A9890).
+    verifications:
+      - { note_id: "1771258", note_version: "6", parameter: LIMIT_@sapsys_hard_nofile, compliant: true, expected_value: "@sapsys hard nofile 1048576", actual_value: "@sapsys hard nofile 1048576" }
+      - { note_id: "2684254", note_version: "26", parameter: kernel.numa_balancing, compliant: true, expected_value: "0", actual_value: "0" }

@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+token-drift:
+  - set: { path: "clusters[name=hana_cluster].token", value: 5000 }
+  - unset: { path: "clusters[name=hana_cluster].nodes.1" }
+  - increment: { path: "clusters[name=hana_cluster].drifts", by: 1 }

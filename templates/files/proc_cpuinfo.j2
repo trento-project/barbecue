@@ -1,0 +1,25 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{# The fake /proc/cpuinfo of `host.hardware`. gopsutil v3.21.11 (agent v3.2.0) counts the
+   `processor` lines (cpu.Counts), and the agent takes the `physical id` of the last block plus
+   one as the socket count (getCPUSocketCount over cpu.Info). The last block carries
+   sockets - 1, so any count works. No `cache size` line: cpu.Info fails on a value that is not
+   a number. No model name that gopsutil Virtualization reads as a kvm guest. #}
+{% set hw = host.hardware %}
+{% set cpus = hw.cpus | default(1) %}
+{% set sockets = hw.sockets | default(1) %}
+{% for i in range(cpus) %}
+processor	: {{ i }}
+vendor_id	: GenuineIntel
+cpu family	: 6
+model		: 85
+model name	: Intel(R) Xeon(R) Platinum 8272CL CPU @ 2.60GHz
+stepping	: 7
+{% if sockets > 0 %}
+physical id	: {{ sockets - 1 if loop.last else (i * sockets) // cpus }}
+{% endif %}
+core id		: {{ i }}
+
+{% endfor %}

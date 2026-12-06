@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The applied saptune solution of `host`. `solution: null` means that none is applied.
+saptune-solution:
+  - set: { path: "hosts[name={{ params.host }}].saptune.solution", value: "{{ params.solution }}" }

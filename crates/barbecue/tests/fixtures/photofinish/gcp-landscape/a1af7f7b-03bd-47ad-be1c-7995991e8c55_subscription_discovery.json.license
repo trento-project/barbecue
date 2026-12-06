@@ -1,0 +1,5 @@
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Copied unchanged from trento-project/web 3.2.0,
+test/fixtures/scenarios/gcp-landscape/a1af7f7b-03bd-47ad-be1c-7995991e8c55_subscription_discovery.json

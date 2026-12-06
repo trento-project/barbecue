@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Flip of the fstab gatherer (agent v3.2.0 gatherers/fstab.go reads /etc/fstab). Check E090D8
+# wants /usr/sap on a local file system. The ascs-ers baseline mounts it from xfs. The patch
+# makes it nfs4 on vmnwdev01, and the check turns warning.
+# The imported aws-landscape: the ASCS/ERS cluster netweaver_cluster (SID NWD, ENSA1,
+# resource-managed file systems) on vmnwdev01 (ASCS00) and vmnwdev02 (ERS10), with the
+# aws and ascs-ers baselines that the loader detects. Run on a stack of that landscape:
+#   barbecue up --with-server --scenario scenarios/photofinish/aws-landscape --templates templates
+#   barbecue test specs/checks/aws-landscape
+# The patch changes the gathered value, and the next execution reads it. Check IDs are
+# quoted: YAML reads some as numbers.
+name: Checks flip fstab
+scenario: aws-landscape
+given:
+  - hosts_registered: { count: 6, heartbeat: passing }
+  - cluster: { name: netweaver_cluster, type: ascs_ers, provider: aws, within: 120s }
+  - select_checks: { cluster: netweaver_cluster, checks: ["E090D8"] }
+  - start_checks: { cluster: netweaver_cluster }
+  - check_result: { cluster: netweaver_cluster, check: "E090D8", result: passing, within: 120s }
+when:
+  - patch:
+      - set: { path: "hosts[name=vmnwdev01].os.fstab[1].fs_type", value: nfs4 }
+  - start_checks: { cluster: netweaver_cluster }
+then:
+  - check_result: { cluster: netweaver_cluster, check: "E090D8", result: warning, within: 120s }
+  - no_unmatched_calls: true

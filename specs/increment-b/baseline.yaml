@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Increment B: the ten checks of docs/checks-coverage.md run on the cluster. The agents gather
+# every fact from rendered files and faked commands, and every check passes, because the model
+# follows the SUSE best practice for kvm. Check IDs are quoted: YAML reads 822E47 as a number.
+name: Increment B baseline checks
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  # The expected values of the checks depend on the provider.
+  - cluster: { name: hana_cluster, type: hana_scale_up, provider: kvm, within: 120s }
+when:
+  - select_checks:
+      cluster: hana_cluster
+      checks: ["156F64", "A1244C", "6E9B82", "822E47", "0B6DB2", "68626E", "B089BE", "205AF7", "3A59DC", "3AD734"]
+  - start_checks: { cluster: hana_cluster }
+then:
+  - execution: { cluster: hana_cluster, status: completed, within: 120s }
+  - check_result: { cluster: hana_cluster, check: "156F64", result: passing }
+  - check_result: { cluster: hana_cluster, check: "A1244C", result: passing }
+  - check_result: { cluster: hana_cluster, check: "6E9B82", result: passing }
+  - check_result: { cluster: hana_cluster, check: "822E47", result: passing }
+  - check_result: { cluster: hana_cluster, check: "0B6DB2", result: passing }
+  - check_result: { cluster: hana_cluster, check: "68626E", result: passing }
+  - check_result: { cluster: hana_cluster, check: "B089BE", result: passing }
+  - check_result: { cluster: hana_cluster, check: "205AF7", result: passing }
+  - check_result: { cluster: hana_cluster, check: "3A59DC", result: passing }
+  - check_result: { cluster: hana_cluster, check: "3AD734", result: passing }
+  - agent_called: { host: node01, command: corosync-cmapctl, args_contain: ["-b"] }
+  - agent_called: { host: node02, command: saptune, args_contain: ["--non-compliance-check"] }
+  - no_unmatched_calls: true

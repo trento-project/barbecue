@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The host itself: identity files, subscription and packages (`host.packages`, keyed by
+# package name).
+commands:
+  # An imported host (`barbecue import`) holds the `SUSEConnect -s` list of its fixture as
+  # it is. The agent keeps every key it knows (internal/core/subscription).
+  - id: suseconnect-products
+    when: host.subscription is defined and host.subscription is mapping and "products" in host.subscription
+    command: SUSEConnect
+    args: { exact: ["-s"] }
+    template: host/suseconnect_products.json.j2
+  - id: suseconnect-status
+    when: host.subscription is defined
+    command: SUSEConnect
+    args: { exact: ["-s"] }
+    template: host/suseconnect.json.j2
+  - id: rpm-saptune-version
+    when: host.packages is defined and "saptune" in host.packages
+    command: rpm
+    args: { exact: ["-q", "--qf", "%{VERSION}", "saptune"] }
+    template: host/rpm_saptune_version.j2
+  # A host with `packages` but no saptune: rpm fails as for a package that is not there, and
+  # saptune discovery reports saptune_installed false.
+  - id: rpm-saptune-missing
+    when: host.packages is defined and "saptune" not in host.packages
+    command: rpm
+    args: { exact: ["-q", "--qf", "%{VERSION}", "saptune"] }
+    stdout: "package saptune is not installed\n"
+    exit_code: 1
+  # package_version@v1 (agent v3.2.0 internal/factsengine/gatherers/packageversion.go)
+  # runs /usr/bin/rpm with this --qf format and one package name. `host.packages.<name>` is
+  # one {version, installtime} map, or a list of them. A package that the host lacks answers
+  # like the real rpm: "package <name> is not installed", exit 1. A host without `packages`
+  # has no rule, so fakehost falls back to the real rpm.
+  - id: rpm-query-package-version
+    when: host.packages is defined
+    command: rpm
+    args: { regex: '^-q --qf VERSION=%\{VERSION\}\nINSTALLTIME=%\{INSTALLTIME\}\n---\n \S+$' }
+    template: host/rpm_package_version.j2
+    exit_code_expr: "0 if args[3] in host.packages else 1"
+
+files:
+  - id: hostname
+    path: /etc/hostname
+    template: files/hostname.j2
+  - id: machine-id
+    path: /etc/machine-id
+    template: files/machine_id.j2
+  # The fake /proc of `host.hardware` ({cpus, sockets, memory_mb, boot_time}). fakehost
+  # starts the agent with HOST_PROC pointing here, so gopsutil (agent v3.2.0) reads the
+  # cpu_count, socket_count, total_memory_mb and last_boot_timestamp of host discovery from
+  # these files (crates/fakehost/src/launch.rs).
+  - id: host-proc-cpuinfo
+    path: /var/lib/barbecue/proc/cpuinfo
+    template: files/proc_cpuinfo.j2
+    when: &hardware host.hardware is defined and host.hardware is mapping
+  - id: host-proc-meminfo
+    path: /var/lib/barbecue/proc/meminfo
+    template: files/proc_meminfo.j2
+    when: *hardware
+  - id: host-proc-stat
+    path: /var/lib/barbecue/proc/stat
+    template: files/proc_stat.j2
+    when: *hardware
+  - id: host-proc-uptime
+    path: /var/lib/barbecue/proc/uptime
+    template: files/proc_uptime.j2
+    when: *hardware

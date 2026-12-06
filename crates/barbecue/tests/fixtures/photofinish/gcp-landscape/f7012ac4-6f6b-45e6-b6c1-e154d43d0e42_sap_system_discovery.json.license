@@ -1,0 +1,5 @@
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Copied unchanged from trento-project/web 3.2.0,
+test/fixtures/scenarios/gcp-landscape/f7012ac4-6f6b-45e6-b6c1-e154d43d0e42_sap_system_discovery.json

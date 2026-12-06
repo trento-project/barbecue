@@ -1,0 +1,22 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{% set instance = host.sap.instances | selectattr("number", "equalto", extra.instance) | first %}
+{# The processes of the instance as the model lists them. A stopped HANA lists only its
+   daemon, GRAY (web fixture test/fixtures/discovery/sap_system_discovery_database_stopped_instance.json). #}
+<GetProcessListResponse xmlns="urn:SAPControl">
+  <process>
+{% for p in instance.processes %}
+    <item>
+      <name>{{ p.name }}</name>
+      <description>{{ p.description }}</description>
+      <dispstatus>{{ p.dispstatus }}</dispstatus>
+      <textstatus>{{ p.textstatus }}</textstatus>
+      <starttime>{{ p.starttime }}</starttime>
+      <elapsedtime>{{ p.elapsedtime }}</elapsedtime>
+      <pid>{{ p.pid }}</pid>
+    </item>
+{% endfor %}
+  </process>
+</GetProcessListResponse>

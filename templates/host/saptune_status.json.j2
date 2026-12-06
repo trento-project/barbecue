@@ -1,0 +1,44 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{% import "lib/macros.j2" as m %}
+{% set s = host.saptune %}
+{# The systemd units of saptune and of the tools it replaces: [UnitFileState, ActiveState], or
+   [] for a unit that is not there. #}
+{% set units = host.units | default({}) %}
+{# A null or empty solution means that none is enabled or applied, and no note with it. #}
+{% set solutions = [s.solution] if s.solution else [] %}
+{% set notes = s.notes if s.solution else [] %}
+{% set by_solution = [{"Solution ID": s.solution, "Note list": s.notes}] if s.solution else [] %}
+{% set applied = [{"Solution ID": s.solution, "applied partially": false}] if s.solution else [] %}
+{{ {
+  "$schema": "file:///usr/share/saptune/schemas/1.0/saptune_status.schema.json",
+  "publish time": "2026-11-27 09:12:41.000",
+  "argv": (["saptune"] + args) | join(" "),
+  "pid": 6593,
+  "command": "status",
+  "exit code": 0 if s.compliant else 1,
+  "result": {
+    "services": {
+      "saptune": [units["saptune.service"].unit_file_state, units["saptune.service"].active_state] if "saptune.service" in units else [],
+      "sapconf": [units["sapconf.service"].unit_file_state, units["sapconf.service"].active_state] if "sapconf.service" in units else [],
+      "tuned": [units["tuned.service"].unit_file_state, units["tuned.service"].active_state] if "tuned.service" in units else []
+    },
+    "systemd system state": "running",
+    "tuning state": "compliant" if s.compliant else "not compliant",
+    "virtualization": m.virt[host.cloud.provider],
+    "configured version": "3",
+    "package version": host.packages.saptune.version,
+    "Solution enabled": solutions,
+    "Notes enabled by Solution": by_solution,
+    "Solution applied": applied,
+    "Notes applied by Solution": by_solution,
+    "Notes enabled additionally": [],
+    "Notes enabled": notes,
+    "Notes applied": notes,
+    "staging": {"staging enabled": false, "Notes staged": [], "Solutions staged": []},
+    "remember message": ""
+  },
+  "messages": []
+} | tojson(true) }}

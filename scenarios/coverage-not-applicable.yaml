@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The checks of the catalog that may apply to no landscape, each as `{ id, reason }`.
+# `barbecue coverage` reads this file by default (--allow-not-applicable). Any other check
+# that applies to no host of a run, or to no landscape of `--merge`, fails the run. A check of
+# this list that applies after all fails `--merge` too, so the list stays true.
+#
+# Empty: hana-scale-up, aws-landscape, hana-scale-up-angi and the variant
+# aws-ensa2-simple-mount reach every check of the catalog 1.4.0 (docs/checks-coverage.md).
+not_applicable: []

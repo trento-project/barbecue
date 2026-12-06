@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The rows of the key state panel of `barbecue tui`: a label and a path into the model.
+- label: vmh3shdb01 provider
+  path: hosts[name=vmh3shdb01].cloud.provider
+- label: vmh3shdb01 saptune
+  path: hosts[name=vmh3shdb01].packages.saptune.version
+- label: vmh3shdb03 provider
+  path: hosts[name=vmh3shdb03].cloud.provider
+- label: vmh3shdb03 saptune
+  path: hosts[name=vmh3shdb03].packages.saptune.version
+- label: vmh3shdb02 provider
+  path: hosts[name=vmh3shdb02].cloud.provider
+- label: vmh3shdb02 saptune
+  path: hosts[name=vmh3shdb02].packages.saptune.version

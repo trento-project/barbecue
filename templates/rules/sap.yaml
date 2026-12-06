@@ -1,0 +1,179 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The SAP instances of the host (`host.sap`): SAPControl, the HANA tools run through
+# `su -lc` as <sid>adm, and the SAP files.
+commands:
+  # An imported host (`barbecue import`) holds its SAP systems in `sap.systems`: per system the
+  # profile, and per instance the three SAPControl answers and the output of the HANA tools
+  # (agent v3.2.0 internal/core/sapsystem). These rules come first, so they win over the rules
+  # of a hand-made `sap.hana`. su runs the tools as <sid>adm, which names the system of
+  # hdbnsutil; the python scripts carry the system and the instance in their path.
+  - id: sappfpar-imported
+    when: &imported_sap host.sap is defined and host.sap.systems is defined
+    command: sappfpar
+    template: sap/sappfpar_imported.j2
+  - id: system-replication-status-imported
+    when: *imported_sap
+    command: python
+    args: { regex: '/systemReplicationStatus\.py --sapcontrol=1$' }
+    template: sap/system_replication_status_imported.j2
+  - id: landscape-host-configuration-imported
+    when: *imported_sap
+    command: python
+    args: { regex: '/landscapeHostConfiguration\.py --sapcontrol=1$' }
+    template: sap/landscape_host_configuration_imported.j2
+  - id: hdbnsutil-sr-state-imported
+    when: *imported_sap
+    command: hdbnsutil
+    args: { exact: ["-sr_state", "-sapcontrol=1"] }
+    template: sap/hdbnsutil_sr_state_imported.j2
+  - id: sappfpar
+    when: host.sap is defined and host.sap.hana is defined
+    command: sappfpar
+    template: sap/sappfpar.j2
+  - id: hdbnsutil-sr-state
+    when: host.sap is defined and host.sap.hana is defined
+    command: hdbnsutil
+    args: { exact: ["-sr_state", "-sapcontrol=1"] }
+    template: sap/hdbnsutil_sr_state.j2
+  - id: landscape-host-configuration
+    when: host.sap is defined and host.sap.hana is defined
+    command: python
+    args: { regex: '/landscapeHostConfiguration\.py --sapcontrol=1$' }
+    template: sap/landscape_host_configuration.j2
+  - id: system-replication-status
+    when: host.sap is defined and host.sap.hana is defined
+    command: python
+    args: { regex: '/systemReplicationStatus\.py --sapcontrol=1$' }
+    template: sap/system_replication_status.j2
+
+files:
+  # The SAP folders of an imported host (`host.sap.systems`). FindSystems and FindInstances
+  # (agent v3.2.0 internal/core/sapsystem/sapsystem.go) list the folders under /usr/sap, so
+  # each instance gets a file in its folder. The sapcontrol file of an instance is named after
+  # the list item with currentInstance (see sap-sapcontrol-instance below for the name);
+  # without one, a file that matches no item keeps the sapcontrol folder, which the agent
+  # needs. The instance rules repeat over the instances of every system; the path finds the
+  # SID of an instance by its folder name, which is unique on a host (one SAPControl socket
+  # per instance number). The status code in the name follows the start and stop operations
+  # (templates/lib/sapcontrol.j2), as GetSystemInstanceList does.
+  - id: sap-imported-profile
+    when: &imported_systems host.sap is defined and host.sap.systems is defined
+    each: host.sap.systems
+    path: "/usr/sap/{{ extra.item.sid }}/SYS/profile/DEFAULT.PFL"
+    template: sap/imported_profile.j2
+  - id: sap-imported-nameserver
+    when: *imported_systems
+    each: host.sap.systems | selectattr("landscape_id", "defined") | list
+    path: "/usr/sap/{{ extra.item.sid }}/SYS/global/hdb/custom/config/nameserver.ini"
+    template: sap/imported_nameserver.j2
+  - id: sap-imported-databases
+    when: *imported_systems
+    each: host.sap.systems | selectattr("databases", "defined") | rejectattr("databases", "none") | list
+    path: "/usr/sap/{{ extra.item.sid }}/SYS/global/hdb/mdc/databases.lst"
+    template: sap/imported_databases.j2
+  # The global.ini of each imported HANA system (one with a landscape id): its system
+  # replication, then the sections of `sap.global_ini`, which the baseline of its cluster
+  # type brings (ini_files@v1 reads it).
+  - id: sap-imported-global-ini
+    when: host.sap is defined and host.sap.systems is defined and host.sap.global_ini is defined
+    each: host.sap.systems | selectattr("landscape_id", "defined") | list
+    path: "/usr/sap/{{ extra.item.sid }}/SYS/global/hdb/custom/config/global.ini"
+    template: files/global_imported.ini.j2
+  - id: sap-imported-instance
+    when: *imported_systems
+    each: &imported_instances host.sap.systems | sum(attribute="instances", start=[])
+    path: >-
+      {% set ns = namespace(sid="") %}{% for s in host.sap.systems %}{% for i in s.instances if i.name == extra.item.name %}{% set ns.sid = s.sid %}{% endfor %}{% endfor %}/usr/sap/{{ ns.sid }}/{{ extra.item.name }}/.barbecue-instance
+    template: sap/imported_instance_marker.j2
+  - id: sap-imported-sapcontrol
+    when: *imported_systems
+    each: *imported_instances
+    path: >-
+      {% import "lib/sapcontrol.j2" as sc %}{% set ns = namespace(sid="", c=none) %}{% for s in host.sap.systems %}{% for i in s.instances if i.name == extra.item.name %}{% set ns.sid = s.sid %}{% endfor %}{% endfor %}{% for x in extra.item.system_instances if x.currentInstance is defined and x.currentInstance and ns.c is none %}{% set ns.c = x %}{% endfor %}/usr/sap/{{ ns.sid }}/SYS/global/sapcontrol/{% if ns.c is not none %}{% set c = ns.c %}{{ c.startPriority | default("") }}_{{ c.httpPort | default(0) }}_{{ c.httpsPort | default(0) }}_{{ c.features | default("") }}_{{ {"SAPControl-GRAY": 1, "SAPControl-GREEN": 2, "SAPControl-YELLOW": 3, "SAPControl-RED": 4}[(sc.status(model, ns.sid, c) | trim | split(" ") | list)[0]] | default(0) }}_{{ ("0" ~ c.instanceNr | default(0))[-2:] }}_{{ c.hostname | default("") }}{% else %}.barbecue-{{ extra.item.name }}{% endif %}
+    template: files/sapcontrol_instance.j2
+  - id: sap-default-profile
+    path: "/usr/sap/{{ host.sap.hana.sid }}/SYS/profile/DEFAULT.PFL"
+    template: files/default_pfl.j2
+    when: host.sap is defined and host.sap.hana is defined
+  - id: sap-instance-profile
+    path: "/usr/sap/{{ host.sap.hana.sid }}/SYS/profile/{{ host.sap.hana.sid }}_HDB{{ host.sap.hana.instance }}_{{ host.name }}"
+    template: files/instance_profile.j2
+    when: host.sap is defined and host.sap.hana is defined
+  - id: sap-instance-dir
+    path: "/usr/sap/{{ host.sap.hana.sid }}/HDB{{ host.sap.hana.instance }}/hdbenv.sh"
+    template: files/hdbenv.sh.j2
+    mode: 0o755
+    when: host.sap is defined and host.sap.hana is defined
+  # The agent reads this folder to find the running instance. The name is
+  # <priority>_<http>_<https>_<features>_<status code>_<instance>_<host>, and the status code
+  # must match the dispstatus of GetSystemInstanceList (agent v3.2.0 DispstatusCodeFromStr):
+  # GRAY 1, GREEN 2, YELLOW 3, RED 4. An instance that SAPControl does not list has no file.
+  - id: sap-sapcontrol-instance
+    path: >-
+      {% set nr = host.sap.hana.instance %}{% set i = host.sap.instances | selectattr("number", "equalto", nr) | first %}/usr/sap/{{ host.sap.hana.sid }}/SYS/global/sapcontrol/0.3_5{{ nr }}13_5{{ nr }}14_{{ i.features }}_{{ {"SAPControl-GRAY": 1, "SAPControl-GREEN": 2, "SAPControl-YELLOW": 3, "SAPControl-RED": 4}[i.dispstatus] }}_{{ nr }}_{{ host.name }}
+    template: files/sapcontrol_instance.j2
+    when: 'host.sap is defined and host.sap.hana is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", host.sap.hana.instance) | list | length > 0'
+  - id: hana-nameserver-ini
+    path: "/usr/sap/{{ host.sap.hana.sid }}/SYS/global/hdb/custom/config/nameserver.ini"
+    template: files/nameserver.ini.j2
+    when: host.sap is defined and host.sap.hana is defined
+  - id: hana-global-ini
+    path: "/usr/sap/{{ host.sap.hana.sid }}/SYS/global/hdb/custom/config/global.ini"
+    template: files/global.ini.j2
+    when: host.sap is defined and host.sap.hana is defined
+  - id: hana-databases-lst
+    path: "/usr/sap/{{ host.sap.hana.sid }}/SYS/global/hdb/mdc/databases.lst"
+    template: files/databases.lst.j2
+    when: host.sap is defined and host.sap.hana is defined
+  # sapservices@v1 reads this file. `sap.sapservices` holds the lines of a host that is not
+  # only a HANA host.
+  - id: sapservices
+    path: /usr/sap/sapservices
+    template: files/sapservices.j2
+    when: host.sap is defined and (host.sap.hana is defined or host.sap.sapservices is defined)
+
+soap:
+  # The SAPControl answers of an imported instance, found by its number (the last two
+  # digits of its folder name): the lists of the fixture, field by field. A number that no
+  # instance of the host has gets the fault of the rules below.
+  - id: get-instance-properties-imported
+    when: &imported_instance host.sap is defined and host.sap.systems is defined and host.sap.systems | sum(attribute="instances", start=[]) | selectattr("name", "endingwith", extra.instance) | list | length > 0
+    operation: GetInstanceProperties
+    template: soap/get_instance_properties_imported.xml.j2
+  - id: get-process-list-imported
+    when: *imported_instance
+    operation: GetProcessList
+    template: soap/get_process_list_imported.xml.j2
+  - id: get-system-instance-list-imported
+    when: *imported_instance
+    operation: GetSystemInstanceList
+    template: soap/get_system_instance_list_imported.xml.j2
+  # A number that no instance of an imported host has: the landscape opens the sockets of
+  # every instance that its entries can add, and a moved instance leaves its empty folder,
+  # which the agent finds. A real host runs no sapstartsrv there, so the answer is a fault.
+  - id: get-instance-properties-no-instance
+    when: &no_instance host.sap is defined and host.sap.systems is defined and host.sap.systems | sum(attribute="instances", start=[]) | selectattr("name", "endingwith", extra.instance) | list | length == 0
+    operation: GetInstanceProperties
+    template: soap/no_instance_fault.xml.j2
+  - id: get-process-list-no-instance
+    when: *no_instance
+    operation: GetProcessList
+    template: soap/no_instance_fault.xml.j2
+  - id: get-system-instance-list-no-instance
+    when: *no_instance
+    operation: GetSystemInstanceList
+    template: soap/no_instance_fault.xml.j2
+  - id: get-instance-properties
+    when: 'host.sap is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", extra.instance) | list | length > 0'
+    operation: GetInstanceProperties
+    template: soap/get_instance_properties.j2
+  - id: get-process-list
+    when: 'host.sap is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", extra.instance) | list | length > 0'
+    operation: GetProcessList
+    template: soap/get_process_list.j2
+  - id: get-system-instance-list
+    when: 'host.sap is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", extra.instance) | list | length > 0'
+    operation: GetSystemInstanceList
+    template: soap/get_system_instance_list.j2

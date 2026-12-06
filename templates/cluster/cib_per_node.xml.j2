@@ -1,0 +1,6 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{# `cibadmin --query --local` on a node of an imported cluster that saw its own CIB. #}
+{{ cluster.per_node[host.name].cib | xml }}

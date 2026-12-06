@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# saptune on the host (`host.saptune`, with the package version in `host.packages` and the
+# saptune unit in `host.units`). Discovery runs `status`, the saptune gatherer of the checks
+# `status --non-compliance-check`. The solution operations are in operations.yaml.
+commands:
+  # An imported host (`barbecue import`) holds the `saptune --format json status` document
+  # of its fixture as it is. A null status prints nothing, so the agent sends null.
+  - id: saptune-status-raw
+    when: host.saptune is defined and host.saptune is mapping and "status" in host.saptune
+    command: saptune
+    args: { regex: '^--format json status( --non-compliance-check)?$' }
+    template: host/saptune_status_raw.json.j2
+  # The same host answers `solution applied` from the `Solution applied` list of that status
+  # document, which saptune fills from the same source.
+  - id: saptune-solution-applied-raw
+    when: host.saptune is defined and host.saptune is mapping and "status" in host.saptune
+    command: saptune
+    args: { exact: ["--format", "json", "solution", "applied"] }
+    template: host/saptune_solution_applied_raw.json.j2
+  - id: saptune-status
+    when: host.saptune is defined and host.packages is defined and "saptune" in host.packages and host.cloud is defined and host.cloud.provider is defined
+    command: saptune
+    args: { regex: '^--format json status( --non-compliance-check)?$' }
+    template: host/saptune_status.json.j2
+  - id: saptune-solution-applied
+    when: host.saptune is defined
+    command: saptune
+    args: { exact: ["--format", "json", "solution", "applied"] }
+    template: host/saptune_solution_applied.json.j2
+  # An imported host answers `note verify` from its raw status document: the enabled notes
+  # and the compliance of its tuning state. The status does not hold the parameters.
+  - id: saptune-note-verify-raw
+    when: host.saptune is defined and host.saptune is mapping and "status" in host.saptune
+    command: saptune
+    args: { exact: ["--format", "json", "note", "verify"] }
+    template: host/saptune_note_verify_raw.json.j2
+    exit_code_expr: '0 if (host.saptune.status is mapping and host.saptune.status.result is defined and host.saptune.status.result is mapping and host.saptune.status.result["tuning state"] == "compliant") else 1'
+  # saptune@v1 with the argument note-verify (agent v3.2.0 gatherers/saptune.go, check
+  # 3A9890). `host.saptune.verifications` lists the parameters of the enabled notes. The agent
+  # reads the JSON whatever the exit code, which is 1 when the system is not compliant.
+  - id: saptune-note-verify
+    when: host.saptune is defined
+    command: saptune
+    args: { exact: ["--format", "json", "note", "verify"] }
+    template: host/saptune_note_verify.json.j2
+    exit_code_expr: "0 if host.saptune.compliant else 1"

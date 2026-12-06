@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import`. Import again rather than edit it by hand.
+#
+# The identities of scenario aws-landscape. The scenario pins every value that agent 3.2.0 hashes
+# into an ID, so these IDs are constants of the scenario: barbecue up, barbecue photofinish
+# and collector specs keep them. A spec on a Trento server gets identities from its salt
+# instead, unless it says `identities: fixed`. Its setup then deregisters in web the hosts of
+# earlier identities with the same names, once their heartbeat failed: web finds the
+# database of an application instance by address and tenant and takes one match.
+#
+# - replace: each web-visible ID of the photofinish fixtures, and the ID that web shows for
+#   the fake hosts. A web e2e test written against photofinish moves to barbecue with this
+#   search and replace. Host IDs are equal and not listed: the fake agents force them.
+# - hosts, clusters, databases, sap_systems: each ID as the payload carries it (fixture_id,
+#   id) and as web stores it (fixture_web_id, web_id). A cluster or database payload Id is
+#   the MD5 of the authkey or the landscape id, which hold the fixture Id, so the fake one
+#   is the MD5 of the fixture Id. Web keys a SAP system by its tenant below its database.
+# - expected: the payload differences of the base folder that the round-trip expects.
+#   `absent: true` is a payload that agent 3.2.0 never sends. entries.<entry>: the same for
+#   the files of one photofinish entry. A listed difference passes, an unlisted one fails.
+#   The rules of crates/barbecue/src/roundtrip/ignore.yaml apply as well: agent_version,
+#   timestamps and the addresses of the stack.
+
+scenario: aws-landscape
+replace:
+  5284f376-c1f4-5178-8966-d490df3dab4f: cde3b9cb-7921-5bbf-87f3-f3df6a139328
+  67b247e4-ab5b-5094-993a-a4fd70d0e8d1: 89c97509-84b9-5aeb-b635-b8ce2f2129d1
+  7965f822-0254-5858-abca-f6e8b4c27714: 8fe0cefc-80f7-56ab-b31e-a89dae704797
+  f534a4ad-cef7-5234-b196-e67082ffb50c: d7c720ba-4b56-534f-9f91-182c4fa6d588
+hosts:
+- name: vmhdbdev02
+  id: 0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4
+- name: vmhdbdev01
+  id: 13e8c25c-3180-5a9a-95c8-51ec38e50cfc
+- name: vmnwdev04
+  id: 1b0e9297-97dd-55d6-9874-8efde4d84c90
+- name: vmnwdev01
+  id: 7269ee51-5007-5849-aaa7-7c4a98b0c9ce
+- name: vmnwdev03
+  id: 9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f
+- name: vmnwdev02
+  id: fb2c6b8a-9915-5969-a6b7-8b5a42de1971
+clusters:
+- name: hana_cluster_1
+  fixture_id: 04b8f8c21f9fd8991224478e8c4362f8
+  id: f2f62e16cd0f9806bb7f61c284d2906d
+  fixture_web_id: 7965f822-0254-5858-abca-f6e8b4c27714
+  web_id: 8fe0cefc-80f7-56ab-b31e-a89dae704797
+- name: netweaver_cluster
+  fixture_id: 057f083c3be591f4398eed816d4c8cd7
+  id: 5d6095351304bb13222661ba5cbc86c2
+  fixture_web_id: 5284f376-c1f4-5178-8966-d490df3dab4f
+  web_id: cde3b9cb-7921-5bbf-87f3-f3df6a139328
+databases:
+- sid: HDD
+  fixture_id: fd44c254ccb14331e54015c720c7a1f2
+  id: cb5cf8a8c50cd594bc74bd6712ac57db
+  fixture_web_id: f534a4ad-cef7-5234-b196-e67082ffb50c
+  web_id: d7c720ba-4b56-534f-9f91-182c4fa6d588
+sap_systems:
+- sid: NWD
+  fixture_id: a1e80e3e152a903662f7882fb3f8a851
+  id: a1e80e3e152a903662f7882fb3f8a851
+  tenant: HDD
+  database: HDD
+  fixture_web_id: 67b247e4-ab5b-5094-993a-a4fd70d0e8d1
+  web_id: 89c97509-84b9-5aeb-b635-b8ce2f2129d1

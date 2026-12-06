@@ -1,0 +1,110 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The SAP host agent, the SAP kernel and the SAP profiles of the host (`host.sap`). Gatherers
+# of agent v3.2.0 (internal/factsengine/gatherers/):
+# - saphostctrl: `/usr/sap/hostctrl/exe/saphostctrl -function Ping|ListInstances`.
+# - disp+work: `/usr/bin/su - <sid>adm -c "\"disp+work\""` for each SAP system folder.
+#   fakehost's su shim sends argv ["disp+work"] with the user.
+# - sap_profiles: every profile in /sapmnt/<SID>/profile/ of each SAP system folder.
+# - sapcontrol: GetProcessList and GetSystemInstanceList (sap.yaml), GetVersionInfo,
+#   HACheckConfig and HAGetFailoverConfig over the SAPControl socket. A web method without a
+#   rule is a SOAP fault, which the agent logs before it leaves the instance out. A HANA
+#   instance answers the HA web methods with a fault rule of its own.
+commands:
+  # `host.sap.hostctrl` is {ping: SUCCESS or FAILED, elapsed_usec}.
+  - id: saphostctrl-ping
+    when: host.sap is defined and host.sap.hostctrl is defined
+    command: saphostctrl
+    args: { exact: ["-function", "Ping"] }
+    template: sap/saphostctrl_ping.j2
+  # One line per instance of `host.sap.instances` that has a `kernel`.
+  - id: saphostctrl-list-instances
+    when: host.sap is defined and host.sap.hostctrl is defined
+    command: saphostctrl
+    args: { exact: ["-function", "ListInstances"] }
+    template: sap/saphostctrl_list_instances.j2
+  # `host.sap.disp_work` maps a SID to {kernel_release, compilation_mode, patch_number}.
+  - id: disp-work
+    when: 'host.sap is defined and host.sap.disp_work is defined and extra.user is not none and (extra.user[:-3] | upper) in host.sap.disp_work'
+    command: disp+work
+    args: { exact: [] }
+    template: sap/disp_work.j2
+  # A SAP system without a kernel, a HANA database for example. The agent gets empty values.
+  - id: disp-work-missing
+    when: host.sap is defined and extra.user is not none
+    command: disp+work
+    args: { exact: [] }
+    stderr: "-sh: disp+work: command not found\n"
+    exit_code: 127
+
+files:
+  # `host.sap.profiles` is a list of {sid, name, content}, the content a map of profile
+  # parameters.
+  - id: sap-profiles
+    path: "/sapmnt/{{ extra.item.sid }}/profile/{{ extra.item.name }}"
+    template: files/sap_profile.j2
+    when: host.sap is defined and host.sap.profiles is defined
+    each: host.sap.profiles
+  # The ASCS and ERS profiles that the CIB of the host's cluster names (the InstanceName of
+  # each SAPInstance resource), on every node: /sapmnt is a shared file system.
+  # `sap.ha_profiles` has the parameters of each kind, `ascs` and `ers`.
+  - id: sap-imported-ha-profile
+    path: "/sapmnt/{{ (extra.item.params.InstanceName | split('_') | list)[0] }}/profile/{{ extra.item.params.InstanceName }}"
+    template: files/sap_ha_profile.j2
+    when: host.sap is defined and host.sap.ha_profiles is defined and cluster is not none and cluster.cib is defined
+    each: cib_primitives(cluster.cib, "SAPInstance") | selectattr("params.InstanceName", "defined") | list
+
+soap:
+  # The `kernel` of the instance: {release, patch, changelist, rks_level, build,
+  # architecture, time, filename}.
+  - id: get-version-info
+    when: 'host.sap is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", extra.instance) | selectattr("kernel", "defined") | list | length > 0'
+    operation: GetVersionInfo
+    template: soap/get_version_info.j2
+  # `ha_check_config` of the instance: a list of {state, category, description, comment}.
+  - id: ha-check-config
+    when: 'host.sap is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", extra.instance) | selectattr("ha_check_config", "defined") | list | length > 0'
+    operation: HACheckConfig
+    template: soap/ha_check_config.j2
+  # `ha_failover_config` of the instance: {ha_active, ha_product_version,
+  # ha_sap_interface_version, ha_documentation, ha_active_nodes, ha_nodes}.
+  - id: ha-get-failover-config
+    when: 'host.sap is defined and host.sap.instances is defined and host.sap.instances | selectattr("number", "equalto", extra.instance) | selectattr("ha_failover_config", "defined") | list | length > 0'
+    operation: HAGetFailoverConfig
+    template: soap/ha_get_failover_config.j2
+  # An ASCS or ERS instance of an imported host (any imported instance but HDB): the HA
+  # interface of `sap.ha_check_config` and `sap.ha_failover_config`, which the ascs-ers
+  # baseline brings, the same for each such instance.
+  - id: ha-check-config-imported
+    when: 'host.sap is defined and host.sap.systems is defined and host.sap.ha_check_config is defined and host.sap.systems | sum(attribute="instances", start=[]) | selectattr("name", "endingwith", extra.instance) | rejectattr("name", "startingwith", "HDB") | list | length > 0'
+    operation: HACheckConfig
+    template: soap/ha_check_config.j2
+  - id: ha-get-failover-config-imported
+    when: 'host.sap is defined and host.sap.systems is defined and host.sap.ha_failover_config is defined and host.sap.systems | sum(attribute="instances", start=[]) | selectattr("name", "endingwith", extra.instance) | rejectattr("name", "startingwith", "HDB") | list | length > 0'
+    operation: HAGetFailoverConfig
+    template: soap/ha_get_failover_config.j2
+  # A HANA instance (sap.hana, or an imported HDB instance) has no HA connector, so
+  # sapstartsrv answers its HA web methods with a SOAP fault. Agent v3.2.0
+  # (gatherers/sapcontrol.go) logs any web method error and leaves the instance out of the
+  # fact. The fault text is barbecue's own: the agent does not read it, and no real
+  # sapstartsrv answer was at hand to copy.
+  - id: ha-check-config-hana
+    when: &hana_instance 'host.sap is defined and ((host.sap.hana is defined and host.sap.hana.instance == extra.instance) or (host.sap.systems is defined and host.sap.systems | sum(attribute="instances", start=[]) | selectattr("name", "equalto", "HDB" ~ extra.instance) | list | length > 0))'
+    operation: HACheckConfig
+    fault: "barbecue: the HANA instance {{ extra.instance }} has no HA interface (no service/halib)"
+  - id: ha-get-failover-config-hana
+    when: *hana_instance
+    operation: HAGetFailoverConfig
+    fault: "barbecue: the HANA instance {{ extra.instance }} has no HA interface (no service/halib)"
+  # Any other imported instance without HA data, for example an application server outside
+  # every cluster: like a HANA instance, its sapstartsrv has no HA connector and answers the
+  # HA web methods with a SOAP fault. The rules above answer the instances with HA data.
+  - id: ha-check-config-no-ha
+    when: &imported_instance 'host.sap is defined and host.sap.systems is defined and host.sap.systems | sum(attribute="instances", start=[]) | selectattr("name", "endingwith", extra.instance) | list | length > 0'
+    operation: HACheckConfig
+    fault: "barbecue: the instance {{ extra.instance }} has no HA interface (no service/halib)"
+  - id: ha-get-failover-config-no-ha
+    when: *imported_instance
+    operation: HAGetFailoverConfig
+    fault: "barbecue: the instance {{ extra.instance }} has no HA interface (no service/halib)"

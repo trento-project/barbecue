@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[package]
+name = "barbecue"
+version = "0.1.0"
+description = "The barbecue controller, CLI, test runner and TUI for fake Trento agents"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "barbecue"
+path = "src/lib.rs"
+
+[[bin]]
+name = "barbecue"
+path = "src/main.rs"
+
+[features]
+default = ["tls"]
+# HTTPS for `--server-url`. The controller image builds without it: it only serves plain HTTP.
+tls = ["reqwest/rustls"]
+
+[dependencies]
+anyhow = "1.0.105"
+axum = "0.8.9"
+barbecue-core = { version = "0.1.0", path = "../barbecue-core" }
+base64 = "0.23.1"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+crossterm = "0.29.0"
+include_dir.workspace = true
+# The user ID, to tell whether the template cache is private (crate::templates).
+nix = { version = "0.30", default-features = false, features = ["user"] }
+quick-xml = "0.42.0"
+ratatui = "0.30.2"
+regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "query"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+serde_yaml_ng = "0.10.0"
+# The hash of the embedded templates, in the name of their cached copy.
+sha2 = "0.11.2"
+tempfile = "3.27.0"
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "signal"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+# A TLS server with a private CA, for the tests of `--ca-file`.
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+# A paused tokio clock tests the timers of deferred effects without sleeping.
+tokio = { version = "1.54.1", features = ["test-util"] }

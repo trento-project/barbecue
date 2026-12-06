@@ -1,0 +1,42 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{% import "lib/macros.j2" as m %}
+{% set hana = host.sap.hana %}
+{% set sr = hana.sr %}
+{% set instance = host.sap.instances | default([]) | selectattr("number", "equalto", hana.instance) | first %}
+{% set running = instance is defined and instance.dispstatus != "SAPControl-GRAY" %}
+{% set primary = host.name == sr.primary.host %}
+{% set my_site = hana.site %}
+{% set primary_site = sr.primary.site %}
+{% set secondary_site = sr.secondary.site %}
+{# A stopped database still reads its replication setup, but it is not online. #}
+SAPCONTROL-OK: <begin>
+online={{ "true" if running else "false" }}
+mode={{ "primary" if primary else sr.mode }}
+operation mode={{ "primary" if primary else sr.operation_mode }}
+site id={{ m.site_nr(my_site) }}
+site name={{ my_site }}
+isSource={{ "true" if primary else "false" }}
+isConsumer={{ "false" if primary else "true" }}
+hasConsumers={{ "true" if primary else "false" }}
+isTakeoverActive=false
+isPrimarySuspended=false
+{% if not primary %}
+active primary site={{ m.site_nr(primary_site) }}
+primary masters={{ sr.primary.host }}
+{% endif %}
+{# The agent keeps the last of two equal keys: the primary's own mapping goes last, as in
+   the agent fixture test/fixtures/discovery/sap_system/hdbnsutil_srstate. #}
+mapping/{{ sr.primary.host }}={{ secondary_site }}/{{ sr.secondary.host }}
+mapping/{{ sr.primary.host }}={{ primary_site }}/{{ sr.primary.host }}
+siteTier/{{ primary_site }}=1
+siteTier/{{ secondary_site }}=2
+siteReplicationMode/{{ primary_site }}=primary
+siteReplicationMode/{{ secondary_site }}={{ sr.mode }}
+siteOperationMode/{{ primary_site }}=primary
+siteOperationMode/{{ secondary_site }}={{ sr.operation_mode }}
+siteMapping/{{ primary_site }}={{ secondary_site }}
+SAPCONTROL-OK: <end>
+done.

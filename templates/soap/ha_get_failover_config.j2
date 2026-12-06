@@ -1,0 +1,20 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{# The instance's own `ha_failover_config` (sap.instances), else the one of the host
+   (`sap.ha_failover_config`, an imported ASCS or ERS instance). #}
+{% set i = host.sap.instances | default([]) | selectattr("number", "equalto", extra.instance) | first %}
+{% set c = i.ha_failover_config if (i is defined and i.ha_failover_config is defined) else host.sap.ha_failover_config %}
+<HAGetFailoverConfigResponse xmlns="urn:SAPControl">
+  <HAActive>{{ "true" if c.ha_active else "false" }}</HAActive>
+  <HAProductVersion>{{ c.ha_product_version | default("") | e }}</HAProductVersion>
+  <HASAPInterfaceVersion>{{ c.ha_sap_interface_version | default("") | e }}</HASAPInterfaceVersion>
+  <HADocumentation>{{ c.ha_documentation | default("") | e }}</HADocumentation>
+  <HAActiveNode>{{ c.ha_active_nodes | default("") | e }}</HAActiveNode>
+  <HANodes>
+{% for n in c.ha_nodes | default([]) %}
+    <item>{{ n }}</item>
+{% endfor %}
+  </HANodes>
+</HAGetFailoverConfigResponse>

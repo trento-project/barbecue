@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. Host restore after a deregistration, on a stack of
+# healthy-27-node-SAP-cluster with a Trento server. The agent of vmnwdev02 stops, and web
+# deregisters the host. Then the photofinish entry host-vmnwdev02-restore starts the agent
+# again, and web restores the host.
+name: "photofinish host-vmnwdev02-restore after a deregistration"
+scenario: healthy-27-node-SAP-cluster
+given:
+  - act: agent-stop-vmnwdev02
+  - host: { name: vmnwdev02, heartbeat: critical, within: 120s }
+  - deregister_host: vmnwdev02
+  - host_deregistered: { name: vmnwdev02, within: 60s }
+when:
+  - act: host-vmnwdev02-restore
+then:
+  - host: { name: vmnwdev02, heartbeat: passing, within: 180s }

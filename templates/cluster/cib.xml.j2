@@ -1,0 +1,6 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{# `cibadmin --query --local`: the CIB tree of the host's cluster. #}
+{{ cluster.cib | xml }}

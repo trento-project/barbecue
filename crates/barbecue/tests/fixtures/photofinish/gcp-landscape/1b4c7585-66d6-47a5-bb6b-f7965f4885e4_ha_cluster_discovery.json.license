@@ -1,0 +1,5 @@
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Copied unchanged from trento-project/web 3.2.0,
+test/fixtures/scenarios/gcp-landscape/1b4c7585-66d6-47a5-bb6b-f7965f4885e4_ha_cluster_discovery.json

@@ -1,0 +1,56 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{% set c = cluster.corosync %}
+totem {
+        version: 2
+        cluster_name: {{ c.cluster_name | default(cluster.name) }}
+        clear_node_high_bit: yes
+        interface {
+                ringnumber: 0
+                mcastport: 5405
+                ttl: 1
+        }
+
+        transport: udpu
+        crypto_hash: sha1
+        crypto_cipher: aes256
+        token: {{ c.token }}
+        join: {{ c.join }}
+        max_messages: {{ c.max_messages }}
+        token_retransmits_before_loss_const: {{ c.token_retransmits_before_loss_const }}
+        consensus: {{ c.consensus }}
+        secauth: on
+}
+
+logging {
+        fileline: off
+        to_stderr: no
+        to_logfile: no
+        logfile: /var/log/cluster/corosync.log
+        to_syslog: yes
+        debug: off
+        timestamp: on
+        logger_subsys {
+                subsys: QUORUM
+                debug: off
+        }
+
+}
+
+nodelist {
+{% for n in cluster.nodes %}
+        node {
+                ring0_addr: {{ (model.hosts | selectattr("name", "equalto", n) | first).ip }}
+                nodeid: {{ loop.index }}
+        }
+
+{% endfor %}
+}
+
+quorum {
+        provider: corosync_votequorum
+        expected_votes: {{ cluster.nodes | length }}
+        two_node: 1
+}

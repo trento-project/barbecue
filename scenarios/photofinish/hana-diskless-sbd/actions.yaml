@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. Import again rather than edit it by hand.
+#
+# Each photofinish entry of web 3.2.0 that runs on this landscape is a named action: the
+# model difference between the landscape and the landscape with the payloads of the entry,
+# and it starts the agents of its hosts. revert-<entry> is the difference back.
+# `barbecue photofinish <entry>` gives the payloads of the entry their base values, then
+# applies the action (scenarios/photofinish/photofinish.yaml). agent-stop-<host> stops the
+# agent of a host, so web sees its heartbeat fail and can deregister it, and marks it
+# stopped (agent.stopped): barbecue photofinish keeps it stopped, a restore entry starts it.
+
+# The agent of vmh3shdb01 stops and stays stopped: its heartbeat fails.
+agent-stop-vmh3shdb01:
+- set:
+    path: hosts[name=vmh3shdb01].agent.running
+    value: false
+- set:
+    path: hosts[name=vmh3shdb01].agent.stopped
+    value: true
+
+# The agent of vmh3shdb01 runs again.
+agent-start-vmh3shdb01:
+- unset:
+    path: hosts[name=vmh3shdb01].agent.running
+- unset:
+    path: hosts[name=vmh3shdb01].agent.stopped
+
+# The agent of vmh3shdb03 stops and stays stopped: its heartbeat fails.
+agent-stop-vmh3shdb03:
+- set:
+    path: hosts[name=vmh3shdb03].agent.running
+    value: false
+- set:
+    path: hosts[name=vmh3shdb03].agent.stopped
+    value: true
+
+# The agent of vmh3shdb03 runs again.
+agent-start-vmh3shdb03:
+- unset:
+    path: hosts[name=vmh3shdb03].agent.running
+- unset:
+    path: hosts[name=vmh3shdb03].agent.stopped
+
+# The agent of vmh3shdb02 stops and stays stopped: its heartbeat fails.
+agent-stop-vmh3shdb02:
+- set:
+    path: hosts[name=vmh3shdb02].agent.running
+    value: false
+- set:
+    path: hosts[name=vmh3shdb02].agent.stopped
+    value: true
+
+# The agent of vmh3shdb02 runs again.
+agent-start-vmh3shdb02:
+- unset:
+    path: hosts[name=vmh3shdb02].agent.running
+- unset:
+    path: hosts[name=vmh3shdb02].agent.stopped
+
+# Entry hana-diskless-sbd: the landscape of hana-diskless-sbd as imported. Every agent of it
+# runs.
+hana-diskless-sbd:
+- unset:
+    path: hosts[name=vmh3shdb01].agent.running
+- unset:
+    path: hosts[name=vmh3shdb03].agent.running
+- unset:
+    path: hosts[name=vmh3shdb02].agent.running

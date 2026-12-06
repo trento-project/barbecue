@@ -1,0 +1,25 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{# `crm resource meta <id> show maintenance|is-managed`. The fake keeps the maintenance of a
+   resource in crm_mon: the resource, clone or group with that id carries `maintenance` and
+   `managed`, at the top level or inside a clone or a group. A missing attribute answers like
+   crmsh, and the agent then reads is-managed. #}
+{% set x = args[2] %}
+{% set p = "].@" ~ ("managed" if args[4] == "is-managed" else "maintenance") %}
+{% set m = cluster.crm_mon %}
+{% set values = [
+     at(m, "resources.resource[id=" ~ x ~ p),
+     at(m, "resources.clone[id=" ~ x ~ p),
+     at(m, "resources.group[id=" ~ x ~ p)]
+   + at(m, "resources.group[*].resource[id=" ~ x ~ p)
+   + at(m, "resources.clone[*].resource[id=" ~ x ~ p)
+   + at(m, "resources.clone[*].group[id=" ~ x ~ p)
+   + at(m, "resources.clone[*].group[*].resource[id=" ~ x ~ p) %}
+{% set found = values | reject("none") | list %}
+{% if found | length == 0 %}
+Attribute '{{ args[4] }}' not found for '{{ x }}'
+{% else %}
+{{ found[0] }}
+{% endif %}

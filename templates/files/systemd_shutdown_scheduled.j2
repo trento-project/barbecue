@@ -1,0 +1,10 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{# /run/systemd/shutdown/scheduled: logind keeps a scheduled shutdown here. A real file
+   starts with USEC=<the time in microseconds>; templates have no clock, and the agent only
+   tests that the file exists. #}
+WARN_WALL=1
+MODE={{ host.shutdown.mode }}
+WALL_MESSAGE={{ host.shutdown.message }}

@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import`. Import again rather than edit it by hand.
+#
+# The identities of scenario single-hana-single-app. The scenario pins every value that agent 3.2.0 hashes
+# into an ID, so these IDs are constants of the scenario: barbecue up, barbecue photofinish
+# and collector specs keep them. A spec on a Trento server gets identities from its salt
+# instead, unless it says `identities: fixed`. Its setup then deregisters in web the hosts of
+# earlier identities with the same names, once their heartbeat failed: web finds the
+# database of an application instance by address and tenant and takes one match.
+#
+# - replace: each web-visible ID of the photofinish fixtures, and the ID that web shows for
+#   the fake hosts. A web e2e test written against photofinish moves to barbecue with this
+#   search and replace. Host IDs are equal and not listed: the fake agents force them.
+# - hosts, clusters, databases, sap_systems: each ID as the payload carries it (fixture_id,
+#   id) and as web stores it (fixture_web_id, web_id). A cluster or database payload Id is
+#   the MD5 of the authkey or the landscape id, which hold the fixture Id, so the fake one
+#   is the MD5 of the fixture Id. Web keys a SAP system by its tenant below its database.
+# - expected: the payload differences of the base folder that the round-trip expects.
+#   `absent: true` is a payload that agent 3.2.0 never sends. entries.<entry>: the same for
+#   the files of one photofinish entry. A listed difference passes, an unlisted one fails.
+#   The rules of crates/barbecue/src/roundtrip/ignore.yaml apply as well: agent_version,
+#   timestamps and the addresses of the stack.
+
+scenario: single-hana-single-app
+replace:
+  458faae1-d7ca-59a7-b0fd-bd9b023bfce9: 0c3dec2f-0e36-5639-b643-e02e0c544a94
+  6b8afca9-eaa8-5d16-bfeb-323d724659c6: 03b85bc8-0e77-5697-9c4b-75074499f813
+hosts:
+- name: trento-hana01
+  id: c4914bd4-efa3-553a-9a52-e9b562e210e5
+- name: trento-vmnetweaver01
+  id: e77ab524-c4e4-5381-bb59-5af8639d52a4
+databases:
+- sid: PRD
+  fixture_id: e058aaacf42f039937c4a43bf3df350b
+  id: 9a798d800c8ae1fa9465561a37ce2ca1
+  fixture_web_id: 458faae1-d7ca-59a7-b0fd-bd9b023bfce9
+  web_id: 0c3dec2f-0e36-5639-b643-e02e0c544a94
+sap_systems:
+- sid: HA1
+  fixture_id: 21a7a8cebb6154d189240e900db3fa26
+  id: 21a7a8cebb6154d189240e900db3fa26
+  tenant: PRD
+  database: PRD
+  fixture_web_id: 6b8afca9-eaa8-5d16-bfeb-323d724659c6
+  web_id: 03b85bc8-0e77-5697-9c4b-75074499f813
+expected:
+- host: trento-vmnetweaver01
+  discovery_type: host_discovery
+  path: $.ip_addresses
+  reason: fakehost puts every address on eth0, where the kernel lists an address of a subnet that has one already (a secondary) after the others, and the IPv6 addresses after the IPv4 ones; the fixture host had more interfaces

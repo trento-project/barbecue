@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. The photofinish entry hana-scale-up-multi-tier on
+# a stack of hana-scale-up-multi-tier: after its action, the agents send the payloads of the
+# entry, apart from the differences that ids.yaml lists for it.
+name: "photofinish hana-scale-up-multi-tier"
+scenario: hana-scale-up-multi-tier
+stack: collector
+when:
+  - act: hana-scale-up-multi-tier
+then:
+  - payloads_match:
+      fixture: ../../../crates/barbecue/tests/fixtures/photofinish/hana-scale-up-multi-tier
+      ids: ../../../scenarios/photofinish/hana-scale-up-multi-tier/ids.yaml
+      within: 120s

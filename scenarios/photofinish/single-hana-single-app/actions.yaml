@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish`. Import again rather than edit it by hand.
+#
+# Each photofinish entry of web 3.2.0 that runs on this landscape is a named action: the
+# model difference between the landscape and the landscape with the payloads of the entry,
+# and it starts the agents of its hosts. revert-<entry> is the difference back.
+# `barbecue photofinish <entry>` gives the payloads of the entry their base values, then
+# applies the action (scenarios/photofinish/photofinish.yaml). agent-stop-<host> stops the
+# agent of a host, so web sees its heartbeat fail and can deregister it, and marks it
+# stopped (agent.stopped): barbecue photofinish keeps it stopped, a restore entry starts it.
+
+# The agent of trento-hana01 stops and stays stopped: its heartbeat fails.
+agent-stop-trento-hana01:
+- set:
+    path: hosts[name=trento-hana01].agent.running
+    value: false
+- set:
+    path: hosts[name=trento-hana01].agent.stopped
+    value: true
+
+# The agent of trento-hana01 runs again.
+agent-start-trento-hana01:
+- unset:
+    path: hosts[name=trento-hana01].agent.running
+- unset:
+    path: hosts[name=trento-hana01].agent.stopped
+
+# The agent of trento-vmnetweaver01 stops and stays stopped: its heartbeat fails.
+agent-stop-trento-vmnetweaver01:
+- set:
+    path: hosts[name=trento-vmnetweaver01].agent.running
+    value: false
+- set:
+    path: hosts[name=trento-vmnetweaver01].agent.stopped
+    value: true
+
+# The agent of trento-vmnetweaver01 runs again.
+agent-start-trento-vmnetweaver01:
+- unset:
+    path: hosts[name=trento-vmnetweaver01].agent.running
+- unset:
+    path: hosts[name=trento-vmnetweaver01].agent.stopped
+
+# Entry single-hana-single-app: the landscape of single-hana-single-app as imported. Every agent
+# of it runs.
+single-hana-single-app:
+- unset:
+    path: hosts[name=trento-hana01].agent.running
+- unset:
+    path: hosts[name=trento-vmnetweaver01].agent.running

@@ -1,0 +1,308 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The entries of .photofinish.toml of trento-project/web 3.2.0, written by
+# scripts/import_photofinish.py: the folders an entry loads whole, or the files it loads,
+# relative to this folder. `barbecue import --photofinish` reads it.
+"demo":
+  directories: ["healthy-27-node-SAP-cluster", "hana-scale-out", "hana-diskless-sbd", "multi-tenant", "hana-scale-up-angi", "sap-system-java", "hana-scale-up-cost-opt", "hana-scale-up-multi-tier"]
+"healthy-27-node-SAP-cluster":
+  directories: ["healthy-27-node-SAP-cluster"]
+"single-hana-single-app":
+  directories: ["single-hana-single-app"]
+"hana-scale-out":
+  directories: ["hana-scale-out"]
+"hana-diskless-sbd":
+  directories: ["hana-diskless-sbd"]
+"hana-scale-up-angi":
+  directories: ["hana-scale-up-angi"]
+"hana-scale-up-cost-opt":
+  directories: ["hana-scale-up-cost-opt"]
+"hana-scale-up-multi-tier":
+  directories: ["hana-scale-up-multi-tier"]
+"aws-landscape":
+  directories: ["aws-landscape"]
+"gcp-landscape":
+  directories: ["gcp-landscape"]
+"multi-tenant":
+  directories: ["multi-tenant"]
+"java-system":
+  directories: ["sap-system-java"]
+"sap-system-detail-GRAY":
+  files:
+    - "sap-system-details/1b0e9297-97dd-55d6-9874-8efde4d84c90_sap_system_discovery_GRAY.json"
+"sap-system-detail-GREEN":
+  files:
+    - "sap-system-details/1b0e9297-97dd-55d6-9874-8efde4d84c90_sap_system_discovery_GREEN.json"
+"sap-system-detail-YELLOW":
+  files:
+    - "sap-system-details/1b0e9297-97dd-55d6-9874-8efde4d84c90_sap_system_discovery_YELLOW.json"
+"sap-system-detail-RED":
+  files:
+    - "sap-system-details/1b0e9297-97dd-55d6-9874-8efde4d84c90_sap_system_discovery_RED.json"
+"sap-system-detail-NEW":
+  files:
+    - "sap-system-details/1b0e9297-97dd-55d6-9874-8efde4d84c90_sap_system_discovery_new.json"
+"hana-database-detail-GRAY":
+  files:
+    - "hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_GRAY.json"
+"hana-database-detail-GREEN":
+  files:
+    - "healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery.json"
+    - "hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_GREEN.json"
+"hana-database-detail-YELLOW":
+  files:
+    - "hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_YELLOW.json"
+"hana-database-detail-RED":
+  files:
+    - "hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_RED.json"
+"hana-database-detail-NEW":
+  files:
+    - "hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_new.json"
+"hana-database-detail-secondary-stopped":
+  files:
+    - "hana-database-details/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery_secondary_stopped.json"
+    - "hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_secondary_stopped.json"
+"hana-database-detail-all-stopped":
+  files:
+    - "hana-database-details/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery_primary_stopped.json"
+    - "hana-database-details/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery_secondary_stopped.json"
+"sap-systems-overview-GREEN":
+  files:
+    - "healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_sap_system_discovery.json"
+"sap-systems-overview-GRAY":
+  files:
+    - "sap-systems-overview/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_sap_system_discovery_GRAY.json"
+"sap-systems-overview-YELLOW":
+  files:
+    - "sap-systems-overview/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_sap_system_discovery_YELLOW.json"
+"sap-systems-overview-RED":
+  files:
+    - "sap-systems-overview/1b0e9297-97dd-55d6-9874-8efde4d84c90_sap_system_discovery_RED.json"
+"sap-systems-overview-hana-RED":
+  files:
+    - "sap-systems-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery_RED.json"
+"sap-systems-overview-DAA":
+  files:
+    - "sap-systems-overview/2ace860d-38e9-55f4-b051-faf4336e71d6_sap_system_discovery_DAA.json"
+"sap-systems-overview-NWD-00-present":
+  files:
+    - "healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_sap_system_discovery.json"
+"sap-systems-overview-NWD-00-absent":
+  files:
+    - "sap-systems-overview/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_sap_system_discovery_absent.json"
+"sap-systems-overview-NWD-01-present":
+  files:
+    - "healthy-27-node-SAP-cluster/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_sap_system_discovery.json"
+"sap-systems-overview-NWD-01-absent":
+  files:
+    - "sap-systems-overview/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_sap_system_discovery_absent.json"
+"sap-systems-overview-HDD-10-present":
+  files:
+    - "healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery.json"
+"sap-systems-overview-HDD-10-absent":
+  files:
+    - "sap-systems-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery_absent.json"
+"sap-systems-overview-HDP-10-present":
+  files:
+    - "healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_sap_system_discovery.json"
+"cluster-4-SOK":
+  files:
+    - "clusters-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery_4_SOK.json"
+"cluster-1-SOK":
+  files:
+    - "clusters-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery_1_SOK.json"
+"cluster-4-SFAIL":
+  files:
+    - "clusters-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery_4_SFAIL.json"
+"cluster-1-SFAIL":
+  files:
+    - "clusters-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery_1_SFAIL.json"
+"cluster-unnamed":
+  files:
+    - "clusters-overview/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery_unnamed.json"
+"cluster-unknown-provider":
+  files:
+    - "hana-cluster-details/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery_unknown_provider.json"
+"cluster-kvm-provider":
+  files:
+    - "hana-cluster-details/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery_kvm_provider.json"
+"cluster-vmware-provider":
+  files:
+    - "hana-cluster-details/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery_vmware_provider.json"
+"cluster-nutanix-provider":
+  files:
+    - "hana-cluster-details/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery_nutanix_provider.json"
+"cluster-hana-scale-up-angi-failover":
+  files:
+    - "hana-cluster-details/4b67842f-ccf7-46a4-a344-9e918648b117_ha_cluster_discovery_angi_failover.json"
+"cluster-sbd-healthy":
+  files:
+    - "healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_ha_cluster_discovery.json"
+"cluster-sbd-unhealthy":
+  files:
+    - "hana-cluster-details/9cd46919-5f19-59aa-993e-cf3736c71053_ha_cluster_discovery_sbd_unhealthy.json"
+"cluster-state-idle":
+  files:
+    - "healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_ha_cluster_discovery.json"
+"cluster-state-transition-engine":
+  files:
+    - "hana-cluster-details/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery_transition_engine.json"
+"cluster-state-policy-engine":
+  files:
+    - "hana-cluster-details/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery_policy_engine.json"
+"cluster-state-stopped":
+  files:
+    - "hana-cluster-details/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery_offline.json"
+    - "hana-cluster-details/9cd46919-5f19-59aa-993e-cf3736c71053_ha_cluster_discovery_offline.json"
+"host-details-vmhdbprd01":
+  files:
+    - "healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_host_discovery.json"
+"host-details-azure":
+  files:
+    - "healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery.json"
+"host-details-aws":
+  files:
+    - "host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_aws.json"
+"host-details-aws-no-metadata":
+  files:
+    - "host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_aws_no_metadata.json"
+"host-details-gcp":
+  files:
+    - "host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_gcp.json"
+"host-details-kvm":
+  files:
+    - "host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_kvm.json"
+"host-details-vmware":
+  files:
+    - "host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_vmware.json"
+"host-details-nutanix":
+  files:
+    - "host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_nutanix.json"
+"host-details-unknown":
+  files:
+    - "host-details/9cd46919-5f19-59aa-993e-cf3736c71053_cloud_discovery_unknown.json"
+"host-vmhdbdev01-restore":
+  files:
+    - "healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_subscription_discovery.json"
+    - "healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_cloud_discovery.json"
+    - "healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery.json"
+"host-vmhdbprd02-restore":
+  files:
+    - "healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_subscription_discovery.json"
+    - "healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_cloud_discovery.json"
+    - "healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_sap_system_discovery.json"
+"host-vmnwdev02-restore":
+  files:
+    - "healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_subscription_discovery.json"
+    - "healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_cloud_discovery.json"
+    - "healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_sap_system_discovery.json"
+"host-vmhdbdev02-restore":
+  files:
+    - "healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_subscription_discovery.json"
+    - "healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_cloud_discovery.json"
+    - "healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery.json"
+"host-vmhdbqas01-restore":
+  files:
+    - "healthy-27-node-SAP-cluster/99cf8a3a-48d6-57a4-b302-6e4482227ab6_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/99cf8a3a-48d6-57a4-b302-6e4482227ab6_subscription_discovery.json"
+    - "healthy-27-node-SAP-cluster/99cf8a3a-48d6-57a4-b302-6e4482227ab6_cloud_discovery.json"
+    - "healthy-27-node-SAP-cluster/99cf8a3a-48d6-57a4-b302-6e4482227ab6_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/99cf8a3a-48d6-57a4-b302-6e4482227ab6_sap_system_discovery.json"
+"host-vmdrbddev01-saptune-uninstalled":
+  files:
+    - "hosts-overview/240f96b1-8d26-53b7-9e99-ffb0f2e735bf_saptune_discovery_uninstalled.json"
+"host-vmdrbddev01-saptune-not-tuned":
+  files:
+    - "hosts-overview/240f96b1-8d26-53b7-9e99-ffb0f2e735bf_saptune_discovery_not_tuned.json"
+"host-vmhdbprd01-saptune-uninstalled":
+  files:
+    - "hosts-overview/9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_uninstalled.json"
+"host-vmhdbprd01-saptune-unsupported":
+  files:
+    - "hosts-overview/9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_unsupported.json"
+"host-vmhdbprd01-saptune-not-compliant":
+  files:
+    - "hosts-overview/9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_not_compliant.json"
+"host-vmhdbprd01-saptune-not-tuned":
+  files:
+    - "hosts-overview/9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_not_tuned.json"
+"host-vmhdbprd01-saptune-compliant":
+  files:
+    - "hosts-overview/9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_compliant.json"
+"host-vmhdbprd01-saptune-service-status-passing":
+  files:
+    - "hosts-overview/9cd46919-5f19-59aa-993e-cf3736c71053_saptune_discovery_saptune_service_status_passing.json"
+"sapsystem-NWD-restore":
+  files:
+    - "healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_cloud_discovery.json"
+    - "healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_sap_system_discovery.json"
+    - "healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_subscription_discovery.json"
+    - "healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_cloud_discovery.json"
+    - "healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_sap_system_discovery.json"
+    - "healthy-27-node-SAP-cluster/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_subscription_discovery.json"
+    - "healthy-27-node-SAP-cluster/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_cloud_discovery.json"
+    - "healthy-27-node-SAP-cluster/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_sap_system_discovery.json"
+    - "healthy-27-node-SAP-cluster/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_subscription_discovery.json"
+    - "healthy-27-node-SAP-cluster/1b0e9297-97dd-55d6-9874-8efde4d84c90_cloud_discovery.json"
+    - "healthy-27-node-SAP-cluster/1b0e9297-97dd-55d6-9874-8efde4d84c90_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/1b0e9297-97dd-55d6-9874-8efde4d84c90_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/1b0e9297-97dd-55d6-9874-8efde4d84c90_sap_system_discovery.json"
+    - "healthy-27-node-SAP-cluster/1b0e9297-97dd-55d6-9874-8efde4d84c90_subscription_discovery.json"
+"sapsystem-NWP-restore":
+  files:
+    - "healthy-27-node-SAP-cluster/116d49bd-85e1-5e59-b820-83f66db8800c_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/116d49bd-85e1-5e59-b820-83f66db8800c_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/116d49bd-85e1-5e59-b820-83f66db8800c_sap_system_discovery.json"
+    - "healthy-27-node-SAP-cluster/4b30a6af-4b52-5bda-bccb-f2248a12c992_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/4b30a6af-4b52-5bda-bccb-f2248a12c992_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/4b30a6af-4b52-5bda-bccb-f2248a12c992_sap_system_discovery.json"
+    - "healthy-27-node-SAP-cluster/a3297d85-5e8b-5ac5-b8a3-55eebc2b8d12_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/a3297d85-5e8b-5ac5-b8a3-55eebc2b8d12_sap_system_discovery.json"
+    - "healthy-27-node-SAP-cluster/0fc07435-7ee2-54ca-b0de-fb27ffdc5deb_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/0fc07435-7ee2-54ca-b0de-fb27ffdc5deb_sap_system_discovery.json"
+    - "healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/9cd46919-5f19-59aa-993e-cf3736c71053_sap_system_discovery.json"
+    - "healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/b767b3e9-e802-587e-a442-541d093b86b9_sap_system_discovery.json"
+"cluster-hana_cluster_1-restore":
+  files:
+    - "healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_cloud_discovery.json"
+    - "healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_sap_system_discovery.json"
+    - "healthy-27-node-SAP-cluster/13e8c25c-3180-5a9a-95c8-51ec38e50cfc_subscription_discovery.json"
+    - "healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_cloud_discovery.json"
+    - "healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_ha_cluster_discovery.json"
+    - "healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_host_discovery.json"
+    - "healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_sap_system_discovery.json"
+    - "healthy-27-node-SAP-cluster/0a055c90-4cb6-54ce-ac9c-ae3fedaf40d4_subscription_discovery.json"
+"sap-systems-overview-moved":
+  files:
+    - "sap-systems-overview/fb2c6b8a-9915-5969-a6b7-8b5a42de1971_sap_system_discovery_MOVED.json"
+"sap-systems-overview-revert-moved":
+  files:
+    - "healthy-27-node-SAP-cluster/7269ee51-5007-5849-aaa7-7c4a98b0c9ce_sap_system_discovery.json"
+"sap-systems-overview-not-moved":
+  files:
+    - "sap-systems-overview/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_sap_system_discovery_NOT_MOVED.json"
+"sap-systems-overview-revert-not-moved":
+  files:
+    - "healthy-27-node-SAP-cluster/9a3ec76a-dd4f-5013-9cf0-5eb4cf89898f_sap_system_discovery.json"

@@ -1,0 +1,19 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{# `sbd -d <device> dump` of an imported cluster: the lines that internal/core/cluster/sbd.go
+   parses, from `sbd.devices[device=<device>].dump`. A value that the dump lacks prints no
+   line, and the agent reads "" or 0. #}
+{% set dev = args[1] %}
+{% set found = ((cluster.sbd.devices | default([])) or []) | selectattr("device", "equalto", dev) | list %}
+{% if found %}
+{% set d = found[0].dump %}
+==Dumping header on disk {{ dev }}
+{% for key, label in [["header_version", "Header version     "], ["uuid", "UUID               "], ["slots", "Number of slots    "], ["sector_size", "Sector size        "], ["timeout_watchdog", "Timeout (watchdog) "], ["timeout_allocate", "Timeout (allocate) "], ["timeout_loop", "Timeout (loop)     "], ["timeout_msgwait", "Timeout (msgwait)  "]] %}
+{% if d[key] is defined and d[key] is not none and d[key] != "" %}
+{{ label }}: {{ d[key] }}
+{% endif %}
+{% endfor %}
+==Header on disk {{ dev }} is dumped
+{% endif %}

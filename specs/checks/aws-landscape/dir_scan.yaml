@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Flip of the dir_scan gatherer (agent v3.2.0 gatherers/dir_scan.go globs a path). Check 972BE0
+# wants no systemd unit of a clustered instance in multi-user.target.wants: the cluster
+# starts the instances. The patch adds the unit link of ASCS00 on vmnwdev01 as a file of
+# host.files, and the check turns critical. Folder ownership (B3BD54) needs folder entries,
+# see the limits in docs/checks-coverage.md.
+# The imported aws-landscape: the ASCS/ERS cluster netweaver_cluster (SID NWD, ENSA1,
+# resource-managed file systems) on vmnwdev01 (ASCS00) and vmnwdev02 (ERS10), with the
+# aws and ascs-ers baselines that the loader detects. Run on a stack of that landscape:
+#   barbecue up --with-server --scenario scenarios/photofinish/aws-landscape --templates templates
+#   barbecue test specs/checks/aws-landscape
+# The patch changes the gathered value, and the next execution reads it. Check IDs are
+# quoted: YAML reads some as numbers.
+name: Checks flip dir_scan
+scenario: aws-landscape
+given:
+  - hosts_registered: { count: 6, heartbeat: passing }
+  - cluster: { name: netweaver_cluster, type: ascs_ers, provider: aws, within: 120s }
+  - select_checks: { cluster: netweaver_cluster, checks: ["972BE0"] }
+  - start_checks: { cluster: netweaver_cluster }
+  - check_result: { cluster: netweaver_cluster, check: "972BE0", result: passing, within: 120s }
+when:
+  - patch:
+      - merge:
+          path: "hosts[name=vmnwdev01]"
+          value:
+            files:
+              /etc/systemd/system/multi-user.target.wants/SAPNWD_00.service: { content: "[Unit]\nDescription=SAP Instance SAPNWD_00\n" }
+  - start_checks: { cluster: netweaver_cluster }
+then:
+  - check_result: { cluster: netweaver_cluster, check: "972BE0", result: critical, within: 120s }
+  - no_unmatched_calls: true

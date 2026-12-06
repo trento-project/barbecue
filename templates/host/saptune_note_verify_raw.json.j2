@@ -1,0 +1,26 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{# `saptune --format json note verify` of an imported host, in the shape of
+   host/saptune_note_verify.json.j2: the `Notes enabled` and the compliance (`tuning state`)
+   of its raw `status` document. The status does not list the parameters, so `verifications`
+   is empty. A null status enables no note. #}
+{% set status = host.saptune.status %}
+{% set result = status.result if (status is mapping and status.result is defined and status.result is mapping) else {} %}
+{% set compliant = result["tuning state"] is defined and result["tuning state"] == "compliant" %}
+{{ {
+  "$schema": "file:///usr/share/saptune/schemas/1.0/saptune_note_verify.schema.json",
+  "publish time": status["publish time"] if (status is mapping and "publish time" in status) else "",
+  "argv": (["saptune"] + args) | join(" "),
+  "pid": 6594,
+  "command": "note verify",
+  "exit code": 0 if compliant else 1,
+  "result": {
+    "verifications": [],
+    "attentions": [],
+    "Notes enabled": result["Notes enabled"] if "Notes enabled" in result else [],
+    "system compliance": compliant
+  },
+  "messages": []
+} | tojson(true) }}

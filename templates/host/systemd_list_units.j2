@@ -1,0 +1,18 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{# `@systemd ListUnits`: one record per unit of `host.units`, as Manager.ListUnits answers.
+   hostreboot@v1 looks for an active shutdown.timer or reboot.timer. #}
+{% for name, u in host.units | default({}) | dictsort %}
+{% set active = u.active_state | default("inactive") %}
+Name={{ name }}
+Description={{ u.description | default(name) }}
+LoadState={{ u.load_state | default("loaded") }}
+ActiveState={{ active }}
+SubState={{ u.sub_state | default("running" if active == "active" else "dead") }}
+Followed=
+JobId=0
+JobType=
+
+{% endfor %}

@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Best practice for a HANA scale-out cluster with the classic SAPHanaSR-ScaleOut
+# (SAPHanaController resource agent without the angi topology property): the values that the
+# checks catalog 1.4.0 expects for hana_scale_out clusters with the classic architecture, in
+# the gatherers that read the host. A scenario lists the baselines it uses, and its own values
+# win. An imported cluster with SAPHanaTopology and SAPHanaController resources gets it too.
+host:
+  # 9FEFB0, 9FAAD0, 82A031 (pacemaker), DC5429, DF8328 (corosync), F50AF5, BC9DF9 (python3),
+  # CAEFF1, D028B9 (SLES_SAP-release). No check of 1.4.0 reads SAPHanaSR-ScaleOut; a classic
+  # scale-out node has it.
+  packages:
+    pacemaker: { version: "2.1.10+20250718.fdf796ebc8", installtime: 1767225600 }
+    corosync: { version: "3.1.9", installtime: 1767225600 }
+    SAPHanaSR-ScaleOut: { version: "0.185.3", installtime: 1767225600 }
+    python3: { version: "3.13.5", installtime: 1767225600 }
+    SLES_SAP-release: { version: "16.0", installtime: 1767225600 }
+  units:
+    pacemaker.service: { description: Pacemaker High Availability Cluster Manager, load_state: loaded, unit_file_state: enabled, active_state: active }
+  os:
+    # A test-only password, never a real one (790926).
+    users:
+      hacluster: { uid: 90, gid: 90, description: heartbeat processes, home: /var/lib/heartbeat/cores/hacluster, shell: /bin/bash, password: barbecue-test-only }
+    groups:
+      haclient: { gid: 90, users: [hacluster] }
+  # 438525: /etc/hosts names every cluster node, the same on each node.
+  network:
+    hosts: []
+  sap:
+    # ABA3CA: the SAP host agent answers Ping.
+    hostctrl: { ping: SUCCESS, elapsed_usec: 543 }

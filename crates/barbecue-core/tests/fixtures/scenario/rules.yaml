@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+commands:
+  - id: lib-only
+    command: uptime
+    stdout: "scenario up\n"
+  - id: scenario-only
+    command: hostname

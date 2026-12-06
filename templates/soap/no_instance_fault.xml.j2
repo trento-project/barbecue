@@ -1,0 +1,6 @@
+{#-
+SPDX-FileCopyrightText: SUSE LLC
+SPDX-License-Identifier: GPL-3.0-or-later
+-#}
+{#- No instance of the host has this number: a real host runs no sapstartsrv there. -#}
+<SOAP-ENV:Fault><faultcode>SOAP-ENV:Server</faultcode><faultstring>barbecue: no SAP instance {{ extra.instance | e }} on {{ host.name | e }}, so no sapstartsrv answers</faultstring></SOAP-ENV:Fault>

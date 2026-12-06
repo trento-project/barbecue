@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Increment A: two fake hosts register with web, the cluster and the HANA database show up,
+# and no agent call goes unanswered.
+name: Increment A registration
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+then:
+  - host: { name: node01, hostname: node01, heartbeat: passing, agent_version: "3.2.0" }
+  - host: { name: node02, hostname: node02, heartbeat: passing, agent_version: "3.2.0" }
+  - cluster: { name: hana_cluster, type: hana_scale_up, sid: PRD, health: passing, within: 120s }
+  - database: { sid: PRD, health: passing, within: 120s }
+  - no_unmatched_calls: true

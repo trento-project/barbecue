@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Increment C: change the saptune solution of node01 from HANA to S4HANA-DBSERVER through a web
+# operation. Web allows it only when a solution is applied on the host and every SAP instance
+# of the host is stopped (web 3.2.0 Trento.Operations.HostPolicy). So `given` stops HANA on
+# node01 and waits until web shows it. The effect of
+# `saptune solution change --force S4HANA-DBSERVER` sets the new solution, so the operator's
+# verification read sees it, and web shows it after the saptune discovery that it requests
+# when the operation is done. Each host has its own saptune solution: node02 keeps HANA.
+name: Increment C saptune change
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  # The baseline after the reset. The last run left the instance gray and the solution
+  # S4HANA-DBSERVER, so both values below come from a discovery after the reset.
+  - database:
+      sid: PRD
+      database_instances: { contains: { instance_hostname: node01, status: green } }
+      within: 120s
+  - host: { name: node01, saptune_status.applied_solution.id: HANA, within: 120s }
+  - act: hana-stop-node01
+  - database:
+      sid: PRD
+      database_instances: { contains: { instance_hostname: node01, status: gray } }
+      within: 60s
+when:
+  - request_operation:
+      operation: saptune_solution_change
+      target: { host: node01 }
+      params: { solution: S4HANA-DBSERVER }
+then:
+  - operation: { target: { host: node01 }, result: updated, within: 120s }
+  - host: { name: node01, saptune_status.applied_solution.id: S4HANA-DBSERVER, within: 60s }
+  - agent_called:
+      host: node01
+      command: saptune
+      args_contain: ["solution change --force S4HANA-DBSERVER"]
+  - no_unmatched_calls: true

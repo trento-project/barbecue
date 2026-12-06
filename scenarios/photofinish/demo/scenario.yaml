@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Written by `barbecue import --photofinish` for the photofinish entry demo, which loads
+# the fixture folders below. Import again rather than edit it by hand.
+#
+# The fleet holds the hosts and clusters of the scenario of each folder, every agent paused:
+# an entry starts the agents of its hosts. Each host keeps the identities of its folder. The
+# IPs of a folder move up by the number of hosts before it, so the hosts are numbered from
+# 172.31.0.11 in folder order.
+name: "demo"
+include:
+- scenario: "healthy-27-node-SAP-cluster"
+  paused: true
+- scenario: "hana-scale-out"
+  paused: true
+- scenario: "hana-diskless-sbd"
+  paused: true
+- scenario: "multi-tenant"
+  paused: true
+- scenario: "hana-scale-up-angi"
+  paused: true
+- scenario: "sap-system-java"
+  paused: true
+- scenario: "hana-scale-up-cost-opt"
+  paused: true
+- scenario: "hana-scale-up-multi-tier"
+  paused: true

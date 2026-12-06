@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: SUSE LLC
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# System replication stops working: web shows the secondary sync state as SFAIL.
+name: Increment A sr broken
+scenario: hana-scale-up
+given:
+  - hosts_registered: { count: 2, heartbeat: passing }
+  - cluster: { name: hana_cluster, details.secondary_sync_state: SOK, within: 120s }
+when:
+  - act: sr-broken
+then:
+  - cluster: { name: hana_cluster, details.secondary_sync_state: SFAIL, within: 120s }
+  - no_unmatched_calls: true
