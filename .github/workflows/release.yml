@@ -81,7 +81,13 @@ jobs:
     needs: version
     if: needs.version.outputs.release == 'true'
     runs-on: ${{ matrix.runner }}
-    container: ${{ matrix.container }}
+    container:
+      image: ${{ matrix.container }}
+      # bci-base sets no PATH in its image config. The runner builds each step's PATH from
+      # the container's PATH plus GITHUB_PATH, so without this the steps after
+      # "Install rustup" find no sh.
+      env:
+        PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     timeout-minutes: 45
     permissions:
       contents: read
